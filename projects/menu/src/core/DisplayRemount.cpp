@@ -56,6 +56,11 @@ u32 g_failures = 0;
 u64 g_remountStartTick = 0;
 u32 g_reopenLayerFailures = 0;
 u64 g_firstPresentTick = 0;   // != 0: the marker goes kMarkerKeepNs after this
+// A remount began and its 30 s of frames have not passed yet (or it never got a
+// swapchain back): a clean exit now has not shown that the remount is safe.
+bool g_remountUnproven = false;
+// This many failed reopens in a row: remount.off, as after a crash (below).
+constexpr u32 kDisableAfterFailures = 10;
 
 // The first, then one in 30: a retry each second would otherwise fill menu.log.
 bool logThisOne(u32 n) { return n <= 1 || n % 30 == 0; }
@@ -63,6 +68,23 @@ bool logThisOne(u32 n) { return n <= 1 || n % 30 == 0; }
 void clearCrashMarker() {
     std::error_code ec;
     std::filesystem::remove(kCrashMarker, ec);
+}
+
+// The crash marker becomes remount.off (kDisabledFile). FS RenameFile fails when
+// the target exists, so an existing remount.off is kept and only the marker
+// goes; a failed rename (or no marker, e.g. its write failed) creates
+// remount.off instead. The marker is removed only once remount.off is really
+// there: otherwise it stays, and the next HOME start tries again.
+// Returns whether remount.off exists now.
+bool crashMarkerToDisabled() {
+    std::error_code ec;
+    if (!std::filesystem::exists(kDisabledFile, ec)) {
+        std::filesystem::rename(kCrashMarker, kDisabledFile, ec);
+        if (!std::filesystem::exists(kDisabledFile, ec)) std::ofstream(kDisabledFile) << "1";
+    }
+    if (!std::filesystem::exists(kDisabledFile, ec)) return false;
+    std::filesystem::remove(kCrashMarker, ec);
+    return true;
 }
 
 // GpuDevice's first-frame hook (endFrame, main thread): starts the 30 s.
@@ -150,6 +172,14 @@ void failed(const char* step, Result rc) {
     if (logThisOne(g_failures))
         DebugLog::log("[sftap] remount requested -> failed at %s rc=0x%X (try %u; HOME keeps running, not drawing, retry in 1 s)",
                       step, rc, g_failures);
+    // Still retried (HOME has no display otherwise), but the next boots must
+    // not go through this again: a remount that cannot get a swapchain back in
+    // 10 s will not do better on the next boot.
+    if (g_failures == kDisableAfterFailures) {
+        const bool off = crashMarkerToDisabled();
+        DebugLog::log("[sftap] %u failed reopens in a row: %s", g_failures,
+                      off ? "remount disabled for the next boots (remount.off written)" : "could not write remount.off");
+    }
 }
 
 // Main thread, outside a frame. Opens what is missing and makes the swapchain.
@@ -182,6 +212,7 @@ void onTurn(nxui::Application& app) {
     if (g_firstPresentTick != 0 && armGetSystemTick() - g_firstPresentTick >= armNsToTicks(kMarkerKeepNs)) {
         g_firstPresentTick = 0;
         clearCrashMarker();
+        g_remountUnproven = false;
         DebugLog::log("[sftap] remount ok: 30 s of frames on the new display, %s removed", kCrashMarker);
     }
     if (g_retrying) {
@@ -195,6 +226,7 @@ void onTurn(nxui::Application& app) {
     DebugLog::log("[sftap] remount request seen: reopening the display (layer %llu)",
                   static_cast<unsigned long long>(g_layerId));
     g_firstPresentTick = 0; // a new remount: its own 30 s from its own first present
+    g_remountUnproven = true;
     if (!(std::ofstream(kCrashMarker) << "1")) // see kCrashMarker
         DebugLog::log("[sftap] could not write %s: remounting without the crash marker", kCrashMarker);
     // 1. GPU idle, swapchain gone (its buffers released from the window).
@@ -227,8 +259,19 @@ void exitWindow() {
         threadClose(&g_thread);
         g_threadStarted = false;
     }
+    // A clean exit proves a remount safe only once it had its swapchain back
+    // and its 30 s of frames. Before that (still retrying, or inside the 30 s)
+    // clearing the marker would let the next boot remount into the same
+    // invisible display again: disable instead, as after a crash.
+    const bool unproven = g_retrying || g_remountUnproven;
     closeWindow();
-    clearCrashMarker(); // a clean exit: whatever a remount did, it didn't crash HOME
+    if (!unproven) {
+        clearCrashMarker(); // whatever a remount did, it didn't crash HOME
+    } else {
+        const bool off = crashMarkerToDisabled();
+        DebugLog::log("[sftap] exit before the remount was proven (%s): %s", g_retrying ? "no swapchain back" : "inside its 30 s",
+                      off ? "remount disabled for the next boots" : "could not write remount.off, marker kept");
+    }
 }
 
 void startRemountWatch() {
@@ -236,14 +279,14 @@ void startRemountWatch() {
     nxui::Application::setTurnHook(onTurn);
     std::error_code ec;
     if (std::filesystem::exists(kCrashMarker, ec)) {
-        // (rename replaces an existing remount.off; if it fails, still create it)
-        std::filesystem::rename(kCrashMarker, kDisabledFile, ec);
-        if (ec) {
-            std::ofstream(kDisabledFile) << "1";
-            std::filesystem::remove(kCrashMarker, ec);
-        }
+        const bool off = crashMarkerToDisabled(); // the marker stays unless remount.off is there
         DebugLog::log("[sftap] the last HOME crashed during or after a display remount (%s was still there)",
                       kCrashMarker);
+        if (!off) {
+            // the marker stays, so the next start tries again; no remount now
+            DebugLog::log("[sftap] could not write %s: remount off for this start", kDisabledFile);
+            return;
+        }
     }
     // Every start while it exists (the window is ours all the same; only the
     // watcher stays off).
