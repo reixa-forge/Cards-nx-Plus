@@ -22,9 +22,11 @@ void initWindow();
 // __appExit: stops the request watcher, closes the window and vi.
 void exitWindow();
 // main(), before app.initialize(): hands the window to nxui's GpuDevice,
-// installs the turn hook and starts the request watcher - unless the last
-// HOME crashed during or after a remount (sdmc:/config/SwitchU/remount.try
-// still there): then the marker is removed and no remount this time.
+// installs the turn hook and starts the request watcher - unless remounts are
+// off: a HOME that crashed during or within 30 s of a remount leaves
+// sdmc:/config/SwitchU/remount.try, which the next start turns into
+// remount.off; while remount.off exists HOME never remounts (delete it to
+// turn remounts back on).
 void startRemountWatch();
 
 } // namespace homenx::display

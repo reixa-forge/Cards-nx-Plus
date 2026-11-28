@@ -29,6 +29,14 @@ constexpr u64 kRetryNs = 1'000'000'000ULL;    // a remount that failed: try agai
 // through Switch Frame Tap's mitm. One that fails there would crash HOME ~23 s
 // into every boot; with the marker the next HOME start skips the remount.
 constexpr const char* kCrashMarker = "sdmc:/config/SwitchU/remount.try";
+// Kept for 30 s after the first present on the new swapchain, not just to it:
+// the sysmodule starts its capture once binder geometry came, so the frames
+// right after the remount are the riskiest dequeue/queue calls.
+constexpr u64 kMarkerKeepNs = 30'000'000'000ULL;
+// A HOME crash (qlaunch's place) ends the boot, so the next HOME start is the
+// next boot: a disable that lasted one start would crash every other boot.
+// The marker becomes this file, and while it exists HOME never remounts.
+constexpr const char* kDisabledFile = "sdmc:/config/SwitchU/remount.off";
 
 ViDisplay g_display{};
 ViLayer g_layer{};
@@ -47,6 +55,7 @@ u64 g_retryAtTick = 0;
 u32 g_failures = 0;
 u64 g_remountStartTick = 0;
 u32 g_reopenLayerFailures = 0;
+u64 g_firstPresentTick = 0;   // != 0: the marker goes kMarkerKeepNs after this
 
 // The first, then one in 30: a retry each second would otherwise fill menu.log.
 bool logThisOne(u32 n) { return n <= 1 || n % 30 == 0; }
@@ -55,6 +64,9 @@ void clearCrashMarker() {
     std::error_code ec;
     std::filesystem::remove(kCrashMarker, ec);
 }
+
+// GpuDevice's first-frame hook (endFrame, main thread): starts the 30 s.
+void noteFirstPresent() { g_firstPresentTick = armGetSystemTick(); }
 
 // The steps of libnx's __nx_win_init (nx/source/display/default_window.c), in
 // its order, undoing what was opened when one fails, but returning the rc
@@ -158,13 +170,20 @@ void reopen(nxui::Application& app) {
                   g_failures ? ", after retries" : "");
     g_retrying = false;
     g_failures = 0;
-    // The marker goes with the first frame shown on the new swapchain (the
-    // boot's resolution hook fired long ago: initialize() presents a frame).
-    nxui::GpuDevice::setFirstFrameHook(clearCrashMarker);
+    // The marker goes 30 s after the first frame shown on the new swapchain
+    // (onTurn). (The boot's resolution hook fired long ago: initialize()
+    // presents a frame, so the first-frame hook is free.)
+    nxui::GpuDevice::setFirstFrameHook(noteFirstPresent);
     app.requestRedraw(); // the new layer shows nothing until the next present
 }
 
 void onTurn(nxui::Application& app) {
+    // Zero on almost every turn: one compare. Otherwise one tick read.
+    if (g_firstPresentTick != 0 && armGetSystemTick() - g_firstPresentTick >= armNsToTicks(kMarkerKeepNs)) {
+        g_firstPresentTick = 0;
+        clearCrashMarker();
+        DebugLog::log("[sftap] remount ok: 30 s of frames on the new display, %s removed", kCrashMarker);
+    }
     if (g_retrying) {
         if (armGetSystemTick() >= g_retryAtTick) reopen(app);
         return;
@@ -175,7 +194,9 @@ void onTurn(nxui::Application& app) {
     g_remountStartTick = armGetSystemTick();
     DebugLog::log("[sftap] remount request seen: reopening the display (layer %llu)",
                   static_cast<unsigned long long>(g_layerId));
-    std::ofstream(kCrashMarker) << "1"; // see kCrashMarker
+    g_firstPresentTick = 0; // a new remount: its own 30 s from its own first present
+    if (!(std::ofstream(kCrashMarker) << "1")) // see kCrashMarker
+        DebugLog::log("[sftap] could not write %s: remounting without the crash marker", kCrashMarker);
     // 1. GPU idle, swapchain gone (its buffers released from the window).
     app.gpu().dropSwapchain();
     // 2. Window, layer, display, vi session closed: the old binder session
@@ -215,10 +236,20 @@ void startRemountWatch() {
     nxui::Application::setTurnHook(onTurn);
     std::error_code ec;
     if (std::filesystem::exists(kCrashMarker, ec)) {
-        std::filesystem::remove(kCrashMarker, ec);
-        DebugLog::log("[sftap] remount disabled for this boot: the last HOME crashed during or after a display remount "
-                      "(%s was still there)", kCrashMarker);
-        return; // (the window is ours all the same; only the watcher stays off)
+        // (rename replaces an existing remount.off; if it fails, still create it)
+        std::filesystem::rename(kCrashMarker, kDisabledFile, ec);
+        if (ec) {
+            std::ofstream(kDisabledFile) << "1";
+            std::filesystem::remove(kCrashMarker, ec);
+        }
+        DebugLog::log("[sftap] the last HOME crashed during or after a display remount (%s was still there)",
+                      kCrashMarker);
+    }
+    // Every start while it exists (the window is ours all the same; only the
+    // watcher stays off).
+    if (std::filesystem::exists(kDisabledFile, ec)) {
+        DebugLog::log("[sftap] remount disabled: delete %s to turn it back on", kDisabledFile);
+        return;
     }
     // A plain file check off the render thread: the poll itself never waits
     // on the frame. (The menu has one FS session, __nx_fs_num_sessions = 1, so
