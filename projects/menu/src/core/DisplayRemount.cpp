@@ -8,6 +8,8 @@
 #include <switch.h>
 #include <sys/stat.h>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
 
 // libnx's vi.c: `__attribute__((weak)) u64 __nx_vi_layer_id = 0;` - the layer
 // viCreateLayer opens instead of asking am for a new managed one.
@@ -19,6 +21,14 @@ namespace {
 constexpr const char* kRequestPath = "sdmc:/config/switch-frame-tap/need_capture_remount";
 constexpr u64 kPollNs = 500'000'000ULL;       // the protocol's ~500 ms
 constexpr u64 kRetryNs = 1'000'000'000ULL;    // a remount that failed: try again each second
+// Crash marker, as main.cpp's resolution.try: written before the old swapchain
+// goes, removed once a frame was presented on the new one (or HOME exits
+// cleanly). deko3d traps on any failed binder call in the swapchain (create:
+// nwindowConfigureBuffer; every frame: dequeue/queue - dk_swapchain.cpp,
+// dk_device.cpp RaiseError), and after a remount every one of them goes
+// through Switch Frame Tap's mitm. One that fails there would crash HOME ~23 s
+// into every boot; with the marker the next HOME start skips the remount.
+constexpr const char* kCrashMarker = "sdmc:/config/SwitchU/remount.try";
 
 ViDisplay g_display{};
 ViLayer g_layer{};
@@ -36,6 +46,15 @@ bool g_retrying = false;      // a remount left no swapchain: retried from the t
 u64 g_retryAtTick = 0;
 u32 g_failures = 0;
 u64 g_remountStartTick = 0;
+u32 g_reopenLayerFailures = 0;
+
+// The first, then one in 30: a retry each second would otherwise fill menu.log.
+bool logThisOne(u32 n) { return n <= 1 || n % 30 == 0; }
+
+void clearCrashMarker() {
+    std::error_code ec;
+    std::filesystem::remove(kCrashMarker, ec);
+}
 
 // The steps of libnx's __nx_win_init (nx/source/display/default_window.c), in
 // its order, undoing what was opened when one fails, but returning the rc
@@ -54,11 +73,17 @@ Result openWindow(u64 reuseLayerId, const char** step) {
     rc = viCreateLayer(&g_display, &g_layer);
     __nx_vi_layer_id = 0;
     if (R_FAILED(rc) && reuseLayerId != 0) {
-        DebugLog::log("[sftap] reopening layer %llu failed rc=0x%X: asking am for a new one",
-                      static_cast<unsigned long long>(reuseLayerId), rc);
+        ++g_reopenLayerFailures;
+        if (logThisOne(g_reopenLayerFailures))
+            DebugLog::log("[sftap] reopening layer %llu failed rc=0x%X (%u times): asking am for a new one",
+                          static_cast<unsigned long long>(reuseLayerId), rc, g_reopenLayerFailures);
         rc = viCreateLayer(&g_display, &g_layer);
     }
     if (R_FAILED(rc)) { *step = "viCreateLayer"; viCloseDisplay(&g_display); viExit(); return rc; }
+    // Known from here on, before any later step can fail: a retry reopens
+    // this layer instead of asking am for one more each second (a closed
+    // managed layer stays am's until the applet exits).
+    g_layerId = g_layer.layer_id;
 
     rc = viSetLayerScalingMode(&g_layer, ViScalingMode_FitToLayer);
     if (R_FAILED(rc)) *step = "viSetLayerScalingMode";
@@ -75,7 +100,6 @@ Result openWindow(u64 reuseLayerId, const char** step) {
     // libnx's default size; GpuDevice sets 1920x1080 itself on a TV at boot,
     // and deko3d's swapchain sets the framebuffers' size on every window.
     nwindowSetDimensions(&g_window, 1280, 720);
-    g_layerId = g_layer.layer_id;
     g_open = true;
     return 0;
 }
@@ -111,8 +135,7 @@ void failed(const char* step, Result rc) {
     ++g_failures;
     g_retrying = true;
     g_retryAtTick = armGetSystemTick() + armNsToTicks(kRetryNs);
-    // the first few, then one in 30 (a retry each second could fill menu.log)
-    if (g_failures <= 5 || g_failures % 30 == 0)
+    if (logThisOne(g_failures))
         DebugLog::log("[sftap] remount requested -> failed at %s rc=0x%X (try %u; HOME keeps running, not drawing, retry in 1 s)",
                       step, rc, g_failures);
 }
@@ -135,6 +158,9 @@ void reopen(nxui::Application& app) {
                   g_failures ? ", after retries" : "");
     g_retrying = false;
     g_failures = 0;
+    // The marker goes with the first frame shown on the new swapchain (the
+    // boot's resolution hook fired long ago: initialize() presents a frame).
+    nxui::GpuDevice::setFirstFrameHook(clearCrashMarker);
     app.requestRedraw(); // the new layer shows nothing until the next present
 }
 
@@ -149,6 +175,7 @@ void onTurn(nxui::Application& app) {
     g_remountStartTick = armGetSystemTick();
     DebugLog::log("[sftap] remount request seen: reopening the display (layer %llu)",
                   static_cast<unsigned long long>(g_layerId));
+    std::ofstream(kCrashMarker) << "1"; // see kCrashMarker
     // 1. GPU idle, swapchain gone (its buffers released from the window).
     app.gpu().dropSwapchain();
     // 2. Window, layer, display, vi session closed: the old binder session
@@ -180,13 +207,23 @@ void exitWindow() {
         g_threadStarted = false;
     }
     closeWindow();
+    clearCrashMarker(); // a clean exit: whatever a remount did, it didn't crash HOME
 }
 
 void startRemountWatch() {
     nxui::GpuDevice::setWindow(&g_window);
     nxui::Application::setTurnHook(onTurn);
-    // A plain file check off the render thread: an SD card stall in stat()
-    // never holds up a frame. Below the main thread's priority (0x2C).
+    std::error_code ec;
+    if (std::filesystem::exists(kCrashMarker, ec)) {
+        std::filesystem::remove(kCrashMarker, ec);
+        DebugLog::log("[sftap] remount disabled for this boot: the last HOME crashed during or after a display remount "
+                      "(%s was still there)", kCrashMarker);
+        return; // (the window is ours all the same; only the watcher stays off)
+    }
+    // A plain file check off the render thread: the poll itself never waits
+    // on the frame. (The menu has one FS session, __nx_fs_num_sessions = 1, so
+    // a stat stuck on the SD card can still hold up file access elsewhere.)
+    // Below the main thread's priority (0x2C).
     const Result rc = threadCreate(&g_thread, watchThread, nullptr, g_threadStack, sizeof(g_threadStack), 0x3B, -2);
     if (R_SUCCEEDED(rc) && R_SUCCEEDED(threadStart(&g_thread))) {
         g_threadStarted = true;
