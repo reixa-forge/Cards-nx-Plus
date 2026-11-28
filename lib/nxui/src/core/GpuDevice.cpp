@@ -28,7 +28,7 @@ bool GpuDevice::initialize() {
     m_fbH = s_fbH;
     // A bigger picture than the 1280x720 the window starts with (1080p on a TV).
     if (m_fbW != FB_WIDTH || m_fbH != FB_HEIGHT)
-        nwindowSetDimensions(nwindowGetDefault(), static_cast<u32>(m_fbW), static_cast<u32>(m_fbH));
+        nwindowSetDimensions(window(), static_cast<u32>(m_fbW), static_cast<u32>(m_fbH));
     m_dev   = dk::DeviceMaker{}.setCbDebug(dkDebugCallback).create();
     m_queue = dk::QueueMaker{m_dev}.setFlags(DkQueueFlags_Graphics).create();
 
@@ -74,9 +74,34 @@ bool GpuDevice::initialize() {
 
     std::array<DkImage const*, NUM_FB> fbArray;
     for (int i = 0; i < NUM_FB; ++i) fbArray[i] = &m_fbImages[i];
-    m_swapchain = dk::SwapchainMaker{m_dev, nwindowGetDefault(), fbArray}.create();
+    m_swapchain = dk::SwapchainMaker{m_dev, window(), fbArray}.create();
 
     return true;
+}
+
+void GpuDevice::dropSwapchain() {
+    // Queued uploads first (they'd be submitted later onto a queue that is
+    // idle by then; harmless, but the batch must not span the remount).
+    if (m_uploadBatchActive)
+        endTextureUploadBatch();
+    // Every submitted frame done: none still renders into a framebuffer or
+    // waits on its present, so the frame fences are all signalled and the
+    // next beginFrame() after makeSwapchain() doesn't wait on a dead slot.
+    if (m_queue) m_queue.waitIdle();
+    m_swapchain = {}; // ~Swapchain: nwindowReleaseBuffers (deko3d dk_swapchain.cpp)
+    // (m_slot kept: cmdBuf() between frames still indexes a real buffer.)
+}
+
+bool GpuDevice::makeSwapchain() {
+    NWindow* win = window();
+    // deko3d traps on a bad window (DK_ERROR has no way back): checked here.
+    if (!m_dev || !win || !nwindowIsValid(win)) return false;
+    std::array<DkImage const*, NUM_FB> fbArray;
+    for (int i = 0; i < NUM_FB; ++i) fbArray[i] = &m_fbImages[i];
+    // The same framebuffers: their memory and contents never changed, only
+    // the window (and its binder) they are registered with.
+    m_swapchain = dk::SwapchainMaker{m_dev, win, fbArray}.create();
+    return static_cast<bool>(m_swapchain);
 }
 
 void GpuDevice::createFramebuffers() {

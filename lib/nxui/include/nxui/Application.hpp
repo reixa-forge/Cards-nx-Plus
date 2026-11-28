@@ -81,6 +81,11 @@ public:
     static constexpr float kDeepAfter = 30.f;
     /// Draw the next turn even if the screen is idle (something changed).
     void requestRedraw() { m_redrawRequested = true; }
+    /// Called at the start of every awake loop turn, outside any frame (no
+    /// beginFrame/endFrame open): the place to change the swapchain (HOME's
+    /// display remount). Keep it cheap: it runs ~60 times a second.
+    using TurnHook = void (*)(Application& app);
+    static void setTurnHook(TurnHook hook) { s_turnHook = hook; }
     /// Whether the applet's interactive in-data queue may hold something:
     /// its event, polled without waiting (a syscall, not an IPC). Popping the
     /// queue itself is an IPC call to am; activities that drain it every
@@ -127,6 +132,7 @@ private:
     float m_sinceLastPresent = 0.f;
     int m_turnsSincePresent = 0;
     std::uint64_t m_loopTurns = 0;
+    static inline TurnHook s_turnHook = nullptr;
     std::uint64_t m_presentedFrames = 0;
     uint64_t m_navHeldMask = 0;
     int m_navHeldFrames = 0;
