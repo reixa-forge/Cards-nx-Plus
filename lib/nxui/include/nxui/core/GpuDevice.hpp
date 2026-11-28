@@ -102,6 +102,21 @@ public:
     /// finish...() (any thread) waits for it and returns the pixels.
     bool beginFramebufferReadback();
     const uint8_t* finishFramebufferReadback(int& outW, int& outH);
+
+    /// The window the swapchain presents to. Before initialize(); null (the
+    /// default) is libnx's nwindowGetDefault(). HOME opens its own window
+    /// (the menu's DisplayRemount) so it can open it again on a vi session
+    /// made after Switch Frame Tap's vi mitm.
+    static void setWindow(NWindow* win) { s_window = win; }
+    /// Remount, step 1: waits for the GPU (no frame still reads a framebuffer
+    /// or waits on a present), then destroys the swapchain. deko3d's
+    /// ~Swapchain calls nwindowReleaseBuffers: the window is left disconnected
+    /// and can be closed. No beginFrame/endFrame until makeSwapchain().
+    void dropSwapchain();
+    /// Remount, step 2: a swapchain on the (new) window with the same
+    /// framebuffers. false (nothing made) when the window isn't valid.
+    bool makeSwapchain();
+    bool hasSwapchain() const { return static_cast<bool>(m_swapchain); }
 #endif
 
     int  width()  const { return m_fbW; }  // the framebuffers' real size
@@ -214,6 +229,7 @@ public:
     uint64_t imageMemoryBudget() const { return UINT64_MAX; }
     uint64_t imageMemoryAvailable() const { return UINT64_MAX; }
     struct EssentialScope {}; // no budget here
+    bool hasSwapchain() const { return true; } // SDL keeps its own window
 #endif
 
 private:
@@ -305,6 +321,10 @@ private:
     int m_fbW = FB_WIDTH, m_fbH = FB_HEIGHT;
     static inline int s_fbW = FB_WIDTH, s_fbH = FB_HEIGHT;
     static inline void (*s_firstFrameHook)() = nullptr;
+#ifdef NXUI_BACKEND_DEKO3D
+    static NWindow* window() { return s_window ? s_window : nwindowGetDefault(); }
+    static inline NWindow* s_window = nullptr;
+#endif
 };
 
 } // namespace nxui

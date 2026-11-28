@@ -2,6 +2,7 @@
 #include "core/WiiUMenuApp.hpp"
 #include "core/DebugLog.hpp"
 #include "core/Config.hpp"
+#include "core/DisplayRemount.hpp"
 #include "tutorial/TutorialActivity.hpp"
 #include <nxui/Application.hpp>
 #include <nxui/core/GpuDevice.hpp>
@@ -219,8 +220,15 @@ extern "C" void __appInit(void) {
     else
         DebugLog::log("[menu] nsInitialize OK");
 
+#ifdef HOMENX_OWN_DISPLAY
+    // libnx's __nx_win_init steps, with the window kept here so a Switch Frame
+    // Tap remount request can open it again (core/DisplayRemount.hpp).
+    homenx::display::initWindow();
+    DebugLog::log("[menu] display init done");
+#else
     __nx_win_init();
     DebugLog::log("[menu] __nx_win_init done");
+#endif
 
     svcOutputDebugString("[SwitchU-menu] __appInit done", 29);
 }
@@ -229,7 +237,11 @@ extern "C" void __appExit(void) {
     DebugLog::closeFileLog();
     switchu::FileLog::close();
 
+#ifdef HOMENX_OWN_DISPLAY
+    homenx::display::exitWindow();
+#else
     __nx_win_exit();
+#endif
 
     nsExit();
     accountExit();
@@ -448,6 +460,9 @@ int main(int argc, char* argv[]) {
             app.setActivity(makeMenuActivity(false));
         else
             app.setActivity(std::make_unique<TutorialActivity>(makeMenuActivity));
+#ifdef HOMENX_OWN_DISPLAY
+        homenx::display::startRemountWatch(); // before initialize: the swapchain goes on our window
+#endif
         DebugLog::log("[menu] app.initialize...");
         try {
             if (app.initialize()) {

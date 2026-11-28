@@ -300,6 +300,11 @@ void Application::run() {
             }
         }
 
+        if (s_turnHook) {
+            setPhase("turn hook (display remount)");
+            s_turnHook(*this);
+        }
+
         setPhase("reading the buttons");
         m_input.update();
         setPhase("handing the buttons to the screens");
@@ -320,7 +325,10 @@ void Application::run() {
             setPhase("HomeNX's screens (update)");
             m_activity->m_rootBox->update(dt);
 
-            if (m_renderEnabled) {
+            // No swapchain: a display remount that couldn't open the window
+            // again yet (the turn hook retries). Input and the daemon's
+            // messages keep going; only the drawing waits.
+            if (m_renderEnabled && m_gpu.hasSwapchain()) {
                 // Render tiers (Application.hpp): input and update keep their
                 // ~16 ms pace, only the drawing slows down when nothing moves.
                 // A skipped turn sleeps instead: without beginFrame waiting for
@@ -435,7 +443,7 @@ void Application::setSleeping(bool s) {
 }
 
 void Application::renderSleepFrames() {
-    if (!m_activity || !m_renderer || !m_renderEnabled) return;
+    if (!m_activity || !m_renderer || !m_renderEnabled || !m_gpu.hasSwapchain()) return;
     setPhase("rendering sleep frames");
     for (int i = 0; i < GpuDevice::NUM_FB; ++i) {
         m_activity->m_rootBox->update(0.016f);
