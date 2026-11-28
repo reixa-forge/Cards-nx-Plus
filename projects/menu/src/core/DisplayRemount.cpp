@@ -56,9 +56,6 @@ u32 g_failures = 0;
 u64 g_remountStartTick = 0;
 u32 g_reopenLayerFailures = 0;
 u64 g_firstPresentTick = 0;   // != 0: the marker goes kMarkerKeepNs after this
-// A remount began and its 30 s of frames have not passed yet (or it never got a
-// swapchain back): a clean exit now has not shown that the remount is safe.
-bool g_remountUnproven = false;
 // This many failed reopens in a row: remount.off, as after a crash (below).
 constexpr u32 kDisableAfterFailures = 10;
 
@@ -212,7 +209,6 @@ void onTurn(nxui::Application& app) {
     if (g_firstPresentTick != 0 && armGetSystemTick() - g_firstPresentTick >= armNsToTicks(kMarkerKeepNs)) {
         g_firstPresentTick = 0;
         clearCrashMarker();
-        g_remountUnproven = false;
         DebugLog::log("[sftap] remount ok: 30 s of frames on the new display, %s removed", kCrashMarker);
     }
     if (g_retrying) {
@@ -226,7 +222,6 @@ void onTurn(nxui::Application& app) {
     DebugLog::log("[sftap] remount request seen: reopening the display (layer %llu)",
                   static_cast<unsigned long long>(g_layerId));
     g_firstPresentTick = 0; // a new remount: its own 30 s from its own first present
-    g_remountUnproven = true;
     if (!(std::ofstream(kCrashMarker) << "1")) // see kCrashMarker
         DebugLog::log("[sftap] could not write %s: remounting without the crash marker", kCrashMarker);
     // 1. GPU idle, swapchain gone (its buffers released from the window).
@@ -259,17 +254,18 @@ void exitWindow() {
         threadClose(&g_thread);
         g_threadStarted = false;
     }
-    // A clean exit proves a remount safe only once it had its swapchain back
-    // and its 30 s of frames. Before that (still retrying, or inside the 30 s)
-    // clearing the marker would let the next boot remount into the same
-    // invisible display again: disable instead, as after a crash.
-    const bool unproven = g_retrying || g_remountUnproven;
+    // A clean exit is not a crash (reboots are frequent): the marker just
+    // goes - also inside the 30 s, once the new swapchain has presented. Only
+    // a remount that never got a swapchain back (still retrying) is turned
+    // into remount.off: clearing the marker then would let the next boot
+    // remount into the same invisible display again.
+    const bool noSwapchain = g_retrying;
     closeWindow();
-    if (!unproven) {
+    if (!noSwapchain) {
         clearCrashMarker(); // whatever a remount did, it didn't crash HOME
     } else {
         const bool off = crashMarkerToDisabled();
-        DebugLog::log("[sftap] exit before the remount was proven (%s): %s", g_retrying ? "no swapchain back" : "inside its 30 s",
+        DebugLog::log("[sftap] exit while the remount had no swapchain back: %s",
                       off ? "remount disabled for the next boots" : "could not write remount.off, marker kept");
     }
 }
