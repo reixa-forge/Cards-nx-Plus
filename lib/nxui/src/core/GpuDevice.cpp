@@ -94,7 +94,10 @@ void GpuDevice::dropSwapchain() {
 
 bool GpuDevice::makeSwapchain() {
     NWindow* win = window();
-    // deko3d traps on a bad window (DK_ERROR has no way back): checked here.
+    // Only a missing or closed window is caught here (deko3d's checks would
+    // trap on it). A binder call that fails inside the create
+    // (nwindowConfigureBuffer) still traps in deko3d: the menu's remount
+    // keeps a crash marker for that (DisplayRemount.cpp, remount.try).
     if (!m_dev || !win || !nwindowIsValid(win)) return false;
     std::array<DkImage const*, NUM_FB> fbArray;
     for (int i = 0; i < NUM_FB; ++i) fbArray[i] = &m_fbImages[i];

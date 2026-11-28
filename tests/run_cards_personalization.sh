@@ -63,3 +63,6 @@ ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/widget-test"
 echo 'Widget model tests passed.'
 c++ -std=gnu++20 -Iprojects/common/include "${sanitizer_flags[@]}" tests/safe_file_test.cpp -o "$test_dir/safe-file-test"
 ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/safe-file-test"
+c++ -std=gnu++20 -Iprojects/common/include "${sanitizer_flags[@]}" tests/remount_edge_test.cpp -o "$test_dir/remount-edge-test"
+ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/remount-edge-test"
+echo 'Remount request edge tests passed.'
