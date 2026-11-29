@@ -58,7 +58,14 @@ public:
     // (readback) stay 1280x720, as before.
     static constexpr int FB_WIDTH  = 1280;
     static constexpr int FB_HEIGHT = 720;
-    static constexpr int NUM_FB    = 2;
+    // 3, not 2 (2026-11-29): Switch Frame Tap copies HOME's last presented
+    // framebuffer while the menu draws the next one. With 2, the menu starts
+    // redrawing that buffer about one frame after presenting it - about as
+    // long as the copy takes - so most HOME copies had to be checked and
+    // re-read (28 fps streamed while the menu drew 44). With 3 it is redrawn
+    // only two frames later, as with games. ~3.7 MB more at 720p (8.3 MB at
+    // 1080p) from the menu's own heap.
+    static constexpr int NUM_FB    = 3;
     // Before initialize(): the framebuffers' real size (1280x720 or 1920x1080).
     static void setResolution(int w, int h) { s_fbW = w; s_fbH = h; }
     // Once the first frame is on screen (a new resolution that works: see the menu's main).
