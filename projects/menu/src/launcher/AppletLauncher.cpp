@@ -1,5 +1,6 @@
 #include "AppletLauncher.hpp"
 #include "core/DebugLog.hpp"
+#include "core/DisplayRemount.hpp"
 #ifdef SWITCHU_MENU
 #include "smi_commands.hpp"
 #include <switchu/smi_protocol.hpp>
@@ -134,12 +135,18 @@ void AppletLauncher::enterSleep() {
 void AppletLauncher::shutdown() {
     if (!preparePowerAction()) return;
     DebugLog::log("[launcher] requesting shutdown");
+#ifdef HOMENX_OWN_DISPLAY
+    homenx::display::beforePowerOff();
+#endif
     switchu::menu::smi_cmd::shutdown();
 }
 
 void AppletLauncher::reboot() {
     if (!preparePowerAction()) return;
     DebugLog::log("[launcher] requesting reboot");
+#ifdef HOMENX_OWN_DISPLAY
+    homenx::display::beforePowerOff();
+#endif
     switchu::menu::smi_cmd::reboot();
 }
 
@@ -907,6 +914,9 @@ bool AppletLauncher::rebootToHekate() {
         if (!asked) return false;
 #ifdef SWITCHU_MENU
         if (!preparePowerAction()) return false;
+#ifdef HOMENX_OWN_DISPLAY
+        homenx::display::beforePowerOff();
+#endif
         return R_SUCCEEDED(switchu::menu::smi_cmd::reboot());
 #else
         Result rc = spsmInitialize();
@@ -953,6 +963,9 @@ bool AppletLauncher::rebootToHekate() {
     // hbl: the daemon (the system applet) asks am; the .nro build is hbl itself.
 #ifdef SWITCHU_MENU
     if (!preparePowerAction()) return false;
+#ifdef HOMENX_OWN_DISPLAY
+    homenx::display::beforePowerOff();
+#endif
     rc = switchu::menu::smi_cmd::rebootToPayload();
     DebugLog::log("[launcher] reboot to payload rc=0x%X", rc);
     return R_SUCCEEDED(rc);

@@ -270,6 +270,21 @@ void exitWindow() {
     }
 }
 
+void beforePowerOff() {
+    // A reboot or power-off asked for from the menu ends HOME without
+    // __appExit, so exitWindow's clean-exit rule never ran and a reboot inside
+    // a remount's 30 s left the marker: the next boot took it for a crash and
+    // turned remounts off for good (menu.log 2026-11-29: "requesting reboot"
+    // 23 s after a remount that was presenting, then remount.off all day).
+    // Same decision as exitWindow: a swapchain came back -> not a crash.
+    if (g_retrying) return; // no swapchain back: the marker stays, as on exit
+    g_firstPresentTick = 0;
+    std::error_code ec;
+    if (!std::filesystem::exists(kCrashMarker, ec)) return;
+    clearCrashMarker();
+    DebugLog::log("[sftap] power off / reboot inside a remount's 30 s: not a crash, %s removed", kCrashMarker);
+}
+
 void startRemountWatch() {
     nxui::GpuDevice::setWindow(&g_window);
     nxui::Application::setTurnHook(onTurn);

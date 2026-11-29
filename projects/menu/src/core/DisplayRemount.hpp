@@ -28,6 +28,10 @@ void exitWindow();
 // remount.off; while remount.off exists HOME never remounts (delete it to
 // turn remounts back on).
 void startRemountWatch();
+// Before a reboot or power-off the menu asks for (those end HOME without
+// __appExit): a remount whose swapchain came back is not a crash, so its
+// crash marker goes, as exitWindow does on a clean exit.
+void beforePowerOff();
 
 } // namespace homenx::display
 
