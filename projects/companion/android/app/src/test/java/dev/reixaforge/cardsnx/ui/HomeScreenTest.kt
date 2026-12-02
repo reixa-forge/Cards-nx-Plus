@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -125,8 +128,11 @@ class HomeScreenTest {
         }
         compose.onNodeWithTag(HomeTags.LIST).performScrollToNode(hasText("Zelda"))
         compose.onNodeWithText("Zelda").performClick()
-        compose.onNodeWithText("Play on Switch").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Play on Switch").assertIsDisplayed().assertIsEnabled()
+        val before = compose.onRoot(useUnmergedTree = true).printToString()
+        compose.onNodeWithText("Play on Switch").performClick()
         compose.waitForIdle()
-        assertEquals(listOf<Command>(Launch("0100F2C0115B6000")), sent)
+        val after = compose.onRoot(useUnmergedTree = true).printToString()
+        assertEquals("BEFORE\n$before\nAFTER\n$after", listOf<Command>(Launch("0100F2C0115B6000")), sent)
     }
 }
