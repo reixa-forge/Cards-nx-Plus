@@ -475,17 +475,7 @@ private fun SharedTransitionScope.GameTile(
                 .aspectRatio(1f)
                 .then(if (isPlaying) Modifier.border(3.dp, Cards.Teal, RoundedCornerShape(24.dp)).padding(5.dp) else Modifier),
         ) {
-            AnimatedVisibility(!hidden, enter = fadeIn(tween(150, delayMillis = 120)), exit = fadeOut(tween(90))) {
-                GameIcon(
-                    game.tid,
-                    game.name,
-                    Modifier
-                        .sharedElement(rememberSharedContentState(iconKey(game.tid)), this@AnimatedVisibility)
-                        .fillMaxSize()
-                        .clip(Cards.TileShape)
-                        .indication(source, ripple()),
-                )
-            }
+            TileIcon(game, hidden, source)
         }
         Text(
             game.name,
@@ -495,6 +485,23 @@ private fun SharedTransitionScope.GameTile(
             minLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 7.dp),
+        )
+    }
+}
+
+/** The tile's icon; it hides while the sheet shows it (the shared element flies between the two). */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.TileIcon(game: Game, hidden: Boolean, source: MutableInteractionSource) {
+    AnimatedVisibility(!hidden, enter = fadeIn(tween(150, delayMillis = 120)), exit = fadeOut(tween(90))) {
+        GameIcon(
+            game.tid,
+            game.name,
+            Modifier
+                .sharedElement(rememberSharedContentState(iconKey(game.tid)), this@AnimatedVisibility)
+                .fillMaxSize()
+                .clip(Cards.TileShape)
+                .indication(source, ripple()),
         )
     }
 }
