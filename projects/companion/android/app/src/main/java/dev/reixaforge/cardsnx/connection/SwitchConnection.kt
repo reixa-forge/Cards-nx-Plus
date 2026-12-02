@@ -67,14 +67,14 @@ class SwitchConnection(
     private val network: NetworkInfo,
     private val onIpChanged: suspend (String) -> Unit,
     private val clock: Clock = SystemClock,
-) {
+) : SwitchLink {
     private val client = client.newBuilder().connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
 
     private val _state = MutableStateFlow<LinkState>(LinkState.NotPaired)
-    val state: StateFlow<LinkState> = _state.asStateFlow()
+    override val state: StateFlow<LinkState> = _state.asStateFlow()
 
     private val _messages = MutableSharedFlow<SwitchMessage>(extraBufferCapacity = 64)
-    val messages: SharedFlow<SwitchMessage> = _messages.asSharedFlow()
+    override val messages: SharedFlow<SwitchMessage> = _messages.asSharedFlow()
 
     private val _frames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val frames: SharedFlow<ByteArray> = _frames.asSharedFlow()
@@ -120,7 +120,7 @@ class SwitchConnection(
     }
 
     /** Sends [cmd] if Online; false otherwise (or if the socket refused it). */
-    fun send(cmd: Command): Boolean {
+    override fun send(cmd: Command): Boolean {
         val ws = onlineSocket ?: return false
         if (_state.value !is LinkState.Online) return false
         return ws.send(Codec.encode(cmd))

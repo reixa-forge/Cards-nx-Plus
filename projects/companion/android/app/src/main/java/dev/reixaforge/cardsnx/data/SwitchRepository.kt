@@ -1,0 +1,209 @@
+package dev.reixaforge.cardsnx.data
+
+import dev.reixaforge.cardsnx.connection.SwitchLink
+import dev.reixaforge.cardsnx.protocol.Achievements
+import dev.reixaforge.cardsnx.protocol.AchievementsCmd
+import dev.reixaforge.cardsnx.protocol.AlbumAfter
+import dev.reixaforge.cardsnx.protocol.AlbumBefore
+import dev.reixaforge.cardsnx.protocol.Alert
+import dev.reixaforge.cardsnx.protocol.Friend
+import dev.reixaforge.cardsnx.protocol.Friends
+import dev.reixaforge.cardsnx.protocol.FriendsCmd
+import dev.reixaforge.cardsnx.protocol.Game
+import dev.reixaforge.cardsnx.protocol.Games
+import dev.reixaforge.cardsnx.protocol.GamesCmd
+import dev.reixaforge.cardsnx.protocol.Hello
+import dev.reixaforge.cardsnx.protocol.Homebrew
+import dev.reixaforge.cardsnx.protocol.HomebrewApp
+import dev.reixaforge.cardsnx.protocol.HomebrewCmd
+import dev.reixaforge.cardsnx.protocol.Music
+import dev.reixaforge.cardsnx.protocol.MusicCmd
+import dev.reixaforge.cardsnx.protocol.PadCmd
+import dev.reixaforge.cardsnx.protocol.Pic
+import dev.reixaforge.cardsnx.protocol.PicAssembler
+import dev.reixaforge.cardsnx.protocol.PicPart
+import dev.reixaforge.cardsnx.protocol.Profile
+import dev.reixaforge.cardsnx.protocol.ProfileCmd
+import dev.reixaforge.cardsnx.protocol.Settings
+import dev.reixaforge.cardsnx.protocol.SettingsCmd
+import dev.reixaforge.cardsnx.protocol.SwitchMessage
+import dev.reixaforge.cardsnx.protocol.SwitchState
+import dev.reixaforge.cardsnx.protocol.Sys
+import dev.reixaforge.cardsnx.protocol.SysCmd
+import dev.reixaforge.cardsnx.protocol.Toast
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+
+/** The app's tabs; [SwitchRepository.refresh] asks the Switch for what each one shows. */
+enum class Tab { Home, Album, Remote, Me, Awards, Settings }
+
+/** `http://<ip>:8765/icon/<TID16>?key=<key>`: a game's icon, served by the paired Switch. */
+fun iconUrl(ip: String, key: String, tid: String): String = "http://$ip:8765/icon/$tid?key=$key"
+
+/**
+ * What the app knows about the Switch. Starts from [cache], follows the connection's messages and
+ * asks for data whenever a link comes up.
+ *
+ * Collecting [SwitchLink.messages] starts in the constructor, before the caller starts the
+ * connection, because that flow has no replay: the first `hello` carries the Switch's state.
+ */
+class SwitchRepository(
+    private val connection: SwitchLink,
+    private val cache: DiskCache,
+    val album: AlbumStore,
+    private val scope: CoroutineScope,
+) {
+    private val cached = cache.load()
+
+    private val _state = MutableStateFlow<SwitchState?>(null)
+    val state: StateFlow<SwitchState?> = _state.asStateFlow()
+
+    private val _games = MutableStateFlow(sorted(cached.games?.games.orEmpty()))
+    val games: StateFlow<List<Game>> = _games.asStateFlow()
+
+    private val _homebrew = MutableStateFlow(cached.homebrew?.list.orEmpty())
+    val homebrew: StateFlow<List<HomebrewApp>> = _homebrew.asStateFlow()
+
+    private val _profile = MutableStateFlow(cached.profile)
+    val profile: StateFlow<Profile?> = _profile.asStateFlow()
+
+    private val _friends = MutableStateFlow(cached.friends?.friends.orEmpty())
+    val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
+
+    private val _achievements = MutableStateFlow(cached.achievements)
+    val achievements: StateFlow<Achievements?> = _achievements.asStateFlow()
+
+    private val _settings = MutableStateFlow<Map<String, JsonPrimitive>>(cached.settings?.values.orEmpty())
+    val settings: StateFlow<Map<String, JsonPrimitive>> = _settings.asStateFlow()
+
+    private val _music = MutableStateFlow<Music?>(null)
+    val music: StateFlow<Music?> = _music.asStateFlow()
+
+    private val _brightness = MutableStateFlow<Int?>(null)
+    val brightness: StateFlow<Int?> = _brightness.asStateFlow()
+
+    private val _avatars = MutableStateFlow(cached.faces)
+    /** Profile pictures: `"me"` and the ids of friends. */
+    val avatars: StateFlow<Map<String, File>> = _avatars.asStateFlow()
+
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** Text of the Switch's `toast` and `alert` messages. */
+    val notices: SharedFlow<String> = _notices.asSharedFlow()
+
+    private val assembler = PicAssembler()
+    @Volatile private var tab = Tab.Home
+
+    init {
+        // Subscribed before this returns, so the connection can be started right after.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            connection.messages.collect { handle(it) }
+        }
+    }
+
+    /** Asks the Switch for what [tab] shows, and remembers it as the open tab (it is asked again on reconnect). */
+    fun refresh(tab: Tab) {
+        this.tab = tab
+        ask(tab)
+    }
+
+    /** Asks for the 12 photos older than the oldest one held. */
+    fun loadOlderPhotos() {
+        album.photos.value.lastOrNull()?.let { connection.send(AlbumBefore(it.key)) }
+    }
+
+    /** Waits until everything received so far is on disk. */
+    suspend fun flush() {
+        cache.flush()
+        album.flush()
+    }
+
+    private fun ask(tab: Tab) {
+        when (tab) {
+            Tab.Me -> {
+                connection.send(ProfileCmd)
+                connection.send(FriendsCmd(_avatars.value.keys.filter { it != "me" }.sorted()))
+            }
+            Tab.Awards -> connection.send(AchievementsCmd)
+            Tab.Settings -> connection.send(SettingsCmd)
+            Tab.Remote -> {
+                connection.send(PadCmd(0, 0f, 0f, 0f, 0f))
+                connection.send(MusicCmd())
+                connection.send(SysCmd())
+            }
+            Tab.Home, Tab.Album -> {}
+        }
+    }
+
+    /** Every hello follows the link coming Online, so [SwitchLink.send] works here. */
+    private fun cameOnline() {
+        connection.send(GamesCmd)
+        connection.send(HomebrewCmd)
+        connection.send(AlbumAfter(album.photos.value.firstOrNull()?.key ?: ""))
+        ask(tab)
+    }
+
+    private fun handle(m: SwitchMessage) {
+        when (m) {
+            is Hello -> {
+                m.state?.let { _state.value = it }
+                cameOnline()
+            }
+            is SwitchState -> _state.value = m
+            is Games -> {
+                _games.value = sorted(m.games)
+                cache.save(m)
+            }
+            is Homebrew -> {
+                _homebrew.value = m.list
+                cache.save(m)
+            }
+            is Profile -> {
+                _profile.value = m
+                cache.save(m)
+            }
+            is Friends -> {
+                _friends.value = m.friends
+                cache.save(m)
+            }
+            is Achievements -> {
+                _achievements.value = m
+                cache.save(m)
+            }
+            is Settings -> {
+                _settings.value = m.values
+                cache.save(m)
+            }
+            is Music -> _music.value = m
+            is Sys -> _brightness.value = m.brightness
+            is Toast -> _notices.tryEmit(m.text)
+            is Alert -> _notices.tryEmit(m.text)
+            is PicPart -> assembler.add(m)?.let(::handlePic)
+            else -> {}
+        }
+    }
+
+    private fun handlePic(pic: Pic) {
+        when (pic.kind) {
+            "photo" -> album.add(pic)
+            "avatar", "friend" -> {
+                val id = if (pic.kind == "avatar") "me" else pic.key
+                scope.launch {
+                    cache.saveFace(id, pic.jpeg)?.let { file -> _avatars.update { it + (id to file) } }
+                }
+            }
+        }
+    }
+
+    private fun sorted(games: List<Game>): List<Game> = games.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+}
