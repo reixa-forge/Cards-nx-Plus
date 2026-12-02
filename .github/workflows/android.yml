@@ -33,6 +33,14 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      # Robolectric fetches its android-all jar (~100 MB) from Maven Central at test time;
+      # keep it between runs (an uncached fetch hit Maven's rate limit, HTTP 429).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('projects/companion/android/gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+
       - name: Checker self-test
         run: python3 "$GITHUB_WORKSPACE/tools/check_android_app.py" --self-test
 
