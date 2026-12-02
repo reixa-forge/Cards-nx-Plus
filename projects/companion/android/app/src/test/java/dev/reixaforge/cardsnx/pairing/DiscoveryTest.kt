@@ -1,5 +1,6 @@
 package dev.reixaforge.cardsnx.pairing
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -92,5 +93,30 @@ class DiscoveryTest {
         val none = Fake(emptyMap())
         assertEquals(DiscoveryResult.NotFound, Discovery(none).find(key, null, "192.168.1.5", 32))
         assertTrue(none.calls.isEmpty())
+    }
+
+    @Test
+    fun found_cancels_probes_still_running() = runTest {
+        val cancelled = mutableListOf<String>()
+        val prober = Prober { ip, _ ->
+            when (ip) {
+                "192.168.1.2" -> {
+                    delay(10)
+                    ProbeResult.Found
+                }
+                "192.168.1.3" -> try {
+                    awaitCancellation()
+                } finally {
+                    cancelled += ip
+                }
+                else -> {
+                    delay(10)
+                    ProbeResult.Nothing
+                }
+            }
+        }
+        val r = Discovery(prober, parallelism = 4).find(key, null, "192.168.1.5", 24)
+        assertEquals(DiscoveryResult.Found("192.168.1.2"), r)
+        assertEquals(listOf("192.168.1.3"), cancelled)
     }
 }
