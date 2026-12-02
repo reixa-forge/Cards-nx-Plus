@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -21,10 +20,11 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        application.graph // built here, on the main thread, before anything is shown
         val factory = viewModelFactory {
             initializer {
                 val g = application.graph
-                AppViewModel(g.pairing, g.connection, g.repository, g.icons, ProcessLifecycleOwner.get().lifecycle)
+                AppViewModel(g.pairing, g.connection, g.repository, g.icons)
             }
         }
         val vm = ViewModelProvider(this, factory)[AppViewModel::class.java]

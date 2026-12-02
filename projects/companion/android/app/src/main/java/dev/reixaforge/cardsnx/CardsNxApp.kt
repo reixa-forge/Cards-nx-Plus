@@ -5,7 +5,11 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import coil3.ImageLoader
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.reixaforge.cardsnx.connection.ConnectionKeeper
+import dev.reixaforge.cardsnx.connection.LinkControl
 import dev.reixaforge.cardsnx.connection.OkHttpProber
+import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.connection.SwitchConnection
 import dev.reixaforge.cardsnx.data.AlbumStore
 import dev.reixaforge.cardsnx.data.DiskCache
@@ -30,6 +34,7 @@ class CardsNxApp : Application() {
  * the [SwitchRepository]. The repository is built right after the connection and before anything
  * starts it, because the connection's messages are not replayed.
  */
+/** Built on the main thread (it observes the process lifecycle). */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -61,6 +66,20 @@ class AppGraph(context: Context) {
     )
 
     val icons: ImageLoader = IconLoader.create(app, client, app.cacheDir)
+
+    /** Connects while the app is in the foreground, for as long as the process lives. */
+    val keeper = ConnectionKeeper(
+        pairing.paired,
+        object : LinkControl {
+            override fun start(paired: PairedSwitch) = connection.start(paired)
+            override fun pause() = connection.pause()
+            override fun resume() = connection.resume()
+            override fun stop() = connection.stop()
+        },
+        ProcessLifecycleOwner.get().lifecycle,
+        // Main: lifecycle observers are added and called on the main thread.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    )
 }
 
 val Context.graph: AppGraph get() = (applicationContext as CardsNxApp).graph

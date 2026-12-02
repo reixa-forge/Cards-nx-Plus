@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.reixaforge.cardsnx.protocol.Game
@@ -196,7 +197,7 @@ private fun SharedTransitionScope.SheetBody(
                     letterSize = 26.sp,
                 )
                 Column(Modifier.weight(1f)) {
-                    Text(g.name, style = MaterialTheme.typography.titleLarge, maxLines = 3)
+                    Text(g.name, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(note(g), style = MaterialTheme.typography.bodyMedium, color = Cards.Muted, modifier = Modifier.padding(top = 2.dp))
                 }
             }

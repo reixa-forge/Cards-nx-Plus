@@ -93,7 +93,11 @@ fun QrScanner(onFound: (PairedSwitch) -> Unit, onCancel: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val found by rememberUpdatedState(onFound)
     var hint by remember { mutableStateOf("Point it at the QR code on your Switch") }
-    val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val preview = remember { PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            // A TextureView, so the rounded frame clips the picture (a SurfaceView would ignore it).
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        } }
 
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()

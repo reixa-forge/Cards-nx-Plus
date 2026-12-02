@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.ui.theme.Cards
@@ -64,8 +66,6 @@ private fun dotColor(state: LinkState): Color = when (state) {
 @Composable
 fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val dot by animateColorAsState(dotColor(state), tween(300), label = "dot")
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val breath by pulse.animateFloat(0.35f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "breath")
     val online = state is LinkState.Online
     Row(
         modifier
@@ -79,15 +79,7 @@ fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .graphicsLayer { alpha = if (state == LinkState.Connecting) breath else 1f }
-                .drawBehind {
-                    if (online) drawCircle(dot.copy(alpha = 0.35f), radius = size.minDimension)
-                    drawCircle(dot)
-                },
-        )
+        Dot(dot, glow = online, breathing = state == LinkState.Connecting)
         AnimatedContent(
             targetState = pillText(state),
             transitionSpec = {
@@ -101,8 +93,32 @@ fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> 
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
                 color = if (online) Cards.Ink else Cards.Muted,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
+
+/**
+ * The pill's dot. Only while [breathing] does an infinite animation run (and redraw every frame);
+ * otherwise the dot is static and the pill costs nothing between changes.
+ */
+@Composable
+private fun Dot(color: Color, glow: Boolean, breathing: Boolean) {
+    val breath: State<Float>? = if (breathing) {
+        rememberInfiniteTransition(label = "pulse")
+            .animateFloat(0.35f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "breath")
+    } else {
+        null
+    }
+    Box(
+        Modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = breath?.value ?: 1f }
+            .drawBehind {
+                if (glow) drawCircle(color.copy(alpha = 0.35f), radius = size.minDimension)
+                drawCircle(color)
+            },
+    )
+}

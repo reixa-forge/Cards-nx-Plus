@@ -14,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -234,31 +236,50 @@ private fun AppShell(vm: AppViewModel) {
     }
 }
 
+/**
+ * Title and status pill. On a wide header they share a row (the pill takes at most about half);
+ * below 380 dp the pill sits under the title, so its words never break.
+ */
 @Composable
 private fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
-    Row(
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .heightIn(min = 64.dp)
             .padding(start = 20.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AnimatedContent(
-            targetState = title,
-            modifier = Modifier.weight(1f),
-            transitionSpec = {
-                (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(tween(240)) { it / 3 }) togetherWith fadeOut(tween(100))
-            },
-            label = "title",
-        ) { Text(it, style = MaterialTheme.typography.headlineMedium) }
-        StatusPill(
-            link,
-            Modifier.widthIn(max = 220.dp),
-            onClick = if (link == LinkState.WrongKey) onRepair else null,
-        )
+        val stacked = maxWidth < 380.dp
+        val pill: @Composable (Modifier) -> Unit = { modifier ->
+            StatusPill(link, modifier, onClick = if (link == LinkState.WrongKey) onRepair else null)
+        }
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HeaderTitle(title, Modifier.fillMaxWidth())
+                pill(Modifier)
+            }
+        } else {
+            Row(
+                Modifier.heightIn(min = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HeaderTitle(title, Modifier.weight(1f))
+                pill(Modifier.widthIn(max = maxWidth * 0.55f))
+            }
+        }
     }
+}
+
+@Composable
+private fun HeaderTitle(title: String, modifier: Modifier) {
+    AnimatedContent(
+        targetState = title,
+        modifier = modifier,
+        transitionSpec = {
+            (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(tween(240)) { it / 3 }) togetherWith fadeOut(tween(100))
+        },
+        label = "title",
+    ) { Text(it, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable

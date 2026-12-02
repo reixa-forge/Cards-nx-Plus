@@ -333,9 +333,16 @@ private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Bool
                     Skeleton(Modifier.padding(top = 8.dp).width(70.dp).height(12.dp), RoundedCornerShape(6.dp))
                 } else {
                     val label = if (!online) "Last seen" else if (p != null) "Now playing" else "On the Switch"
-                    val name = p?.name ?: if (online) "In HOME" else "Switch is asleep or off"
+                    val name = p?.name ?: when {
+                        online -> "In HOME"
+                        // Only "can't find it" suggests it is off; busy or re-paired are told by the pill.
+                        linkState == LinkState.Offline -> "Switch is asleep or off"
+                        else -> "Not connected"
+                    }
+                    // A running "for N min" only while the Switch is there to vouch for it.
+                    val duration = if (online && p != null && p.since > 0) since(p.since, now) else ""
                     AnimatedContent(
-                        targetState = Triple(label, name, if (p != null && p.since > 0) since(p.since, now) else ""),
+                        targetState = Triple(label, name, duration),
                         transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) },
                         label = "now",
                     ) { (l, n, s) ->

@@ -1,6 +1,13 @@
 package dev.reixaforge.cardsnx.ui.pairing
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,6 +100,12 @@ object PairingTags {
 const val BAD_PAIRING_TEXT = "That's not a pairing link or key. Use Pair a phone on your Switch."
 private const val NO_CAMERA_TEXT = "The camera isn't allowed. Allow it for CardsNX in Settings, then try again."
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 /** Whether this device has a camera to scan with. */
 @Composable
 fun rememberCanScan(): Boolean {
@@ -119,6 +132,11 @@ fun PairingScreen(
     var text by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var scanning by rememberSaveable { mutableStateOf(false) }
+    /** The camera was refused for good: only the app's settings page can allow it now. */
+    var cameraBlocked by rememberSaveable { mutableStateOf(false) }
+    // The box keeps its last text while it closes, so it shrinks instead of snapping empty.
+    var shownMessage by remember { mutableStateOf(message) }
+    if (message != null) shownMessage = message
     val shake = remember { Animatable(0f) }
 
     fun done(s: PairedSwitch) {
@@ -149,6 +167,9 @@ fun PairingScreen(
             scanning = true
         } else {
             message = NO_CAMERA_TEXT
+            // Denied and no rationale to show: Android won't ask again.
+            val activity = context.findActivity()
+            cameraBlocked = activity != null && !activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
             haptics.reject()
         }
     }
@@ -157,6 +178,7 @@ fun PairingScreen(
         haptics.tick()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             message = null
+            cameraBlocked = false
             scanning = true
         } else {
             permission.launch(Manifest.permission.CAMERA)
@@ -262,20 +284,42 @@ fun PairingScreen(
                     enter = expandVertically(tween(220)) + fadeIn(tween(220)),
                     exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
                 ) {
-                    Text(
-                        message.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Cards.Muted,
-                        modifier = Modifier
+                    val box = RoundedCornerShape(18.dp)
+                    Column(
+                        Modifier
                             .padding(top = 14.dp)
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(box)
                             .background(Cards.Teal.copy(alpha = 0.08f))
-                            .border(1.dp, Cards.Teal.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag(PairingTags.MESSAGE),
-                    )
+                            .border(1.dp, Cards.Teal.copy(alpha = 0.25f), box)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            shownMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Cards.Muted,
+                            modifier = Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag(PairingTags.MESSAGE),
+                        )
+                        if (shownMessage == NO_CAMERA_TEXT && cameraBlocked) {
+                            SoftButton(
+                                "Open settings",
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null),
+                                    )
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (e: ActivityNotFoundException) {
+                                        // No settings app to open: the message still says what to do.
+                                    }
+                                },
+                                modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }
