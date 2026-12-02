@@ -2,6 +2,7 @@ package dev.reixaforge.cardsnx.ui.home
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animate
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
@@ -51,7 +53,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -88,7 +89,6 @@ internal fun SharedTransitionScope.GameSheet(
     if (game != null) last = game
     val open = game != null
 
-    val density = LocalDensity.current
     var drag by remember { mutableFloatStateOf(0f) }
     var back by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(open) {
@@ -109,83 +109,104 @@ internal fun SharedTransitionScope.GameSheet(
     }
 
     with(scope) {
-        AnimatedVisibility(open, enter = fadeIn(tween(220)), exit = fadeOut(tween(200))) {
+        // One layer: the scrim holds the sheet, so a tap reaches the sheet's buttons first and only
+        // a tap that nothing on the sheet takes closes it.
+        AnimatedVisibility(open, enter = fadeIn(tween(220)), exit = fadeOut(tween(220, delayMillis = 60))) {
+            val visibility = this
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(Color(0x99040610))
                     .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-                    .semantics { contentDescription = "Close"; onClick { onDismiss(); true } },
-            )
-        }
-        AnimatedVisibility(
-            open,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 500f)) { it } + fadeIn(tween(120)),
-            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220, delayMillis = 60)),
-        ) {
-            val g = last ?: return@AnimatedVisibility
-            val dismissPx = with(density) { 120.dp.toPx() }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        translationY = drag + back * 48.dp.toPx()
-                        val s = 1f - back * 0.06f
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                    }
-                    .clip(SheetShape)
-                    .background(Cards.Panel)
-                    .border(1.dp, Cards.Line, SheetShape)
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .draggable(
-                        rememberDraggableState { d -> drag = (drag + d).coerceAtLeast(0f) },
-                        Orientation.Vertical,
-                        onDragStopped = { v ->
-                            if (drag > dismissPx || v > 2000f) {
-                                onDismiss()
-                            } else {
-                                animate(drag, 0f, animationSpec = spring(stiffness = 600f)) { value, _ -> drag = value }
-                            }
-                        },
-                    )
-                    .padding(start = 18.dp, end = 18.dp, top = 10.dp)
-                    .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 18.dp)
-                    .testTag("gameSheet"),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .semantics { onClick(label = "Close") { onDismiss(); true } },
+                contentAlignment = Alignment.BottomCenter,
             ) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Cards.Muted.copy(alpha = 0.35f)),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    GameIcon(
-                        g.tid,
-                        g.name,
-                        Modifier
-                            .sharedElement(rememberSharedContentState(iconKey(g.tid)), this@AnimatedVisibility)
-                            .size(72.dp),
-                        letterSize = 26.sp,
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(g.name, style = MaterialTheme.typography.titleLarge, maxLines = 3)
-                        Text(note(g), style = MaterialTheme.typography.bodyMedium, color = Cards.Muted, modifier = Modifier.padding(top = 2.dp))
-                    }
-                }
-                AccentButton(
-                    "Play on Switch",
-                    onClick = { onPlay(g) },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = canPlay(g),
-                    leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                )
-                SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+                last?.let { g -> SheetBody(g, visibility, note, canPlay, onPlay, onDismiss, drag, back) { drag = it } }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.SheetBody(
+    g: Game,
+    visibility: AnimatedVisibilityScope,
+    note: (Game) -> String,
+    canPlay: (Game) -> Boolean,
+    onPlay: (Game) -> Unit,
+    onDismiss: () -> Unit,
+    drag: Float,
+    back: Float,
+    onDrag: (Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    val dragNow by rememberUpdatedState(drag)
+    with(visibility) {
+        val dismissPx = with(density) { 120.dp.toPx() }
+        Column(
+            Modifier
+                .animateEnterExit(
+                    enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 500f)) { it },
+                    exit = slideOutVertically(tween(220)) { it },
+                )
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = drag + back * 48.dp.toPx()
+                    val s = 1f - back * 0.06f
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                }
+                .clip(SheetShape)
+                .background(Cards.Panel)
+                .border(1.dp, Cards.Line, SheetShape)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .draggable(
+                    rememberDraggableState { d -> onDrag((dragNow + d).coerceAtLeast(0f)) },
+                    Orientation.Vertical,
+                    onDragStopped = { v ->
+                        if (dragNow > dismissPx || v > 2000f) {
+                            onDismiss()
+                        } else {
+                            animate(dragNow, 0f, animationSpec = spring(stiffness = 600f)) { value, _ -> onDrag(value) }
+                        }
+                    },
+                )
+                .padding(start = 18.dp, end = 18.dp, top = 10.dp)
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 18.dp)
+                .testTag("gameSheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Cards.Muted.copy(alpha = 0.35f)),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                GameIcon(
+                    g.tid,
+                    g.name,
+                    Modifier
+                        .sharedElement(rememberSharedContentState(iconKey(g.tid)), visibility)
+                        .size(72.dp),
+                    letterSize = 26.sp,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(g.name, style = MaterialTheme.typography.titleLarge, maxLines = 3)
+                    Text(note(g), style = MaterialTheme.typography.bodyMedium, color = Cards.Muted, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            AccentButton(
+                "Play on Switch",
+                onClick = { onPlay(g) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = canPlay(g),
+                leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+            )
+            SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
         }
     }
 }
