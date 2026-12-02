@@ -11,6 +11,16 @@ import kotlinx.coroutines.launch
 
 enum class ProbeResult { Found, WrongKey, Busy, Nothing }
 
+/**
+ * Asks one host whether it is the Switch with [key].
+ *
+ * Contract for implementations, which [Discovery] relies on:
+ * - [probe] must be cancellable, and on cancellation must release its socket at once
+ *   ([Discovery] cancels the probes still running as soon as one host answers `Found`).
+ * - It must bound its own time and map its own timeouts to [ProbeResult.Nothing]: never let a
+ *   `TimeoutCancellationException` escape (use `withTimeoutOrNull`, not `withTimeout`), because
+ *   [Discovery] rethrows every `CancellationException` and one escaping timeout would end the scan.
+ */
 fun interface Prober {
     suspend fun probe(ip: String, key: String): ProbeResult
 }

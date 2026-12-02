@@ -1,0 +1,356 @@
+package dev.reixaforge.cardsnx.connection
+
+import dev.reixaforge.cardsnx.pairing.Discovery
+import dev.reixaforge.cardsnx.pairing.DiscoveryResult
+import dev.reixaforge.cardsnx.pairing.PairedSwitch
+import dev.reixaforge.cardsnx.protocol.Codec
+import dev.reixaforge.cardsnx.protocol.Command
+import dev.reixaforge.cardsnx.protocol.Hello
+import dev.reixaforge.cardsnx.protocol.SwitchMessage
+import dev.reixaforge.cardsnx.protocol.Unknown
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+
+sealed interface LinkState {
+    data object NotPaired : LinkState
+    data object Connecting : LinkState
+    data class Online(val ip: String) : LinkState
+    /** Our Switch answered but already has two phones. */
+    data object Busy : LinkState
+    /** A Switch answered but has another key (the pairing was reset). */
+    data object WrongKey : LinkState
+    data object Offline : LinkState
+}
+
+/** The phone's own IPv4 address and prefix length on the current network, or null without one. */
+interface NetworkInfo {
+    fun phoneIpv4(): Pair<String, Int>?
+}
+
+/**
+ * The one link to the paired Switch, over its `/ws` WebSocket on port 8765.
+ *
+ * Online after `hello`. A link silent for [WATCHDOG_MS] is dropped. Lost links reconnect after
+ * 1000 ms, doubling to [MAX_BACKOFF_MS] while attempts fail. When the known IP doesn't answer (or a
+ * Switch with another key does), [Discovery] looks for the Switch on the phone's subnet and a new IP
+ * goes to [onIpChanged]. [LinkState.Busy] and [LinkState.WrongKey] retry every [REFUSED_RETRY_MS].
+ * [pause] closes the socket and stops retrying until [resume].
+ *
+ * All the logic runs in [scope] (one coroutine per run); socket callbacks only feed it events.
+ * Binary frames go straight to [frames] from the socket thread.
+ */
+class SwitchConnection(
+    client: OkHttpClient,
+    private val scope: CoroutineScope,
+    private val discovery: Discovery,
+    private val network: NetworkInfo,
+    private val onIpChanged: suspend (String) -> Unit,
+    private val clock: Clock = SystemClock,
+) {
+    private val client = client.newBuilder().connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
+
+    private val _state = MutableStateFlow<LinkState>(LinkState.NotPaired)
+    val state: StateFlow<LinkState> = _state.asStateFlow()
+
+    private val _messages = MutableSharedFlow<SwitchMessage>(extraBufferCapacity = 64)
+    val messages: SharedFlow<SwitchMessage> = _messages.asSharedFlow()
+
+    private val _frames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val frames: SharedFlow<ByteArray> = _frames.asSharedFlow()
+
+    private val lock = Any()
+    private var paired: PairedSwitch? = null
+    private var job: Job? = null
+    /** Bumped on every start/pause/resume/stop; a run only touches [state] while it is current. */
+    private var generation = 0L
+    @Volatile private var onlineSocket: WebSocket? = null
+
+    /** Connects to [paired] (dropping any link to a previous Switch). */
+    fun start(paired: PairedSwitch) {
+        synchronized(lock) {
+            this.paired = paired
+            launchRun(paired)
+        }
+    }
+
+    /** Closes the socket and stops retrying (the app went to the background). */
+    fun pause() {
+        synchronized(lock) {
+            halt()
+            if (paired != null) _state.value = LinkState.Offline
+        }
+    }
+
+    /** Connects again after [pause]; does nothing while a run is already going. */
+    fun resume() {
+        synchronized(lock) {
+            val p = paired
+            if (p != null && job?.isActive != true) launchRun(p)
+        }
+    }
+
+    /** Forgets the Switch: closes the socket, [LinkState.NotPaired]. */
+    fun stop() {
+        synchronized(lock) {
+            halt()
+            paired = null
+            _state.value = LinkState.NotPaired
+        }
+    }
+
+    /** Sends [cmd] if Online; false otherwise (or if the socket refused it). */
+    fun send(cmd: Command): Boolean {
+        val ws = onlineSocket ?: return false
+        if (_state.value !is LinkState.Online) return false
+        return ws.send(Codec.encode(cmd))
+    }
+
+    // ---- Runs
+
+    private fun halt() {
+        generation++
+        job?.cancel()
+        job = null
+        onlineSocket = null
+    }
+
+    private fun launchRun(p: PairedSwitch) {
+        halt()
+        val gen = generation
+        _state.value = LinkState.Connecting
+        job = scope.launch { runLink(gen, p) }
+    }
+
+    private fun setState(gen: Long, s: LinkState) {
+        synchronized(lock) {
+            if (gen == generation) _state.value = s
+        }
+    }
+
+    private suspend fun runLink(gen: Long, p: PairedSwitch) {
+        var ip = p.ip
+        var backoff = FIRST_BACKOFF_MS
+        var justDiscovered = false
+
+        suspend fun failedWait() {
+            setState(gen, LinkState.Offline)
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+        }
+
+        suspend fun movedTo(newIp: String) {
+            if (newIp == ip) return
+            ip = newIp
+            synchronized(lock) {
+                if (gen == generation) paired = paired?.copy(ip = newIp)
+            }
+            try {
+                onIpChanged(newIp)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Saving the new IP failed; the link itself goes on.
+            }
+        }
+
+        while (true) {
+            val outcome = ip?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
+            when (outcome) {
+                Outcome.Online -> {
+                    // Was online: reconnect soon, same IP.
+                    backoff = FIRST_BACKOFF_MS
+                    justDiscovered = false
+                    setState(gen, LinkState.Connecting)
+                    delay(backoff)
+                    backoff *= 2
+                }
+                Outcome.Opened -> {
+                    // Our Switch let us in but the link ended before hello: retry the same IP.
+                    justDiscovered = false
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+                }
+                Outcome.Busy -> {
+                    // 503 comes only after the key matched: it is our Switch, it has two phones.
+                    justDiscovered = false
+                    setState(gen, LinkState.Busy)
+                    delay(REFUSED_RETRY_MS)
+                }
+                Outcome.WrongKey, Outcome.Failed -> {
+                    if (justDiscovered) {
+                        // Discovery just pointed here and it still failed: back off before scanning again.
+                        justDiscovered = false
+                        if (outcome == Outcome.WrongKey) {
+                            setState(gen, LinkState.WrongKey)
+                            delay(REFUSED_RETRY_MS)
+                        } else {
+                            failedWait()
+                        }
+                        continue
+                    }
+                    val net = network.phoneIpv4()
+                    val found = if (net == null) {
+                        DiscoveryResult.NotFound
+                    } else {
+                        discovery.find(p.key, ip, net.first, net.second)
+                    }
+                    when (found) {
+                        is DiscoveryResult.Found -> {
+                            movedTo(found.ip)
+                            justDiscovered = true
+                        }
+                        is DiscoveryResult.Busy -> {
+                            movedTo(found.ip)
+                            setState(gen, LinkState.Busy)
+                            delay(REFUSED_RETRY_MS)
+                        }
+                        is DiscoveryResult.WrongKey -> {
+                            setState(gen, LinkState.WrongKey)
+                            delay(REFUSED_RETRY_MS)
+                        }
+                        DiscoveryResult.NotFound -> {
+                            if (outcome == Outcome.WrongKey) {
+                                setState(gen, LinkState.WrongKey)
+                                delay(REFUSED_RETRY_MS)
+                            } else {
+                                failedWait()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private enum class Outcome { Online, Opened, Busy, WrongKey, Failed }
+
+    private sealed interface Event {
+        data object Open : Event
+        class Text(val text: String) : Event
+        class Ended(val code: Int?) : Event
+        data object Silent : Event
+    }
+
+    /** One socket, from connect to its end. Returns how it went. */
+    private suspend fun connectOnce(gen: Long, ip: String, key: String): Outcome = coroutineScope {
+        val events = Channel<Event>(Channel.UNLIMITED)
+        val live = AtomicBoolean(true)
+        val lastAt = AtomicLong(clock.now())
+        val opened = AtomicBoolean(false)
+        val request = try {
+            Request.Builder().url("ws://$ip:8765/ws?key=$key").build()
+        } catch (e: IllegalArgumentException) {
+            return@coroutineScope Outcome.Failed
+        }
+        val ws = client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    opened.set(true)
+                    lastAt.set(clock.now())
+                    events.trySend(Event.Open)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    lastAt.set(clock.now())
+                    events.trySend(Event.Text(text))
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    lastAt.set(clock.now())
+                    if (live.get()) _frames.tryEmit(bytes.toByteArray())
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    events.trySend(Event.Ended(null))
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    events.trySend(Event.Ended(null))
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    events.trySend(Event.Ended(response?.code))
+                }
+            },
+        )
+        var online = false
+        var watchdog: Job? = null
+        try {
+            var outcome: Outcome? = null
+            while (outcome == null) {
+                when (val ev = events.receive()) {
+                    Event.Open -> if (watchdog == null) {
+                        watchdog = launch {
+                            while (true) {
+                                val idle = clock.now() - lastAt.get()
+                                if (idle >= WATCHDOG_MS) {
+                                    events.trySend(Event.Silent)
+                                    break
+                                }
+                                delay(WATCHDOG_MS - idle)
+                            }
+                        }
+                    }
+                    is Event.Text -> {
+                        val m = Codec.decode(ev.text)
+                        if (m is Hello && !online) {
+                            online = true
+                            onlineSocket = ws
+                            setState(gen, LinkState.Online(ip))
+                        }
+                        if (m !is Unknown) _messages.emit(m)
+                    }
+                    Event.Silent -> {
+                        ws.cancel() // a dead link can take long to report its close: drop it now
+                        outcome = if (online) Outcome.Online else Outcome.Opened
+                    }
+                    is Event.Ended -> outcome = when {
+                        online -> Outcome.Online
+                        opened.get() -> Outcome.Opened
+                        ev.code == 403 -> Outcome.WrongKey
+                        ev.code == 503 -> Outcome.Busy
+                        else -> Outcome.Failed
+                    }
+                }
+            }
+            outcome
+        } finally {
+            live.set(false)
+            watchdog?.cancel()
+            if (onlineSocket === ws) onlineSocket = null
+            // Paused or stopped mid-link: say goodbye so the Switch frees our place at once.
+            if (!opened.get() || !ws.close(1000, null)) ws.cancel()
+        }
+    }
+
+    companion object {
+        const val WATCHDOG_MS = 60_000L
+        const val FIRST_BACKOFF_MS = 1_000L
+        const val MAX_BACKOFF_MS = 15_000L
+        const val REFUSED_RETRY_MS = 15_000L
+        const val CONNECT_TIMEOUT_MS = 5_000L
+    }
+}
