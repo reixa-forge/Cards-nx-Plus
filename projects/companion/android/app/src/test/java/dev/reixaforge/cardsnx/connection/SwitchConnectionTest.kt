@@ -190,12 +190,12 @@ class SwitchConnectionTest {
         val server = CopyOnWriteArrayList<okhttp3.WebSocket>()
         sw.onOpen = { server += it }
         val c = connection(clientTo("10.0.0.7" to sw))
+        val (msgs, _) = collect(c)
         c.start(PairedSwitch(key, "10.0.0.7"))
-        pumpUntil("online") { c.state.value is LinkState.Online && server.isNotEmpty() }
+        pumpUntil("online") { c.state.value is LinkState.Online && server.isNotEmpty() && msgs.size == 1 }
         advance(50_000)
         server.first().send("""{"type":"sys","brightness":40}""")
-        val (msgs, _) = collect(c)
-        pumpUntil("sys delivered") { msgs.isNotEmpty() }
+        pumpUntil("sys delivered") { msgs.size == 2 }
         advance(50_000) // 100 s since open, 50 s since the last message
         settle(100)
         assertTrue(c.state.value is LinkState.Online)

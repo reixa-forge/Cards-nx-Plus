@@ -73,7 +73,8 @@ class FakeSwitch : Closeable {
     val port: Int get() = server.port
 
     override fun close() {
-        open.forEach { it.cancel() }
+        // Server-side sockets of MockWebServer have no call to cancel(): close them, then the server.
+        open.forEach { runCatching { it.close(1001, null) } }
         server.shutdown()
     }
 }
