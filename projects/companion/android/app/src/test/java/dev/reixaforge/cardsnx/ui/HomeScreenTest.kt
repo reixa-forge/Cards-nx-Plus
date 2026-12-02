@@ -4,10 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.printToString
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -132,17 +128,6 @@ class HomeScreenTest {
         compose.onNodeWithText("Zelda").performClick()
         compose.onNodeWithText("Play on Switch").assertIsDisplayed().assertIsEnabled().performClick()
         compose.waitForIdle()
-        if (sent.isEmpty()) {
-            val open = compose.onAllNodesWithText("Play on Switch").fetchSemanticsNodes().size
-            val tree = compose.onRoot(useUnmergedTree = true).printToString()
-            var viaAction = "n/a"
-            if (open > 0) {
-                compose.onNodeWithText("Play on Switch").performSemanticsAction(SemanticsActions.OnClick)
-                compose.waitForIdle()
-                viaAction = sent.toString()
-            }
-            throw AssertionError("DEBUG touch missed; sheet nodes after touch=$open; via action=$viaAction\n$tree")
-        }
         assertEquals(listOf<Command>(Launch("0100F2C0115B6000")), sent)
         // The sheet closed after starting the game.
         compose.onNodeWithText("Play on Switch").assertDoesNotExist()

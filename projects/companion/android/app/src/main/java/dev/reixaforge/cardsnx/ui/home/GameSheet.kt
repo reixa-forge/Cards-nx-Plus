@@ -158,8 +158,9 @@ private fun SharedTransitionScope.SheetBody(
                     scaleY = s
                     transformOrigin = TransformOrigin(0.5f, 1f)
                 }
-                .clip(SheetShape)
-                .background(Cards.Panel)
+                // Shape drawn, not clipped: nothing on the sheet reaches its corners, and an
+                // uneven-corner clip would make hit testing go through a Path for every tap.
+                .background(Cards.Panel, SheetShape)
                 .border(1.dp, Cards.Line, SheetShape)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .draggable(
