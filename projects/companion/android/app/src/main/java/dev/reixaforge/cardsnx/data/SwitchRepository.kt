@@ -48,7 +48,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** The app's tabs; [SwitchRepository.refresh] asks the Switch for what each one shows. */
 enum class Tab { Home, Album, Remote, Me, Awards, Settings }
 
-/** `http://<ip>:8765/icon/<TID16>?key=<key>`: a game's icon, served by the paired Switch. */
+/** The address of a game icon on the paired Switch (port 8765, path /icon/<TID16>, the pairing key as `key`). */
 fun iconUrl(ip: String, key: String, tid: String): String = "http://$ip:8765/icon/$tid?key=$key"
 
 /**
