@@ -59,7 +59,7 @@ private class UiFakeLink(initial: LinkState) : SwitchLink {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
 class HomeScreenTest {
     @get:Rule val compose = createComposeRule()
     @get:Rule val tmp = TemporaryFolder()
@@ -81,7 +81,7 @@ class HomeScreenTest {
             link, DiskCache(dir, Dispatchers.Unconfined), AlbumStore(File(tmp.root, "files"), Dispatchers.Unconfined),
             scope, Dispatchers.Unconfined,
         )
-        compose.setContent { CardsTheme { HomeRoute(repository = repo, link = link, paired = null) } }
+        compose.setContent { CardsTheme { HomeRoute(repository = repo, link = link) } }
 
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Zelda").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Zelda").assertIsDisplayed()

@@ -1,0 +1,108 @@
+package dev.reixaforge.cardsnx.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.reixaforge.cardsnx.connection.LinkState
+import dev.reixaforge.cardsnx.ui.theme.Cards
+
+/** What the status pill says for each link state. */
+fun pillText(state: LinkState): String = when (state) {
+    LinkState.NotPaired -> "Not paired"
+    LinkState.Connecting -> "Connecting…"
+    is LinkState.Online -> "Switch online"
+    LinkState.Busy -> "Two phones are already connected"
+    LinkState.WrongKey -> "This Switch was paired again — scan its QR code"
+    LinkState.Offline -> "Can't find your Switch on this Wi-Fi"
+}
+
+private fun dotColor(state: LinkState): Color = when (state) {
+    is LinkState.Online -> Cards.Green
+    LinkState.Connecting -> Cards.Teal
+    LinkState.Busy -> Cards.Amber
+    LinkState.NotPaired -> Cards.Muted
+    LinkState.WrongKey, LinkState.Offline -> Cards.Red
+}
+
+/**
+ * The connection pill: a coloured dot (glowing when online, breathing while connecting) and the text.
+ * Text changes slide in place; the width eases to the new text. [onClick] makes it a button.
+ */
+@Composable
+fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val dot by animateColorAsState(dotColor(state), tween(300), label = "dot")
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val breath by pulse.animateFloat(0.35f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "breath")
+    val online = state is LinkState.Online
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(Cards.Panel2)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .animateContentSize(tween(250))
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("statusPill"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .graphicsLayer { alpha = if (state == LinkState.Connecting) breath else 1f }
+                .drawBehind {
+                    if (online) drawCircle(dot.copy(alpha = 0.35f), radius = size.minDimension)
+                    drawCircle(dot)
+                },
+        )
+        AnimatedContent(
+            targetState = pillText(state),
+            transitionSpec = {
+                (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(220)) { it / 2 }) togetherWith
+                    (fadeOut(tween(120)) + slideOutVertically(tween(180)) { -it / 2 })
+            },
+            label = "pillText",
+        ) { text ->
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
+                color = if (online) Cards.Ink else Cards.Muted,
+                maxLines = 2,
+            )
+        }
+    }
+}
+
