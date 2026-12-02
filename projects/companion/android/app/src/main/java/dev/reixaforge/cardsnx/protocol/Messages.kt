@@ -1,0 +1,72 @@
+package dev.reixaforge.cardsnx.protocol
+
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Everything the Switch sends as text; see companion.hpp. */
+sealed interface SwitchMessage
+
+data class Hello(val online: Boolean, val state: SwitchState?) : SwitchMessage
+
+/** The `state` message; `hello` carries the same fields. */
+data class SwitchState(val playing: Playing?, val battery: Int, val charging: Boolean, val todayMinutes: Int) : SwitchMessage
+
+/** `tid` is missing while a homebrew app runs; `since` is in milliseconds. */
+data class Playing(val name: String, val tid: String?, val since: Long)
+
+data class Games(val games: List<Game>) : SwitchMessage
+
+data class Game(val tid: String, val name: String)
+
+data class Homebrew(val list: List<HomebrewApp>) : SwitchMessage
+
+data class HomebrewApp(val name: String, val path: String)
+
+data class PicPart(
+    val kind: String,
+    val key: String,
+    val part: Int,
+    val parts: Int,
+    val data: String,
+    val game: String?,
+    val video: Boolean,
+) : SwitchMessage
+
+data class Profile(val name: String, val code: String, val minutes: Long, val games: Int, val top: List<PlayedGame>) : SwitchMessage
+
+data class PlayedGame(val tid: String, val name: String, val minutes: Long, val last: Long)
+
+data class Friends(val friends: List<Friend>) : SwitchMessage
+
+data class Friend(val id: String, val name: String, val status: Int, val last: Long, val fav: Boolean)
+
+data class Achievements(
+    val watching: Boolean,
+    val hours: Long,
+    val played: Int,
+    val earned: List<Earned>,
+    val left: List<Left>,
+) : SwitchMessage
+
+data class Earned(val game: String, val name: String, val about: String, val tier: Int, val `when`: Long)
+
+data class Left(val name: String, val about: String, val tier: Int)
+
+data class Settings(val values: Map<String, JsonPrimitive>) : SwitchMessage
+
+data class Music(
+    val on: Boolean,
+    val playing: Boolean,
+    val title: String,
+    val artist: String,
+    val volume: Int,
+    val id: String,
+) : SwitchMessage
+
+data class Sys(val brightness: Int) : SwitchMessage
+
+data class Toast(val text: String) : SwitchMessage
+
+data class Alert(val text: String) : SwitchMessage
+
+/** A type this app doesn't know, or a message that couldn't be read. Ignored by callers. */
+object Unknown : SwitchMessage

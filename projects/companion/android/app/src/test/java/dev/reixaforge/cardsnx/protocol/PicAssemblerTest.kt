@@ -8,7 +8,7 @@ import org.junit.Test
 import java.util.Base64
 
 class PicAssemblerTest {
-    private val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0x10, 'J'.code.toByte(), 'F'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte())
+    private val jpeg = ByteArray(24) { (0xFF - it * 11).toByte() } // 32 base64 characters
 
     private fun parts(n: Int, kind: String = "photo", key: String = "k1", game: String? = null, video: Boolean = false): List<PicPart> {
         val text = Base64.getEncoder().encodeToString(jpeg)
