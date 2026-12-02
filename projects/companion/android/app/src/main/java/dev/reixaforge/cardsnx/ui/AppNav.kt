@@ -249,6 +249,7 @@ private fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
             .padding(start = 20.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
     ) {
         val stacked = maxWidth < 380.dp
+        val pillMax = maxWidth * 0.55f
         val pill: @Composable (Modifier) -> Unit = { modifier ->
             StatusPill(link, modifier, onClick = if (link == LinkState.WrongKey) onRepair else null)
         }
@@ -264,7 +265,7 @@ private fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 HeaderTitle(title, Modifier.weight(1f))
-                pill(Modifier.widthIn(max = maxWidth * 0.55f))
+                pill(Modifier.widthIn(max = pillMax))
             }
         }
     }
