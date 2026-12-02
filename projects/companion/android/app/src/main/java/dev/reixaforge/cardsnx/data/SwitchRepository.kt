@@ -32,7 +32,9 @@ import dev.reixaforge.cardsnx.protocol.Sys
 import dev.reixaforge.cardsnx.protocol.SysCmd
 import dev.reixaforge.cardsnx.protocol.Toast
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,7 +45,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
+
+/** A profile picture; [version] changes whenever a new picture was saved to [file], so the UI can reload it. */
+data class Face(val file: File, val version: Long)
 
 /** The app's tabs; [SwitchRepository.refresh] asks the Switch for what each one shows. */
 enum class Tab { Home, Album, Remote, Me, Awards, Settings }
@@ -63,28 +69,28 @@ class SwitchRepository(
     private val cache: DiskCache,
     val album: AlbumStore,
     private val scope: CoroutineScope,
+    /** Where messages are handled (JSON and base64 work); the caller's scope may be the main thread. */
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
-    private val cached = cache.load()
-
     private val _state = MutableStateFlow<SwitchState?>(null)
     val state: StateFlow<SwitchState?> = _state.asStateFlow()
 
-    private val _games = MutableStateFlow(sorted(cached.games?.games.orEmpty()))
+    private val _games = MutableStateFlow<List<Game>>(emptyList())
     val games: StateFlow<List<Game>> = _games.asStateFlow()
 
-    private val _homebrew = MutableStateFlow(cached.homebrew?.list.orEmpty())
+    private val _homebrew = MutableStateFlow<List<HomebrewApp>>(emptyList())
     val homebrew: StateFlow<List<HomebrewApp>> = _homebrew.asStateFlow()
 
-    private val _profile = MutableStateFlow(cached.profile)
+    private val _profile = MutableStateFlow<Profile?>(null)
     val profile: StateFlow<Profile?> = _profile.asStateFlow()
 
-    private val _friends = MutableStateFlow(cached.friends?.friends.orEmpty())
+    private val _friends = MutableStateFlow<List<Friend>>(emptyList())
     val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
 
-    private val _achievements = MutableStateFlow(cached.achievements)
+    private val _achievements = MutableStateFlow<Achievements?>(null)
     val achievements: StateFlow<Achievements?> = _achievements.asStateFlow()
 
-    private val _settings = MutableStateFlow<Map<String, JsonPrimitive>>(cached.settings?.values.orEmpty())
+    private val _settings = MutableStateFlow<Map<String, JsonPrimitive>>(emptyMap())
     val settings: StateFlow<Map<String, JsonPrimitive>> = _settings.asStateFlow()
 
     private val _music = MutableStateFlow<Music?>(null)
@@ -93,9 +99,9 @@ class SwitchRepository(
     private val _brightness = MutableStateFlow<Int?>(null)
     val brightness: StateFlow<Int?> = _brightness.asStateFlow()
 
-    private val _avatars = MutableStateFlow(cached.faces)
+    private val _avatars = MutableStateFlow<Map<String, Face>>(emptyMap())
     /** Profile pictures: `"me"` and the ids of friends. */
-    val avatars: StateFlow<Map<String, File>> = _avatars.asStateFlow()
+    val avatars: StateFlow<Map<String, Face>> = _avatars.asStateFlow()
 
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     /** Text of the Switch's `toast` and `alert` messages. */
@@ -104,10 +110,27 @@ class SwitchRepository(
     private val assembler = PicAssembler()
     @Volatile private var tab = Tab.Home
 
+    /** Reading the cache and the album from disk; flows start empty and fill when it is done. */
+    private val loading = scope.launch {
+        val cached = cache.load()
+        _games.value = sorted(cached.games?.games.orEmpty())
+        _homebrew.value = cached.homebrew?.list.orEmpty()
+        _profile.value = cached.profile
+        _friends.value = cached.friends?.friends.orEmpty()
+        _achievements.value = cached.achievements
+        _settings.value = cached.settings?.values.orEmpty()
+        _avatars.value = withContext(work) { cached.faces.mapValues { (_, f) -> Face(f, f.lastModified()) } }
+        album.flush()
+    }
+
     init {
-        // Subscribed before this returns, so the connection can be started right after.
+        // Subscribed before this returns, so the connection can be started right after. Messages
+        // wait for the disk read (they queue up in the connection's buffer), so it can't overwrite them.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            connection.messages.collect { handle(it) }
+            connection.messages.collect { m ->
+                loading.join()
+                withContext(work) { handle(m) }
+            }
         }
     }
 
@@ -153,7 +176,7 @@ class SwitchRepository(
         ask(tab)
     }
 
-    private fun handle(m: SwitchMessage) {
+    private suspend fun handle(m: SwitchMessage) {
         when (m) {
             is Hello -> {
                 m.state?.let { _state.value = it }
@@ -185,21 +208,22 @@ class SwitchRepository(
                 cache.save(m)
             }
             is Music -> _music.value = m
-            is Sys -> _brightness.value = m.brightness
+            is Sys -> _brightness.value = m.brightness.takeIf { it >= 0 } // -1: the Switch couldn't read it
             is Toast -> _notices.tryEmit(m.text)
             is Alert -> _notices.tryEmit(m.text)
-            is PicPart -> assembler.add(m)?.let(::handlePic)
+            is PicPart -> assembler.add(m)?.let { handlePic(it) }
             else -> {}
         }
     }
 
-    private fun handlePic(pic: Pic) {
+    private suspend fun handlePic(pic: Pic) {
         when (pic.kind) {
             "photo" -> album.add(pic)
             "avatar", "friend" -> {
                 val id = if (pic.kind == "avatar") "me" else pic.key
-                scope.launch {
-                    cache.saveFace(id, pic.jpeg)?.let { file -> _avatars.update { it + (id to file) } }
+                // In line, so two pictures of one id are saved in the order they came.
+                cache.saveFace(id, pic.jpeg)?.let { file ->
+                    _avatars.update { it + (id to Face(file, (it[id]?.version ?: 0L) + 1)) }
                 }
             }
         }

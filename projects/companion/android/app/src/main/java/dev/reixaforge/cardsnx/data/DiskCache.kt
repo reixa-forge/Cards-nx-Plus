@@ -167,7 +167,9 @@ class DiskCache(private val dir: File, dispatcher: CoroutineDispatcher = Dispatc
             queue.run {
                 File(facesDir, "$id.jpg").also { writeAtomically(it, jpeg) }
             }
-        } catch (e: java.io.IOException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             null
         }
     }
@@ -175,12 +177,14 @@ class DiskCache(private val dir: File, dispatcher: CoroutineDispatcher = Dispatc
     /** Waits until everything saved so far is on disk. */
     suspend fun flush() = queue.flush()
 
-    /** Reads what an earlier run saved. Broken or missing files count as nothing. */
-    fun load(): CachedData {
+    /** Reads what an earlier run saved (on the cache's dispatcher, after earlier writes). Broken or missing files count as nothing. */
+    suspend fun load(): CachedData = queue.run(::loadNow)
+
+    private fun loadNow(): CachedData {
         fun read(name: String): SwitchMessage? =
             try {
                 File(dir, "$name.json").takeIf { it.isFile }?.readText()?.let(Codec::decode)
-            } catch (e: java.io.IOException) {
+            } catch (e: Exception) {
                 null
             }
         val faces = facesDir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") }

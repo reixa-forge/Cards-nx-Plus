@@ -53,4 +53,24 @@ class AlbumStoreTest {
         assertTrue(store.photos.value.isEmpty())
         assertFalse(java.io.File(dir, "evil.jpg").exists())
     }
+
+    @Test
+    fun album_keeps_only_the_newest_max_photos() = runTest {
+        val dir = tmp.newFolder()
+        val store = AlbumStore(dir, Dispatchers.Unconfined, max = 2)
+        store.add(photo("20240101000000"))
+        store.add(photo("20240102000000"))
+        store.add(photo("20240103000000"))
+        store.flush()
+        assertEquals(listOf("20240103000000", "20240102000000"), store.photos.value.map { it.key })
+        assertFalse(java.io.File(dir, "album/20240101000000.jpg").exists())
+        assertFalse(java.io.File(dir, "album/20240101000000.json").exists())
+        assertTrue(java.io.File(dir, "album/20240103000000.jpg").exists())
+
+        // Also when an older album is found on disk.
+        val smaller = AlbumStore(dir, Dispatchers.Unconfined, max = 1)
+        smaller.flush()
+        assertEquals(listOf("20240103000000"), smaller.photos.value.map { it.key })
+        assertFalse(java.io.File(dir, "album/20240102000000.jpg").exists())
+    }
 }

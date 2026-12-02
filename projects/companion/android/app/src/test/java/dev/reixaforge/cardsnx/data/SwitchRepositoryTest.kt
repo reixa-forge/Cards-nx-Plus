@@ -81,7 +81,10 @@ class SwitchRepositoryTest {
 
     private fun TestScope.repo(link: FakeLink, dir: File = tmp.root): SwitchRepository {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        return SwitchRepository(link, DiskCache(File(dir, "cache"), Dispatchers.Unconfined), AlbumStore(File(dir, "files"), Dispatchers.Unconfined), scope)
+        return SwitchRepository(
+            link, DiskCache(File(dir, "cache"), Dispatchers.Unconfined), AlbumStore(File(dir, "files"), Dispatchers.Unconfined),
+            scope, Dispatchers.Unconfined,
+        )
     }
 
     private fun jpegParts(kind: String, key: String): PicPart =
@@ -114,7 +117,7 @@ class SwitchRepositoryTest {
             second.settings.value,
         )
         assertEquals(setOf("me"), second.avatars.value.keys)
-        assertEquals(listOf<Byte>(5, 6, 7), second.avatars.value.getValue("me").readBytes().toList())
+        assertEquals(listOf<Byte>(5, 6, 7), second.avatars.value.getValue("me").file.readBytes().toList())
         assertEquals(null, second.state.value)
     }
 
@@ -188,6 +191,54 @@ class SwitchRepositoryTest {
         link.emit(jpegPhoto("20240101000000"))
         assertEquals(listOf("20240101000000"), r.album.photos.value.map { it.key })
         assertNotNull(r.album.photos.value.single().file)
+    }
+
+    @Test
+    fun construction_does_no_file_work_on_the_calling_thread() = runTest {
+        // A first run saves things; a second one reads them with disk work on a dispatcher the test controls.
+        val dir = tmp.newFolder()
+        val s2 = FakeLink()
+        val seed = repo(s2, dir)
+        s2.emit(games)
+        s2.emit(jpegPhoto("20240101000000"))
+        s2.emit(jpegParts("avatar", "me"))
+        seed.flush()
+
+        val disk = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val r = SwitchRepository(
+            FakeLink(), DiskCache(File(dir, "cache"), disk), AlbumStore(File(dir, "files"), disk),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)), Dispatchers.Unconfined,
+        )
+        assertTrue(r.games.value.isEmpty())
+        assertTrue(r.album.photos.value.isEmpty())
+        assertTrue(r.avatars.value.isEmpty())
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, r.games.value.size)
+        assertEquals(1, r.album.photos.value.size)
+        assertEquals(setOf("me"), r.avatars.value.keys)
+    }
+
+    @Test
+    fun resent_picture_bumps_the_version() = runTest {
+        val link = FakeLink()
+        val r = repo(link)
+        link.emit(jpegParts("friend", "A1B2C3D4E5F60718"))
+        val v1 = r.avatars.value.getValue("A1B2C3D4E5F60718")
+        link.emit(PicPart("friend", "A1B2C3D4E5F60718", 0, 1, Base64.getEncoder().encodeToString(byteArrayOf(9)), null, false))
+        val v2 = r.avatars.value.getValue("A1B2C3D4E5F60718")
+        assertTrue(v2.version > v1.version)
+        assertEquals(v1.file, v2.file)
+        assertEquals(listOf<Byte>(9), v2.file.readBytes().toList())
+    }
+
+    @Test
+    fun failed_brightness_is_null() = runTest {
+        val link = FakeLink()
+        val r = repo(link)
+        link.emit(dev.reixaforge.cardsnx.protocol.Sys(40))
+        assertEquals(40, r.brightness.value)
+        link.emit(dev.reixaforge.cardsnx.protocol.Sys(-1))
+        assertEquals(null, r.brightness.value)
     }
 
     @Test
