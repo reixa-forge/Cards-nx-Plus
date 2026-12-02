@@ -250,7 +250,9 @@ class SwitchConnectionTest {
         pumpUntil("online after burst") { c.state.value is LinkState.Online }
         settle(300)
         assertEquals(1, sw.open.size)
-        assertTrue(sw.opens.get() in 4..5)
+        // 1 + 3 resumes = 4 sockets before the burst. The burst's first pause closes the 4th; its first
+        // resume is cancelled by the next pause before it runs, so only the last resume opens one: 5.
+        assertEquals(5, sw.opens.get())
     }
 
     @Test
@@ -293,7 +295,9 @@ class SwitchConnectionTest {
         c.start(PairedSwitch(key, "192.168.1.20"))
         pumpUntil("online at the new IP") { c.state.value == LinkState.Online("192.168.1.37") }
         assertEquals(listOf("192.168.1.37"), ipChanges.toList())
-        assertEquals("192.168.1.20/$key", probed.first())
+        // The IP that just refused is not probed again (the Switch would drop it in its cooldown).
+        assertFalse(probed.any { it.startsWith("192.168.1.20/") })
+        assertTrue(probed.all { it.endsWith("/$key") })
         assertEquals(listOf("192.168.1.20", "192.168.1.37"), attempts.map { it.host })
 
         // After a drop it goes back to the new IP, not the old one.
@@ -316,6 +320,55 @@ class SwitchConnectionTest {
         c.start(PairedSwitch(key, null))
         pumpUntil("online") { c.state.value == LinkState.Online("192.168.1.37") }
         assertEquals(listOf("192.168.1.37"), attempts.map { it.host })
+        assertEquals(listOf("192.168.1.37"), ipChanges.toList())
+    }
+
+    @Test
+    fun wrong_key_with_network_probes_the_known_ip_once_per_cycle() {
+        // The known IP answers 403; the subnet has nothing else. Discovery must not probe it again.
+        val sw = fakeSwitch().apply { code = 403 }
+        val route = { host: String -> if (host == "10.0.0.7") sw.port else null }
+        val prober = OkHttpProber(routedClient { route(it) })
+        val network = object : NetworkInfo {
+            override fun phoneIpv4() = "10.0.0.5" to 28
+        }
+        val c = connection(routedClient(attempts, { scheduler.currentTime }) { route(it) }, network, prober)
+        c.start(PairedSwitch(key, "10.0.0.7"))
+        pumpUntil("refused") { c.state.value == LinkState.WrongKey }
+        settle(200)
+        assertEquals(1, sw.server.requestCount)
+        advance(14_000)
+        settle(200)
+        assertEquals(1, sw.server.requestCount)
+        advance(1_000)
+        pumpUntil("retried") { sw.server.requestCount == 2 }
+        settle(300)
+        advance(5_000) // 20 s in all
+        settle(200)
+        assertEquals(2, sw.server.requestCount)
+        assertEquals(LinkState.WrongKey, c.state.value)
+    }
+
+    @Test
+    fun network_error_is_a_failed_attempt_not_a_dead_link() {
+        val sw = fakeSwitch()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val network = object : NetworkInfo {
+            override fun phoneIpv4(): Pair<String, Int> {
+                if (calls.getAndIncrement() == 0) throw IllegalStateException("no link properties")
+                return "192.168.1.5" to 24
+            }
+        }
+        val prober = Prober { ip, _ -> if (ip == "192.168.1.37") ProbeResult.Found else ProbeResult.Nothing }
+        val c = connection(clientTo("192.168.1.37" to sw), network, prober)
+        c.start(PairedSwitch(key, "192.168.1.20"))
+        pumpUntil("offline after the error") { c.state.value == LinkState.Offline && calls.get() == 1 }
+        advance(999)
+        settle(100)
+        assertEquals(1, calls.get())
+        advance(1)
+        pumpUntil("online after backoff") { c.state.value == LinkState.Online("192.168.1.37") }
+        assertEquals(2, calls.get())
         assertEquals(listOf("192.168.1.37"), ipChanges.toList())
     }
 }

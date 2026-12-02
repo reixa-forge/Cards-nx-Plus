@@ -148,6 +148,16 @@ class SwitchConnection(
         }
     }
 
+    /** Online on [ws]; only for the current run, so a halted run never takes the new run's place. */
+    private fun setOnline(gen: Long, ws: WebSocket, ip: String) {
+        synchronized(lock) {
+            if (gen == generation) {
+                onlineSocket = ws
+                _state.value = LinkState.Online(ip)
+            }
+        }
+    }
+
     private suspend fun runLink(gen: Long, p: PairedSwitch) {
         var ip = p.ip
         var backoff = FIRST_BACKOFF_MS
@@ -162,9 +172,11 @@ class SwitchConnection(
         suspend fun movedTo(newIp: String) {
             if (newIp == ip) return
             ip = newIp
-            synchronized(lock) {
+            val current = synchronized(lock) {
                 if (gen == generation) paired = paired?.copy(ip = newIp)
+                gen == generation
             }
+            if (!current) return // a halted run never saves its IP over the new run's
             try {
                 onIpChanged(newIp)
             } catch (e: CancellationException) {
@@ -175,70 +187,78 @@ class SwitchConnection(
         }
 
         while (true) {
-            val outcome = ip?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
-            when (outcome) {
-                Outcome.Online -> {
-                    // Was online: reconnect soon, same IP.
-                    backoff = FIRST_BACKOFF_MS
-                    justDiscovered = false
-                    setState(gen, LinkState.Connecting)
-                    delay(backoff)
-                    backoff *= 2
-                }
-                Outcome.Opened -> {
-                    // Our Switch let us in but the link ended before hello: retry the same IP.
-                    justDiscovered = false
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
-                }
-                Outcome.Busy -> {
-                    // 503 comes only after the key matched: it is our Switch, it has two phones.
-                    justDiscovered = false
-                    setState(gen, LinkState.Busy)
-                    delay(REFUSED_RETRY_MS)
-                }
-                Outcome.WrongKey, Outcome.Failed -> {
-                    if (justDiscovered) {
-                        // Discovery just pointed here and it still failed: back off before scanning again.
+            try {
+                val outcome = ip?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
+                when (outcome) {
+                    Outcome.Online -> {
+                        // Was online: reconnect soon, same IP.
+                        backoff = FIRST_BACKOFF_MS
                         justDiscovered = false
-                        if (outcome == Outcome.WrongKey) {
-                            setState(gen, LinkState.WrongKey)
-                            delay(REFUSED_RETRY_MS)
-                        } else {
-                            failedWait()
-                        }
-                        continue
+                        setState(gen, LinkState.Connecting)
+                        delay(backoff)
+                        backoff *= 2
                     }
-                    val net = network.phoneIpv4()
-                    val found = if (net == null) {
-                        DiscoveryResult.NotFound
-                    } else {
-                        discovery.find(p.key, ip, net.first, net.second)
+                    Outcome.Opened -> {
+                        // Our Switch let us in but the link ended before hello: retry the same IP.
+                        justDiscovered = false
+                        delay(backoff)
+                        backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
                     }
-                    when (found) {
-                        is DiscoveryResult.Found -> {
-                            movedTo(found.ip)
-                            justDiscovered = true
-                        }
-                        is DiscoveryResult.Busy -> {
-                            movedTo(found.ip)
-                            setState(gen, LinkState.Busy)
-                            delay(REFUSED_RETRY_MS)
-                        }
-                        is DiscoveryResult.WrongKey -> {
-                            setState(gen, LinkState.WrongKey)
-                            delay(REFUSED_RETRY_MS)
-                        }
-                        DiscoveryResult.NotFound -> {
+                    Outcome.Busy -> {
+                        // 503 comes only after the key matched: it is our Switch, it has two phones.
+                        justDiscovered = false
+                        setState(gen, LinkState.Busy)
+                        delay(REFUSED_RETRY_MS)
+                    }
+                    Outcome.WrongKey, Outcome.Failed -> {
+                        if (justDiscovered) {
+                            // Discovery just pointed here and it still failed: back off before scanning again.
+                            justDiscovered = false
                             if (outcome == Outcome.WrongKey) {
                                 setState(gen, LinkState.WrongKey)
                                 delay(REFUSED_RETRY_MS)
                             } else {
                                 failedWait()
                             }
+                            continue
+                        }
+                        val net = network.phoneIpv4()
+                        val found = if (net == null) {
+                            DiscoveryResult.NotFound
+                        } else {
+                            discovery.find(p.key, ip, net.first, net.second, exclude = ip)
+                        }
+                        when (found) {
+                            is DiscoveryResult.Found -> {
+                                movedTo(found.ip)
+                                justDiscovered = true
+                            }
+                            is DiscoveryResult.Busy -> {
+                                movedTo(found.ip)
+                                setState(gen, LinkState.Busy)
+                                delay(REFUSED_RETRY_MS)
+                            }
+                            is DiscoveryResult.WrongKey -> {
+                                setState(gen, LinkState.WrongKey)
+                                delay(REFUSED_RETRY_MS)
+                            }
+                            DiscoveryResult.NotFound -> {
+                                if (outcome == Outcome.WrongKey) {
+                                    setState(gen, LinkState.WrongKey)
+                                    delay(REFUSED_RETRY_MS)
+                                } else {
+                                    failedWait()
+                                }
+                            }
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Something unexpected (e.g. the network query threw): count it as a failed attempt.
+                justDiscovered = false
+                failedWait()
             }
         }
     }
@@ -318,8 +338,7 @@ class SwitchConnection(
                         val m = Codec.decode(ev.text)
                         if (m is Hello && !online) {
                             online = true
-                            onlineSocket = ws
-                            setState(gen, LinkState.Online(ip))
+                            setOnline(gen, ws, ip)
                         }
                         if (m !is Unknown) _messages.emit(m)
                     }

@@ -119,4 +119,18 @@ class DiscoveryTest {
         assertEquals(DiscoveryResult.Found("192.168.1.2"), r)
         assertEquals(listOf("192.168.1.3"), cancelled)
     }
+
+    @Test
+    fun excluded_ip_is_never_probed() = runTest {
+        val fake = Fake(mapOf("192.168.1.20" to ProbeResult.WrongKey))
+        val r = Discovery(fake).find(key, "192.168.1.20", "192.168.1.5", 24, exclude = "192.168.1.20")
+        assertEquals(DiscoveryResult.NotFound, r)
+        assertFalse("192.168.1.20" in fake.calls)
+        assertEquals(252, fake.calls.size)
+        // Excluded from the subnet too, without a lastIp.
+        val other = Fake(emptyMap())
+        Discovery(other).find(key, null, "192.168.1.5", 24, exclude = "192.168.1.9")
+        assertFalse("192.168.1.9" in other.calls)
+        assertEquals(252, other.calls.size)
+    }
 }

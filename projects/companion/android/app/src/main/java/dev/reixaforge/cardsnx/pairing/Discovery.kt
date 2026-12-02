@@ -32,10 +32,20 @@ sealed interface DiscoveryResult {
     object NotFound : DiscoveryResult
 }
 
-/** Finds the paired Switch on the local network: last known IP first, then the phone's subnet. */
+/**
+ * Finds the paired Switch on the local network: last known IP first, then the phone's subnet.
+ * [exclude] is never probed (neither as [lastIp] nor in the subnet): pass the IP that was just tried,
+ * because the Switch ignores a second attempt from the same phone within its per-IP cooldown.
+ */
 class Discovery(private val prober: Prober, private val parallelism: Int = 32) {
 
-    suspend fun find(key: String, lastIp: String?, phoneIp: String, prefixLength: Int): DiscoveryResult =
+    suspend fun find(
+        key: String,
+        lastIp: String?,
+        phoneIp: String,
+        prefixLength: Int,
+        exclude: String? = null,
+    ): DiscoveryResult =
         coroutineScope {
             val busy = AtomicReference<String?>(null)
             val wrong = AtomicReference<String?>(null)
@@ -58,10 +68,10 @@ class Discovery(private val prober: Prober, private val parallelism: Int = 32) {
                 return r == ProbeResult.Found
             }
 
-            val last = lastIp?.takeIf { it != phoneIp }
+            val last = lastIp?.takeIf { it != phoneIp && it != exclude }
             if (last != null && probe(last)) return@coroutineScope DiscoveryResult.Found(last)
 
-            val queue = ConcurrentLinkedQueue(subnetHosts(phoneIp, prefixLength).filter { it != last })
+            val queue = ConcurrentLinkedQueue(subnetHosts(phoneIp, prefixLength).filter { it != last && it != exclude })
             if (queue.isNotEmpty()) {
                 val gate = CompletableDeferred<Unit>()
                 val workers: List<Job> = List(parallelism.coerceIn(1, queue.size)) {
