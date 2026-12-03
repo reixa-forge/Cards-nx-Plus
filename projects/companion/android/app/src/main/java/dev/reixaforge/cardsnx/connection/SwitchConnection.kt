@@ -91,7 +91,7 @@ class SwitchConnection(
     override val messages: SharedFlow<SwitchMessage> = _messages.asSharedFlow()
 
     private val _frames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val frames: SharedFlow<ByteArray> = _frames.asSharedFlow()
+    override val frames: SharedFlow<ByteArray> = _frames.asSharedFlow()
 
     private val lock = Any()
     private var paired: PairedSwitch? = null

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,6 +87,7 @@ import dev.reixaforge.cardsnx.protocol.HomebrewApp
 import dev.reixaforge.cardsnx.protocol.Launch
 import dev.reixaforge.cardsnx.protocol.Nro
 import dev.reixaforge.cardsnx.protocol.SwitchState
+import dev.reixaforge.cardsnx.ui.components.AccentButton
 import dev.reixaforge.cardsnx.ui.components.Eyebrow
 import dev.reixaforge.cardsnx.ui.components.GameIcon
 import dev.reixaforge.cardsnx.ui.components.Meter
@@ -128,12 +130,13 @@ fun HomeRoute(
     contentPadding: PaddingValues = PaddingValues(),
     onToast: (String) -> Unit = {},
     onSheet: (Boolean) -> Unit = {},
+    onWatch: () -> Unit = {},
 ) {
     val linkState by link.state.collectAsStateWithLifecycle()
     val state by repository.state.collectAsStateWithLifecycle()
     val games by repository.games.collectAsStateWithLifecycle()
     val homebrew by repository.homebrew.collectAsStateWithLifecycle()
-    HomeScreen(linkState, state, games, homebrew, link::send, modifier, contentPadding, onToast, onSheet)
+    HomeScreen(linkState, state, games, homebrew, link::send, modifier, contentPadding, onToast, onSheet, onWatch)
 }
 
 /** Home: what's playing, battery and today, the games grid (→ sheet) and the homebrew list. */
@@ -149,6 +152,7 @@ fun HomeScreen(
     contentPadding: PaddingValues = PaddingValues(),
     onToast: (String) -> Unit = {},
     onSheet: (Boolean) -> Unit = {},
+    onWatch: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val focus = LocalFocusManager.current
@@ -194,7 +198,18 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                wide("now") { NowPlaying(linkState, switchState, arriving) }
+                wide("now") {
+                    NowPlaying(linkState, switchState, arriving, onWatch = {
+                        // As the page: offline, it says so instead of opening.
+                        if (online) {
+                            haptics.tick()
+                            onWatch()
+                        } else {
+                            haptics.reject()
+                            onToast("Your Switch is offline")
+                        }
+                    })
+                }
                 wide("stats") { Stats(switchState, arriving) }
                 wide("gamesTitle") {
                     SectionTitle("Your games", count = if (games.isEmpty()) "" else games.size.toString(), modifier = Modifier.padding(top = 8.dp))
@@ -307,7 +322,7 @@ private fun Muted(text: String) {
 // ---- Now playing
 
 @Composable
-private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Boolean) {
+private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Boolean, onWatch: () -> Unit) {
     val online = linkState is LinkState.Online
     val p = state?.playing
     val now by produceState(System.currentTimeMillis()) {
@@ -361,6 +376,12 @@ private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Bool
                 }
             }
         }
+        AccentButton(
+            "Watch the screen",
+            onClick = onWatch,
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            leading = { Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        )
     }
 }
 

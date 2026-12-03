@@ -27,9 +27,12 @@
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.CardsNX">
 
+        <!-- Turns are handled in place (Compose follows the new size): watching the screen asks for
+             landscape, and a recreation there would stop and restart the Switch's stream. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

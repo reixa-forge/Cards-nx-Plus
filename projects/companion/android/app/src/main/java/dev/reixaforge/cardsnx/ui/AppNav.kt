@@ -98,6 +98,7 @@ import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.me.MeRoute
 import dev.reixaforge.cardsnx.ui.remote.RemoteRoute
 import dev.reixaforge.cardsnx.ui.settings.SettingsRoute
+import dev.reixaforge.cardsnx.ui.watch.WatchScreen
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.ui.pairing.PairingScreen
 import dev.reixaforge.cardsnx.ui.pairing.rememberCanScan
@@ -167,6 +168,8 @@ private fun AppShell(vm: AppViewModel) {
     var repairing by rememberSaveable { mutableStateOf(false) }
     // The photo open in the viewer (over the whole app), by key.
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    // The Switch's screen, full screen over the app.
+    var watching by rememberSaveable { mutableStateOf(false) }
     val newPhotos by vm.repository.newPhotos.collectAsStateWithLifecycle()
 
     val toast: (String) -> Unit = { text ->
@@ -217,6 +220,7 @@ private fun AppShell(vm: AppViewModel) {
                             contentPadding = contentPadding,
                             onToast = toast,
                             onSheet = { barHidden = it },
+                            onWatch = { watching = true },
                         )
                     }
                     composable(Tab.Album.name.lowercase()) {
@@ -282,6 +286,10 @@ private fun AppShell(vm: AppViewModel) {
                 Modifier.align(Alignment.BottomCenter).padding(bottom = BarHeight + navInset + 8.dp, start = 16.dp, end = 16.dp),
             ) { data ->
                 Snackbar(data, shape = RoundedCornerShape(14.dp), containerColor = Cards.Panel2, contentColor = Cards.Ink)
+            }
+
+            if (watching) {
+                WatchScreen(vm.connectionLink, onClose = { watching = false })
             }
 
             RepairOverlay(
