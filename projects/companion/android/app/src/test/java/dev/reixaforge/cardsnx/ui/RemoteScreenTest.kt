@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -160,6 +161,8 @@ class RemoteScreenTest {
     fun power_asks_first() {
         val link = RemoteFakeLink(online)
         show(link)
+        // Below the fold: scroll there first, as a thumb would.
+        compose.onNodeWithText("Find my Switch").performScrollTo()
         compose.onNodeWithText("Power off").performClick()
         compose.onNodeWithText("Turn your Switch off?").assertIsDisplayed()
         assertEquals(emptyList<Command>(), link.sent)
@@ -191,7 +194,7 @@ class RemoteScreenTest {
 
         compose.onNodeWithTag(RemoteTags.MUSIC_VOLUME).performSemanticsAction(SemanticsActions.SetProgress) { it(72.4f) }
         assertEquals(MusicCmd("volume", 72), link.sent.last())
-        compose.onNodeWithTag(RemoteTags.BRIGHTNESS).performSemanticsAction(SemanticsActions.SetProgress) { it(30f) }
+        compose.onNodeWithTag(RemoteTags.BRIGHTNESS).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(30f) }
         assertEquals(SysCmd(30), link.sent.last())
         compose.onNodeWithText("30%").assertIsDisplayed()
     }
