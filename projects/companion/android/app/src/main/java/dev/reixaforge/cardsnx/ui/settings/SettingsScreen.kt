@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +62,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.reixaforge.cardsnx.BuildConfig
 import dev.reixaforge.cardsnx.R
 import dev.reixaforge.cardsnx.connection.LinkState
@@ -177,9 +181,13 @@ fun SettingsRoute(
     val values by repository.settings.collectAsStateWithLifecycle()
     val idle = remember { MutableStateFlow<UpdateUi>(UpdateUi.Idle) }
     val update by (updates?.ui ?: idle).collectAsStateWithLifecycle()
-    val install = rememberInstaller()
+    val install = rememberInstaller { updates?.readyApk() }
     if (updates != null) {
-        LaunchedEffect(updates) { updates.installs.collect { install(it) } }
+        // Only while Settings is in front: a download that ends meanwhile just shows "Install".
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(updates, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { updates.installs.collect { install(it) } }
+        }
     }
     SettingsScreen(
         linkState,
@@ -194,7 +202,8 @@ fun SettingsRoute(
         onUpdate = {
             when (val u = update) {
                 is UpdateUi.Available -> updates?.download()
-                is UpdateUi.Ready -> install(u.apk)
+                // The file may have gone with the cache: then the download is offered again.
+                is UpdateUi.Ready -> updates?.readyApk()?.let(install)
                 else -> Unit
             }
         },
@@ -203,15 +212,16 @@ fun SettingsRoute(
 
 /**
  * Installs an APK: the system installer at once when this app may install apps; otherwise the
- * "Install unknown apps" screen first, and the installer when the user comes back allowed.
+ * "Install unknown apps" screen first, and the installer when the user comes back allowed. The
+ * APK to install then is asked of [ready] (the update's Ready state, which lives outside the
+ * activity), so a recreated activity still continues.
  */
 @Composable
-private fun rememberInstaller(): (File) -> Unit {
+private fun rememberInstaller(ready: () -> File?): (File) -> Unit {
     val context = LocalContext.current
-    var waiting by remember { mutableStateOf<File?>(null) }
+    val currentReady by rememberUpdatedState(ready)
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val apk = waiting
-        waiting = null
+        val apk = currentReady()
         if (apk != null && apk.exists() && UpdateInstaller.canInstall(context)) UpdateInstaller.install(context, apk)
     }
     return remember<(File) -> Unit>(context, allow) {
@@ -219,11 +229,10 @@ private fun rememberInstaller(): (File) -> Unit {
             if (UpdateInstaller.canInstall(context)) {
                 UpdateInstaller.install(context, apk)
             } else {
-                waiting = apk
                 try {
                     allow.launch(UpdateInstaller.permissionIntent(context))
                 } catch (e: ActivityNotFoundException) {
-                    waiting = null
+                    // No such settings screen: nothing to do.
                 }
             }
         }

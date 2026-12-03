@@ -724,8 +724,9 @@ private fun SwitchPanel(online: Boolean, brightness: Int?, send: (Command) -> Bo
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.BrightnessLow, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(20.dp))
             CardsSlider(
-                // Unknown (the Switch could not read it): start in the middle; setting it still works.
-                value = brightness ?: UnknownBrightness,
+                // What was set until the Switch answers (no snap back); unknown (the Switch could not
+                // read it): start in the middle, setting it still works.
+                value = setTo ?: brightness ?: UnknownBrightness,
                 range = BrightnessRange,
                 onSet = {
                     moving = null

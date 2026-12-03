@@ -28,21 +28,29 @@ private class VersionFile(val versionCode: Int, val versionName: String, val sha
  * "Check for updates": the one thing the app asks of anything but the Switch, and only when the
  * user taps it. Two plain GETs under [base] (the fork's release `latest`), nothing sent with them:
  * the version file, then (if the user wants it) the APK, checked against the file's SHA-256.
- * GitHub answers both with a redirect to a signed download URL; [client] follows it (OkHttp's default).
+ * GitHub answers both with a redirect to a signed download URL, which is followed, but only from
+ * HTTPS to HTTPS: [http] never follows a redirect that changes the scheme, and an answer whose
+ * final URL is not https is refused (the app allows cleartext for the Switch on the LAN).
  * [client] must be on the default network (the internet), not the Wi-Fi-bound Switch client.
  */
 class UpdateChecker(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val base: HttpUrl = DEFAULT_BASE,
-    private val currentVersionCode: Int,
+    val currentVersionCode: Int,
 ) {
+    /** [client], never following a redirect between https and http. */
+    internal val http: OkHttpClient = client.newBuilder().followSslRedirects(false).build()
+
     suspend fun check(): UpdateResult = withContext(Dispatchers.IO) {
         try {
-            val body = client.newCall(get(VERSION_FILE)).execute().use { r ->
+            val body = http.newCall(get(VERSION_FILE)).execute().use { r ->
+                if (!r.request.url.isHttps) return@withContext UpdateResult.Failed("not HTTPS")
                 if (!r.isSuccessful) return@withContext UpdateResult.Failed("HTTP ${r.code}")
                 val b = r.body ?: return@withContext UpdateResult.Failed("empty answer")
-                if (b.contentLength() > MAX_VERSION_BYTES) return@withContext UpdateResult.Failed("version file too big")
-                b.string()
+                // At most 64 KB, whatever the server says about the length (or with none, chunked).
+                val source = b.source()
+                if (source.request(MAX_VERSION_BYTES + 1)) return@withContext UpdateResult.Failed("version file too big")
+                source.buffer.readUtf8()
             }
             val v = try {
                 json.decodeFromString(VersionFile.serializer(), body)
@@ -68,7 +76,8 @@ class UpdateChecker(
         try {
             dest.parentFile?.mkdirs()
             val digest = MessageDigest.getInstance("SHA-256")
-            client.newCall(get(APK_FILE)).execute().use { r ->
+            http.newCall(get(APK_FILE)).execute().use { r ->
+                if (!r.request.url.isHttps) throw IOException("not HTTPS")
                 if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
                 val body = r.body ?: throw IOException("empty answer")
                 val total = body.contentLength()

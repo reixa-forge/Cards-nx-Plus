@@ -26,6 +26,12 @@ object Cards {
     val Red = Color(0xFFFF6B7A)
     val Amber = Color(0xFFFFD25C)
 
+    /** Award medals (bronze, silver, gold) and their letter. */
+    val Bronze = Color(0xFFD08A52)
+    val Silver = Color(0xFFC9D2E3)
+    val Gold = Color(0xFFFFD25C)
+    val OnMedal = Color(0xFF1A1306)
+
     /** The deep blues behind text: main buttons, a pressed pad button (white text, WCAG AA on both). */
     val AccentStart = Color(0xFF4F46E5)
     val AccentEnd = Color(0xFF2563EB)
@@ -58,6 +64,12 @@ internal val TextOnFills: List<Pair<Color, Color>> = listOf(
     Cards.OnRed to Cards.Red,
     // Snackbars and dialogs.
     Cards.Ink to Cards.Panel2,
+    // An earned award's medal letter (on the medal's darker end; the top is lighter still),
+    // and a medal still to earn.
+    Cards.OnMedal to Cards.Bronze,
+    Cards.OnMedal to Cards.Silver,
+    Cards.OnMedal to Cards.Gold,
+    Cards.Muted to Cards.Panel2,
 )
 
 /** Text selection in fields: teal handles and highlight (primary, the deep indigo, is too dark here). */

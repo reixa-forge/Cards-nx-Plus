@@ -62,8 +62,7 @@ object AwardsTags {
 /** Points per tier, as the page counts them: bronze, silver, gold. */
 private val TierPoints = intArrayOf(10, 25, 50)
 private val TierLetters = arrayOf("B", "S", "G")
-private val TierColors = arrayOf(Color(0xFFD08A52), Color(0xFFC9D2E3), Color(0xFFFFD25C))
-private val MedalInk = Color(0xFF1A1306)
+private val TierColors = arrayOf(Cards.Bronze, Cards.Silver, Cards.Gold)
 
 private fun tierOf(t: Int) = t.coerceIn(0, 2)
 
@@ -239,7 +238,7 @@ private fun Medal(tier: Int, earned: Boolean) {
         Text(
             TierLetters[t],
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.ExtraBold),
-            color = if (earned) MedalInk else Cards.Muted,
+            color = if (earned) Cards.OnMedal else Cards.Muted,
         )
     }
 }
