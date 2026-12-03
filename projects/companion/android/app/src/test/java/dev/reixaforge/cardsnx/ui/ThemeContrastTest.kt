@@ -60,6 +60,10 @@ class ThemeContrastTest {
                 Cards.OnAccent to Cards.AccentEnd,
                 Cards.OnRed to Cards.Red, // the Album tab's count badge
                 Cards.Ink to Cards.Panel2, // snackbars and dialogs
+                Cards.OnMedal to Cards.Bronze, // an earned award's medal letter
+                Cards.OnMedal to Cards.Silver,
+                Cards.OnMedal to Cards.Gold,
+                Cards.Muted to Cards.Panel2, // a medal still to earn
             ),
             TextOnFills.toSet(),
         )

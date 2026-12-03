@@ -3,7 +3,6 @@ package dev.reixaforge.cardsnx.update
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -19,13 +18,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The update check against a fake GitHub (MockWebServer): the two GETs, the version file, the hash. */
+/** The update check against a fake GitHub (MockWebServer over HTTPS): the two GETs, the version file, the hash. */
 class UpdateCheckerTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val github = MockWebServer().apply { start() }
-    private val objects = MockWebServer().apply { start() }
-    private val client = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build()
+    private val github = Tls.server()
+    private val objects = Tls.server()
+    private val plain = MockWebServer().apply { start() }
+    private val client: OkHttpClient = Tls.client()
     private val base: HttpUrl = github.url("/reixa-forge/homenx/releases/download/latest/")
 
     private val apk = ByteArray(300_000) { (it * 31 % 251).toByte() }
@@ -35,6 +35,7 @@ class UpdateCheckerTest {
     fun tearDown() {
         runCatching { github.shutdown() }
         runCatching { objects.shutdown() }
+        runCatching { plain.shutdown() }
     }
 
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
@@ -123,8 +124,62 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun client_never_follows_scheme_changing_redirects() {
+        assertTrue(client.followSslRedirects)
+        assertFalse(checker(1).http.followSslRedirects)
+        assertTrue(checker(1).http.followRedirects)
+    }
+
+    @Test
+    fun https_to_http_redirect_is_refused() = runBlocking {
+        assertTrue(base.isHttps)
+        github.enqueue(MockResponse().setResponseCode(302).setHeader("Location", plain.url("/version.json")))
+        assertTrue(checker(1).check() is UpdateResult.Failed)
+
+        val dest = File(tmp.root, "update/a.apk")
+        github.enqueue(MockResponse().setResponseCode(302).setHeader("Location", plain.url("/a.apk")))
+        try {
+            checker(1).download(UpdateResult.Available("1.42", 1042, apkSha), dest) {}
+            fail("an HTTPS to HTTP redirect must throw")
+        } catch (e: IOException) {
+            // expected
+        }
+        assertFalse(dest.exists())
+        assertEquals(0, plain.requestCount)
+    }
+
+    @Test
+    fun plain_http_answer_is_refused() = runBlocking {
+        // The final URL must be https, even when nothing redirected.
+        val http = UpdateChecker(client, plain.url("/reixa-forge/homenx/releases/download/latest/"), 1)
+        plain.enqueue(MockResponse().setBody(versionJson(1042)))
+        assertEquals(UpdateResult.Failed("not HTTPS"), http.check())
+
+        val dest = File(tmp.root, "b.apk")
+        plain.enqueue(MockResponse().setBody(Buffer().write(apk)))
+        try {
+            http.download(UpdateResult.Available("1.42", 1042, apkSha), dest) {}
+            fail("an http download must throw")
+        } catch (e: IOException) {
+            assertEquals("not HTTPS", e.message)
+        }
+        assertFalse(dest.exists())
+    }
+
+    @Test
+    fun version_file_is_capped_even_when_chunked() = runBlocking {
+        val big = versionJson(1042).dropLast(1) + ",\"pad\":\"" + "x".repeat(70_000) + "\"}"
+        github.enqueue(MockResponse().setChunkedBody(big, 4096))
+        assertEquals(UpdateResult.Failed("version file too big"), checker(1).check())
+        // Just under the cap, chunked, is read.
+        val ok = versionJson(1042).dropLast(1) + ",\"pad\":\"" + "x".repeat(60_000) + "\"}"
+        github.enqueue(MockResponse().setChunkedBody(ok, 4096))
+        assertEquals(UpdateResult.Available("1.42", 1042, apkSha), checker(1).check())
+    }
+
+    @Test
     fun follows_redirect() = runBlocking {
-        // GitHub answers releases/download/... with 302 to a signed URL on another host.
+        // GitHub answers releases/download/... with 302 to a signed HTTPS URL on another host.
         github.enqueue(MockResponse().setResponseCode(302).setHeader("Location", objects.url("/signed/version?sig=1")))
         objects.enqueue(MockResponse().setBody(versionJson(1042)))
         assertEquals(UpdateResult.Available("1.42", 1042, apkSha), checker(1).check())
