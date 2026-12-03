@@ -26,7 +26,7 @@
 - Vendored: jsQR `1.4.0` (`dist/jsQR.js`, Apache-2.0); `@fontsource-variable/lexend` `5.3.0` `files/lexend-latin-wght-normal.woff2` (OFL-1.1).
 - `lan_http.hpp` / `lan_server.hpp` must not include libnx headers (`<switch.h>`), so `tests/` can build them with host g++.
 - Commits: author `reixa-forge <reixa-forge@users.noreply.github.com>`; end each message with
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and `Claude-Session: https://claude.ai/code/session_01JBKsaRxS5cuYvWHrwkQuBx`.
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
 

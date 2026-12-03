@@ -29,7 +29,7 @@
 - Signing: release signing only from secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; the job fails without them. Never commit a keystore.
 - Release asset `CardsNX-companion.apk` on release `latest` of `reixa-forge/homenx`: create the release only if missing, otherwise only `gh release upload --clobber` that one asset.
 - Verification for every task = the `android.yml` run for your pushed commit is green (`gh run list -R reixa-forge/homenx -w android.yml`, `gh run watch <id> --exit-status`). Push with `git -c push.negotiate=true push origin master`.
-- Commits: author `reixa-forge <reixa-forge@users.noreply.github.com>`; end messages with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and `Claude-Session: https://claude.ai/code/session_01JBKsaRxS5cuYvWHrwkQuBx`.
+- Commits: author `reixa-forge <reixa-forge@users.noreply.github.com>`; end messages with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
 
