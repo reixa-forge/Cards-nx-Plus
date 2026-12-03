@@ -19,6 +19,9 @@ import dev.reixaforge.cardsnx.data.IconLoader
 import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.pairing.Discovery
 import dev.reixaforge.cardsnx.pairing.PairingStore
+import dev.reixaforge.cardsnx.update.UpdateChecker
+import dev.reixaforge.cardsnx.update.UpdateInstaller
+import dev.reixaforge.cardsnx.update.UpdateModel
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +44,11 @@ class AppGraph(context: Context) {
     private val app = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** The plain client, on the default network; one connection pool and thread pool for all. */
+    private val http = OkHttpClient()
+
     /** Everything that talks to the Switch uses [LanNetwork.client]: sockets bound to the Wi-Fi. */
-    val lan = LanNetwork<Network>(OkHttpClient()) { it.socketFactory }
+    val lan = LanNetwork<Network>(http) { it.socketFactory }
     private val network = AndroidNetworkInfo(app, lan)
 
     val pairing = PairingStore(
@@ -70,6 +76,16 @@ class AppGraph(context: Context) {
     )
 
     val icons: ImageLoader = IconLoader.create(app, lan::client, app.cacheDir)
+
+    /**
+     * "Check for updates" (Settings, only on the user's tap): GitHub is on the internet, so this
+     * uses [http] on the default network, never the Wi-Fi-bound Switch client.
+     */
+    val updates = UpdateModel(
+        UpdateChecker(http, currentVersionCode = BuildConfig.VERSION_CODE),
+        UpdateInstaller.dir(app),
+        scope,
+    )
 
     /** Connects while the app is in the foreground, for as long as the process lives. */
     val keeper = ConnectionKeeper(

@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
         val factory = viewModelFactory {
             initializer {
                 val g = application.graph
-                AppViewModel(g.pairing, g.connection, g.repository, g.icons, g.keeper::repaired)
+                AppViewModel(g.pairing, g.connection, g.repository, g.icons, g.keeper::repaired, g.updates)
             }
         }
         val vm = ViewModelProvider(this, factory)[AppViewModel::class.java]

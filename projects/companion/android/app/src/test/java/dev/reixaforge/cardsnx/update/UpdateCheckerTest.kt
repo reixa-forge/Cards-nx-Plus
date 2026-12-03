@@ -33,8 +33,8 @@ class UpdateCheckerTest {
 
     @After
     fun tearDown() {
-        github.shutdown()
-        objects.shutdown()
+        runCatching { github.shutdown() }
+        runCatching { objects.shutdown() }
     }
 
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }

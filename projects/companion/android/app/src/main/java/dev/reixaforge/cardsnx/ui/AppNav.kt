@@ -176,6 +176,7 @@ private fun AppShell(vm: AppViewModel) {
         }
     }
     LaunchedEffect(vm) { vm.repository.notices.collect { toast(it) } }
+    LaunchedEffect(vm) { vm.updates?.errors?.collect { toast(it) } }
 
     val entry by nav.currentBackStackEntryAsState()
     val current = Tabs.firstOrNull { spec -> entry?.destination?.hierarchy?.any { it.route == spec.route } == true } ?: Tabs[0]
@@ -244,6 +245,7 @@ private fun AppShell(vm: AppViewModel) {
                             onRepair = { repairing = true },
                             onForget = vm::forget,
                             contentPadding = contentPadding,
+                            updates = vm.updates,
                         )
                     }
                 }
@@ -408,7 +410,7 @@ internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelec
                             if (count > 0) {
                                 Badge(
                                     containerColor = Cards.Red,
-                                    contentColor = Color.White,
+                                    contentColor = Cards.OnRed,
                                     modifier = Modifier.testTag(tabBadgeTag(spec.tab)),
                                 ) { Text(if (count > 99) "99+" else count.toString()) }
                             }

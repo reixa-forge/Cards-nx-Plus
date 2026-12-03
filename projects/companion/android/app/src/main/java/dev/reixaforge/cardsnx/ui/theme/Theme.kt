@@ -1,10 +1,13 @@
 package dev.reixaforge.cardsnx.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -43,15 +46,22 @@ object Cards {
 }
 
 /**
- * Every text colour drawn on a filled colour of the theme, as (text, fill); each pair must reach a
+ * Every text colour the UI draws on a coloured fill, as (text, fill); each pair must reach a
  * WCAG AA contrast of at least 4.5:1 (checked by ThemeContrastTest). The [Cards.Accent] gradient
  * runs between its two ends, so both ends are listed (the test also checks the stops in between).
  */
 internal val TextOnFills: List<Pair<Color, Color>> = listOf(
+    // AccentButton and a held pad button.
     Cards.OnAccent to Cards.AccentStart,
     Cards.OnAccent to Cards.AccentEnd,
+    // The Album tab's count badge.
     Cards.OnRed to Cards.Red,
+    // Snackbars and dialogs.
+    Cards.Ink to Cards.Panel2,
 )
+
+/** Text selection in fields: teal handles and highlight (primary, the deep indigo, is too dark here). */
+internal val CardsSelection = TextSelectionColors(handleColor = Cards.Teal, backgroundColor = Cards.Teal.copy(alpha = 0.4f))
 
 internal val Scheme = darkColorScheme(
     primary = Cards.AccentStart,
@@ -93,5 +103,7 @@ private val CardsShapes = Shapes(
 /** Material 3, dark only, in the page's colours with Lexend. */
 @Composable
 fun CardsTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Scheme, typography = CardsTypography, shapes = CardsShapes, content = content)
+    MaterialTheme(colorScheme = Scheme, typography = CardsTypography, shapes = CardsShapes) {
+        CompositionLocalProvider(LocalTextSelectionColors provides CardsSelection, content = content)
+    }
 }

@@ -9,6 +9,11 @@ plugins {
 // Without them the release build has no signing config and CI stops before assembling.
 val releaseKeystore: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
 
+// The version CI stamps (-PcardsVersionCode=1000+run, -PcardsVersionName=1.<run>); local builds are 1 / "dev".
+// "Check for updates" compares the release's versionCode with this one.
+val cardsVersionCode: Int = providers.gradleProperty("cardsVersionCode").orNull?.toIntOrNull() ?: 1
+val cardsVersionName: String = providers.gradleProperty("cardsVersionName").orNull?.takeIf { it.isNotBlank() } ?: "dev"
+
 android {
     namespace = "dev.reixaforge.cardsnx"
     compileSdk = 35
@@ -17,8 +22,8 @@ android {
         applicationId = "dev.reixaforge.cardsnx"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode = cardsVersionCode
+        versionName = cardsVersionName
     }
 
     signingConfigs {

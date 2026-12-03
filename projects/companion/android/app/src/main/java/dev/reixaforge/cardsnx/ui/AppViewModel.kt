@@ -9,6 +9,7 @@ import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.pairing.PairingStore
+import dev.reixaforge.cardsnx.update.UpdateModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,8 @@ class AppViewModel(
     val repository: SwitchRepository,
     val icons: ImageLoader,
     private val repaired: (PairedSwitch) -> Unit = {},
+    /** "Check for updates" in Settings (null: no update row actions, as in tests). */
+    val updates: UpdateModel? = null,
 ) : ViewModel() {
 
     val pairState: StateFlow<PairState> = store.paired

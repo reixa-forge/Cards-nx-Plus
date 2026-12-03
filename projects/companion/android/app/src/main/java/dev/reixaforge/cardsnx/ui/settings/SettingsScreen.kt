@@ -1,5 +1,8 @@
 package dev.reixaforge.cardsnx.ui.settings
 
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,11 +25,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -35,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +79,11 @@ import dev.reixaforge.cardsnx.ui.components.pressedOverlay
 import dev.reixaforge.cardsnx.ui.components.rememberArriving
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
 import dev.reixaforge.cardsnx.ui.theme.Cards
+import dev.reixaforge.cardsnx.update.UpdateInstaller
+import dev.reixaforge.cardsnx.update.UpdateModel
+import dev.reixaforge.cardsnx.update.UpdateUi
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -126,6 +139,7 @@ val KnobGroups = listOf(
 
 object SettingsTags {
     const val LIST = "settingsList"
+    const val UPDATE = "update"
     fun knob(key: String) = "knob-$key"
 }
 
@@ -138,13 +152,17 @@ internal class Licence(val name: String, val what: String, val licence: String)
 internal val Licences = listOf(
     Licence("Lexend", "The app's font", "SIL Open Font License 1.1"),
     Licence("ZXing", "Reads the pairing QR code", "Apache License 2.0"),
-    Licence("OkHttp", "Talks to your Switch", "Apache License 2.0"),
+    Licence("OkHttp", "Talks to your Switch (and to GitHub when you check for updates)", "Apache License 2.0"),
     Licence("Coil", "Loads game icons and photos", "Apache License 2.0"),
     Licence("AndroidX and Jetpack Compose", "The app's screens", "Apache License 2.0"),
     Licence("Kotlin, kotlinx.coroutines, kotlinx.serialization", "The language and its libraries", "Apache License 2.0"),
 )
 
-/** Settings bound to the repository: the last values at once, the Switch's when they come. */
+/**
+ * Settings bound to the repository: the last values at once, the Switch's when they come. [updates]
+ * drives "Check for updates"; a finished download goes straight to the system installer (after the
+ * "Install unknown apps" screen, the first time).
+ */
 @Composable
 fun SettingsRoute(
     repository: SwitchRepository,
@@ -153,9 +171,16 @@ fun SettingsRoute(
     onForget: () -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    updates: UpdateModel? = null,
 ) {
     val linkState by link.state.collectAsStateWithLifecycle()
     val values by repository.settings.collectAsStateWithLifecycle()
+    val idle = remember { MutableStateFlow<UpdateUi>(UpdateUi.Idle) }
+    val update by (updates?.ui ?: idle).collectAsStateWithLifecycle()
+    val install = rememberInstaller()
+    if (updates != null) {
+        LaunchedEffect(updates) { updates.installs.collect { install(it) } }
+    }
     SettingsScreen(
         linkState,
         values,
@@ -164,13 +189,51 @@ fun SettingsRoute(
         onForget = onForget,
         modifier = modifier,
         contentPadding = contentPadding,
+        update = update,
+        onCheckUpdate = { updates?.check() },
+        onUpdate = {
+            when (val u = update) {
+                is UpdateUi.Available -> updates?.download()
+                is UpdateUi.Ready -> install(u.apk)
+                else -> Unit
+            }
+        },
     )
+}
+
+/**
+ * Installs an APK: the system installer at once when this app may install apps; otherwise the
+ * "Install unknown apps" screen first, and the installer when the user comes back allowed.
+ */
+@Composable
+private fun rememberInstaller(): (File) -> Unit {
+    val context = LocalContext.current
+    var waiting by remember { mutableStateOf<File?>(null) }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val apk = waiting
+        waiting = null
+        if (apk != null && apk.exists() && UpdateInstaller.canInstall(context)) UpdateInstaller.install(context, apk)
+    }
+    return remember<(File) -> Unit>(context, allow) {
+        { apk: File ->
+            if (UpdateInstaller.canInstall(context)) {
+                UpdateInstaller.install(context, apk)
+            } else {
+                waiting = apk
+                try {
+                    allow.launch(UpdateInstaller.permissionIntent(context))
+                } catch (e: ActivityNotFoundException) {
+                    waiting = null
+                }
+            }
+        }
+    }
 }
 
 /**
  * Settings: one row per knob (a menu for named choices, a slider for ranges, a switch for on/off)
  * sending `set{key,value}` at once; they can be changed while the Switch is online and its values are
- * known. Then the app's own section: pairing, version, licences.
+ * known. Then the app's own section: pairing, version, "Check for updates", licences.
  */
 @Composable
 fun SettingsScreen(
@@ -182,6 +245,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     version: String = BuildConfig.VERSION_NAME,
+    update: UpdateUi = UpdateUi.Idle,
+    onCheckUpdate: () -> Unit = {},
+    onUpdate: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val arriving = rememberArriving(linkState)
@@ -238,7 +304,7 @@ fun SettingsScreen(
             }
         }
 
-        // The app itself. (Updates join this group: "Check for updates" goes beside the version.)
+        // The app itself: pairing, version and updates, licences.
         item(key = "title-app", contentType = "title") { SectionTitle("App") }
         item(key = "pair") {
             ActionRow(Icons.Rounded.QrCodeScanner, "Pair another Switch", first = true, last = false) {
@@ -258,6 +324,15 @@ fun SettingsScreen(
                 Text("Version", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Text(version, style = MaterialTheme.typography.bodyMedium, color = Cards.Muted)
             }
+        }
+        item(key = "update") {
+            UpdateRow(update, onCheck = {
+                haptics.tick()
+                onCheckUpdate()
+            }, onUpdate = {
+                haptics.tick()
+                onUpdate()
+            })
         }
         item(key = "licences") {
             ActionRow(Icons.Rounded.Description, "Licences", first = false, last = true) { licences = true }
@@ -289,6 +364,65 @@ fun SettingsScreen(
         )
     }
     if (licences) LicencesDialog(onClose = { licences = false })
+}
+
+/**
+ * "Check for updates" under the version (asks GitHub only on this tap): Checking…, Up to date,
+ * "Update to 1.M", the download's progress, then "Install 1.M" (the installer opens by itself
+ * when the download ends; the row is there to open it again).
+ */
+@Composable
+private fun UpdateRow(update: UpdateUi, onCheck: () -> Unit, onUpdate: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val (label, action) = when (update) {
+        UpdateUi.Idle, UpdateUi.UpToDate -> "Check for updates" to onCheck
+        UpdateUi.Checking -> "Checking…" to null
+        is UpdateUi.Available -> "Update to ${update.update.versionName}" to onUpdate
+        is UpdateUi.Downloading -> "Downloading ${update.update.versionName}…" to null
+        is UpdateUi.Ready -> "Install ${update.update.versionName}" to onUpdate
+    }
+    val offer = update is UpdateUi.Available || update is UpdateUi.Ready
+    GroupRow(
+        first = false,
+        last = false,
+        modifier = Modifier
+            .testTag(SettingsTags.UPDATE)
+            .then(
+                if (action != null) {
+                    Modifier
+                        .pressedOverlay(source, groupShape(false, false))
+                        .clickable(source, indication = null, role = Role.Button, onClick = action)
+                } else {
+                    Modifier
+                },
+            )
+            .heightIn(min = 56.dp),
+        dividerStart = 52.dp,
+    ) {
+        Icon(
+            if (offer) Icons.Rounded.Download else Icons.Rounded.SystemUpdate,
+            contentDescription = null,
+            tint = if (offer) Cards.Teal else Cards.Muted,
+            modifier = Modifier.size(22.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = if (offer) Cards.Teal else Cards.Ink)
+            if (update is UpdateUi.Downloading) {
+                LinearProgressIndicator(
+                    progress = { update.progress },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    color = Cards.Teal,
+                    trackColor = Cards.Panel2,
+                )
+            }
+        }
+        when (update) {
+            UpdateUi.Checking -> CircularProgressIndicator(Modifier.size(20.dp), color = Cards.Teal, strokeWidth = 2.dp)
+            UpdateUi.UpToDate -> Text("Up to date", style = MaterialTheme.typography.bodyMedium, color = Cards.Green)
+            is UpdateUi.Downloading -> Text("${(update.progress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = Cards.Muted)
+            else -> Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(20.dp))
+        }
+    }
 }
 
 private fun LazyListScope.skeletons(group: KnobGroup) {

@@ -6,6 +6,7 @@ on:
       - "projects/companion/android/**"
       - ".github/workflows/android.yml"
       - "tools/check_android_app.py"
+      - "tools/android_update_file.py"
   workflow_dispatch:
 
 permissions:
@@ -41,8 +42,19 @@ jobs:
           key: robolectric-${{ hashFiles('projects/companion/android/gradle/libs.versions.toml') }}
           restore-keys: robolectric-
 
+      # The app's version: versionCode 1000 + run number, versionName 1.<run number> (Gradle reads
+      # -PcardsVersionCode / -PcardsVersionName; local builds are 1 / "dev"). "Check for updates"
+      # compares the release's CardsNX-companion.version.json with the installed versionCode.
+      - name: Version
+        run: |
+          echo "CARDS_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "CARDS_VERSION_NAME=1.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "version $((1000 + GITHUB_RUN_NUMBER)) / 1.$GITHUB_RUN_NUMBER"
+
       - name: Checker self-test
-        run: python3 "$GITHUB_WORKSPACE/tools/check_android_app.py" --self-test
+        run: |
+          python3 "$GITHUB_WORKSPACE/tools/check_android_app.py" --self-test
+          python3 "$GITHUB_WORKSPACE/tools/android_update_file.py" --self-test
 
       - name: Unit tests and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintRelease
@@ -91,18 +103,29 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle --no-daemon :app:assembleRelease
+          gradle --no-daemon :app:assembleRelease -PcardsVersionCode="$CARDS_VERSION_CODE" -PcardsVersionName="$CARDS_VERSION_NAME"
           APK=app/build/outputs/apk/release/app-release.apk
           test -s "$APK"
-          "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner verify --print-certs "$APK" > "$RUNNER_TEMP/signer.txt"
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/signer.txt"
           head -3 "$RUNNER_TEMP/signer.txt"
           mkdir -p "$RUNNER_TEMP/out"
           cp "$APK" "$RUNNER_TEMP/out/CardsNX-companion.apk"
+          # The update file beside the APK: its versionCode/versionName as the APK itself says them
+          # (aapt2), and its SHA-256, which the app checks before installing.
+          "$BT/aapt2" dump badging "$RUNNER_TEMP/out/CardsNX-companion.apk" > "$RUNNER_TEMP/badging.txt"
+          head -1 "$RUNNER_TEMP/badging.txt"
+          python3 "$GITHUB_WORKSPACE/tools/android_update_file.py" write \
+            "$RUNNER_TEMP/out/CardsNX-companion.apk" "$RUNNER_TEMP/badging.txt" \
+            "$CARDS_VERSION_CODE" "$CARDS_VERSION_NAME" "$RUNNER_TEMP/out/CardsNX-companion.version.json"
+          cat "$RUNNER_TEMP/out/CardsNX-companion.version.json"; echo
 
       - uses: actions/upload-artifact@v4
         with:
           name: CardsNX-companion
-          path: ${{ runner.temp }}/out/CardsNX-companion.apk
+          path: |
+            ${{ runner.temp }}/out/CardsNX-companion.apk
+            ${{ runner.temp }}/out/CardsNX-companion.version.json
           if-no-files-found: error
 
       - name: Publish to release "latest"
@@ -121,6 +144,29 @@ jobs:
             exit 1
           fi
           gh release upload latest "$RUNNER_TEMP/out/CardsNX-companion.apk" -R "$GITHUB_REPOSITORY" --clobber
+          # After the APK, so a phone that sees the new version file finds the new APK.
+          gh release upload latest "$RUNNER_TEMP/out/CardsNX-companion.version.json" -R "$GITHUB_REPOSITORY" --clobber
+
+      # What a phone gets: both files through the app's own URL (GitHub's 302 to its asset host),
+      # the version file's versionCode/versionName matching the published APK's and its SHA-256.
+      - name: Check the published update
+        if: github.ref == 'refs/heads/master'
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/latest"
+          D="$RUNNER_TEMP/published"
+          mkdir -p "$D"
+          for try in 1 2 3 4 5 6; do
+            curl -fsSL -o "$D/version.json" "$BASE/CardsNX-companion.version.json" &&
+              curl -fsSL -o "$D/app.apk" "$BASE/CardsNX-companion.apk" &&
+              "$BT/aapt2" dump badging "$D/app.apk" > "$D/badging.txt" &&
+              python3 "$GITHUB_WORKSPACE/tools/android_update_file.py" check "$D/app.apk" "$D/badging.txt" "$D/version.json" "$CARDS_VERSION_CODE" &&
+              exit 0
+            echo "not there yet (try $try), waiting"
+            sleep 10
+          done
+          echo "::error::the published CardsNX-companion.version.json does not match the published APK"
+          exit 1
 
       - name: Remove signing key
         if: always()

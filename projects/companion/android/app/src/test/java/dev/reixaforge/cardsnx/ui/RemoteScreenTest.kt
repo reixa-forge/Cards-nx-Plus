@@ -246,9 +246,12 @@ class RemoteScreenTest {
     fun pad_keys_have_a_click_action_for_talkback() {
         val link = RemoteFakeLink(online)
         show(link)
+        // A short press (long enough for the Switch to see it), then the release.
         compose.onNodeWithTag(RemoteTags.key(PadButton.B)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(300)
         assertEquals(listOf<Command>(pad(2), pad(0)), link.sent)
         compose.onNodeWithTag(RemoteTags.key(PadButton.Home)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(300)
         assertEquals(listOf<Command>(pad(262144), pad(0)), link.sent.takeLast(2))
     }
 }

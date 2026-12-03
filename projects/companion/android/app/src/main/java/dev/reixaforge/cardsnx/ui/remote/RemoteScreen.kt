@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -133,6 +134,7 @@ import dev.reixaforge.cardsnx.ui.components.rememberArriving
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
 import dev.reixaforge.cardsnx.ui.theme.Cards
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 object RemoteTags {
     const val SCROLL = "remoteScroll"
@@ -151,6 +153,12 @@ const val MUSIC_POLL_MS = 4_000L
 
 /** Brightness as the Switch takes it (the page's slider: 5–100). */
 val BrightnessRange = 5..100
+
+/** How long a pad button stays held when pressed through its click action (TalkBack). */
+private const val ACCESSIBLE_PRESS_MS = 100L
+
+/** Where the brightness slider starts when the Switch did not say (as the page does). */
+private const val UnknownBrightness = 50
 
 /** The page's confirm question for each power command. */
 internal fun powerQuestion(p: Int): String = when (p) {
@@ -446,6 +454,7 @@ private fun PadKey(
     icon: ImageVector? = null,
 ) {
     val scale by animateFloatAsState(if (lit) 0.9f else 1f, spring(dampingRatio = 0.55f, stiffness = 1200f), label = "key")
+    val tap = rememberCoroutineScope()
     Box(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -456,6 +465,19 @@ private fun PadKey(
             .semantics {
                 contentDescription = description
                 role = Role.Button
+                // TalkBack's double-tap (no touches reach pointerInput then): a short press, as a tap.
+                onClick {
+                    haptics.tick()
+                    pad.press(button)
+                    tap.launch {
+                        try {
+                            delay(ACCESSIBLE_PRESS_MS)
+                        } finally {
+                            pad.release(button)
+                        }
+                    }
+                    true
+                }
             }
             .pointerInput(button, pad) {
                 awaitEachGesture {
@@ -702,7 +724,8 @@ private fun SwitchPanel(online: Boolean, brightness: Int?, send: (Command) -> Bo
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.BrightnessLow, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(20.dp))
             CardsSlider(
-                value = brightness,
+                // Unknown (the Switch could not read it): start in the middle; setting it still works.
+                value = brightness ?: UnknownBrightness,
                 range = BrightnessRange,
                 onSet = {
                     moving = null
@@ -711,7 +734,7 @@ private fun SwitchPanel(online: Boolean, brightness: Int?, send: (Command) -> Bo
                 onMove = { moving = it },
                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp).testTag(RemoteTags.BRIGHTNESS)
                     .semantics { contentDescription = "Brightness" },
-                enabled = online && brightness != null,
+                enabled = online,
             )
             Icon(Icons.Rounded.BrightnessHigh, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(20.dp))
         }

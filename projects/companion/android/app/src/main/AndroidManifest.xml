@@ -11,6 +11,9 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <!-- Only "Check for updates" in Settings: hands a downloaded update to Android's installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
@@ -34,7 +37,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Sharing a photo: the album's files, read-only, to the app the user picks. -->
+        <!-- Sharing a photo (cache/share/) with the app the user picks, and a downloaded update
+             (cache/update/) with the system installer; read-only, one file per grant. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
