@@ -5,7 +5,9 @@ import dev.reixaforge.cardsnx.protocol.Screen
 import dev.reixaforge.cardsnx.protocol.ScreenOff
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -245,5 +247,55 @@ class WatchLifecycleTest {
         s.attach { FakePlayer() }
         assertFalse(s.unplayable.value)
         s.stop()
+    }
+
+    /** A decoder that is stuck inside [feed] (a codec being set up) until [unblock]. */
+    private class StuckPlayer : VideoPlayer {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        private val gate = java.util.concurrent.CountDownLatch(1)
+        @Volatile var released = false
+        override val queued: Int get() = 0
+
+        override fun feed(annexB: ByteArray, keyframe: Boolean) {
+            entered.countDown()
+            gate.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+
+        override fun release() {
+            released = true
+        }
+
+        fun unblock() = gate.countDown()
+    }
+
+    /** Runs [leave] on another thread while a frame is stuck in the decoder; true if it came back in time. */
+    private fun leavesWhileFeedIsStuck(leave: (WatchSession) -> Unit): Boolean {
+        val stuckFrames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
+        val s = WatchSession(send = { true }, frames = stuckFrames)
+        val player = StuckPlayer()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        try {
+            s.attach { player }
+            s.start(scope, kotlinx.coroutines.Dispatchers.Default)
+            kotlinx.coroutines.runBlocking { stuckFrames.subscriptionCount.first { it > 0 } }
+            check(stuckFrames.tryEmit(key))
+            assertTrue("feed never started", player.entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val done = java.util.concurrent.CountDownLatch(1)
+            Thread { leave(s); done.countDown() }.start()
+            return done.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            player.unblock()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun detach_does_not_wait_for_a_frame_stuck_in_the_decoder() {
+        assertTrue("detach waited for feed", leavesWhileFeedIsStuck { it.detach() })
+    }
+
+    @Test
+    fun stop_does_not_wait_for_a_frame_stuck_in_the_decoder() {
+        assertTrue("stop waited for feed", leavesWhileFeedIsStuck { it.stop() })
     }
 }

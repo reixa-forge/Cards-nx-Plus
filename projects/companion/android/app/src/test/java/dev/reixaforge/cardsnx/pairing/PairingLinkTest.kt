@@ -37,4 +37,26 @@ class PairingLinkTest {
         assertNull(PairingLink.parse("ftp://1.2.3.4:8765/#k=$key"))
         assertNull(PairingLink.parse("hello world"))
     }
+
+    private fun link(ip: String) = "http://$ip:8765/#k=$key"
+
+    @Test
+    fun accepts_lan_addresses_only_at_the_range_edges() {
+        for (ip in listOf(
+            "10.0.0.0", "10.255.255.255", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255",
+            "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255",
+        )) {
+            assertEquals(ip, PairedSwitch(key, ip), PairingLink.parse(link(ip)))
+        }
+    }
+
+    @Test
+    fun rejects_public_and_other_addresses() {
+        for (ip in listOf(
+            "8.8.8.8", "172.32.0.1", "172.15.255.255", "192.167.255.255", "192.169.0.1", "100.63.255.255", "100.128.0.1",
+            "169.253.255.255", "169.255.0.1", "11.0.0.1", "9.255.255.255", "127.0.0.1", "0.0.0.0", "255.255.255.255", "224.0.0.1",
+        )) {
+            assertNull(ip, PairingLink.parse(link(ip)))
+        }
+    }
 }
