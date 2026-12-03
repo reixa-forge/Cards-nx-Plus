@@ -86,23 +86,27 @@ class FrameNumCheck {
  * decoder without low-latency mode keeps several for reordering, about 9 at 720p, and still keeps
  * up). That steady hold is learned again after every keyframe: the fewest frames left inside after
  * an output of a frame from that keyframe on. Outputs of older frames (a decoder may give out all it
- * holds when an IDR comes in) don't count, so such a flush never makes the hold look smaller. Until
- * it is learned again the hold is taken as 16 (H.264's most), so a decoder still counts as behind
- * when it really stalls: frames pile up inside past the hold (or wait for input buffers, counted by
- * the player).
+ * holds when an IDR comes in) don't count, so such a flush never makes the hold look smaller.
+ *
+ * The first hold learned for a decoder is its baseline: a hold learned again later is never more
+ * than that, so a decoder slowly falling behind can't pass its backlog off as hold. Until the hold
+ * is learned again after a keyframe the baseline stands in for it (16, H.264's most, before there is
+ * one). A decoder that stalls still counts as behind: frames pile up inside past the hold (or wait
+ * for input buffers, counted by the player).
  */
 class DecoderLag {
     private val inside = ArrayDeque<Long>()
     private var hold = UNKNOWN_HOLD
     private var learned = false
     private var keyPts = Long.MIN_VALUE
+    private var baseline = -1
 
     /** A frame went into the decoder ([key]: a keyframe, after which the hold is learned again). */
     fun input(ptsUs: Long, key: Boolean = false) {
         inside.addLast(ptsUs)
         if (key) {
             keyPts = ptsUs
-            hold = UNKNOWN_HOLD
+            hold = if (baseline >= 0) baseline else UNKNOWN_HOLD
             learned = false
         }
     }
@@ -111,8 +115,10 @@ class DecoderLag {
     fun output(ptsUs: Long) {
         while (inside.isNotEmpty() && inside.first() <= ptsUs) inside.removeFirst()
         if (ptsUs < keyPts) return // (flushed out before the keyframe: says nothing of the hold)
-        hold = if (learned) minOf(hold, inside.size) else inside.size
+        val now = if (baseline >= 0) minOf(inside.size, baseline) else inside.size
+        hold = if (learned) minOf(hold, now) else now
         learned = true
+        if (baseline < 0) baseline = hold
     }
 
     /** Frames behind, beyond the steady hold. */
@@ -124,6 +130,7 @@ class DecoderLag {
         hold = UNKNOWN_HOLD
         learned = false
         keyPts = Long.MIN_VALUE
+        baseline = -1
     }
 
     private companion object {
