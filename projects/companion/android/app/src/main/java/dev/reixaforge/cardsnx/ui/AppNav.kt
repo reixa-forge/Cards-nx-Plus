@@ -3,6 +3,8 @@ package dev.reixaforge.cardsnx.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -86,7 +88,12 @@ import dev.reixaforge.cardsnx.ui.components.StatusPill
 import dev.reixaforge.cardsnx.ui.components.pillText
 import dev.reixaforge.cardsnx.ui.components.pillTextStyle
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
+import dev.reixaforge.cardsnx.ui.album.AlbumRoute
+import dev.reixaforge.cardsnx.ui.album.LocalPhotoTransition
+import dev.reixaforge.cardsnx.ui.album.PhotoViewer
+import dev.reixaforge.cardsnx.ui.awards.AwardsRoute
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
+import dev.reixaforge.cardsnx.ui.me.MeRoute
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.ui.pairing.PairingScreen
 import dev.reixaforge.cardsnx.ui.pairing.rememberCanScan
@@ -139,6 +146,7 @@ fun CardsApp(vm: AppViewModel) {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppShell(vm: AppViewModel) {
     val pair by vm.pairState.collectAsStateWithLifecycle()
@@ -150,6 +158,9 @@ private fun AppShell(vm: AppViewModel) {
     val coroutines = rememberCoroutineScope()
     var barHidden by remember { mutableStateOf(false) }
     var repairing by rememberSaveable { mutableStateOf(false) }
+    // The photo open in the viewer (over the whole app), by key.
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    val photos by vm.repository.album.photos.collectAsStateWithLifecycle()
 
     val toast: (String) -> Unit = { text ->
         coroutines.launch {
@@ -169,7 +180,9 @@ private fun AppShell(vm: AppViewModel) {
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val contentPadding = PaddingValues(bottom = BarHeight + navInset)
 
-    CompositionLocalProvider(LocalIconSource provides iconSource) {
+    // One shared-transition scope over the tabs and the photo viewer, so a photo flies between them.
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalIconSource provides iconSource, LocalPhotoTransition provides this) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 Header(
@@ -198,14 +211,29 @@ private fun AppShell(vm: AppViewModel) {
                             onSheet = { barHidden = it },
                         )
                     }
-                    for (spec in Tabs.drop(1)) {
+                    composable(Tab.Album.name.lowercase()) {
+                        AlbumRoute(
+                            repository = vm.repository,
+                            link = vm.connectionLink,
+                            contentPadding = contentPadding,
+                            viewing = viewing,
+                            onOpen = { viewing = it.key },
+                        )
+                    }
+                    composable(Tab.Me.name.lowercase()) {
+                        MeRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding, onToast = toast)
+                    }
+                    composable(Tab.Awards.name.lowercase()) {
+                        AwardsRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
+                    }
+                    for (spec in Tabs.filter { it.tab == Tab.Remote || it.tab == Tab.Settings }) {
                         composable(spec.route) { ComingSoon(spec.label, contentPadding) }
                     }
                 }
             }
 
             AnimatedVisibility(
-                visible = !barHidden,
+                visible = !barHidden && viewing == null,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
                 exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
@@ -219,6 +247,14 @@ private fun AppShell(vm: AppViewModel) {
                     }
                 }
             }
+
+            PhotoViewer(
+                photos = photos,
+                viewing = viewing,
+                onPage = { key -> if (viewing != null) viewing = key },
+                onClose = { viewing = null },
+                onToast = toast,
+            )
 
             SnackbarHost(
                 snackbar,
@@ -234,6 +270,7 @@ private fun AppShell(vm: AppViewModel) {
                 onPaired = vm::pair,
             )
         }
+    }
     }
 }
 

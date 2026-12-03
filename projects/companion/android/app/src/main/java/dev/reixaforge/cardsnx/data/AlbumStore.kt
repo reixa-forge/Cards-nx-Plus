@@ -27,7 +27,7 @@ data class Photo(val key: String, val file: File, val game: String, val video: B
  * [dispatcher] (so [photos] starts empty and fills when it ran), and so are all writes. A photo shows
  * in [photos] once its file is complete.
  */
-class AlbumStore(dir: File, dispatcher: CoroutineDispatcher = Dispatchers.IO, private val max: Int = 600) {
+class AlbumStore(dir: File, dispatcher: CoroutineDispatcher = Dispatchers.IO, val max: Int = 600) {
     private val albumDir = File(dir, "album")
     private val queue = WriteQueue(dispatcher)
     private val claimed = HashSet<String>()
