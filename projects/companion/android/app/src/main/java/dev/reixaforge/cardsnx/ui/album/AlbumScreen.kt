@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -59,11 +60,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import coil3.size.Precision
 import coil3.size.Size
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.SwitchLink
@@ -87,7 +92,14 @@ object AlbumTags {
     const val TILE = "albumTile"
     const val LOAD_OLDER = "albumLoadOlder"
     const val AT_CAP = "albumAtCap"
+    const val SAVE_NEW = "albumSaveNew"
+    const val NEW_DOT = "albumNewDot"
     const val VIEWER = "photoViewer"
+    const val SAVE = "viewerSave"
+    const val SHARE = "viewerShare"
+    const val DELETE = "viewerDelete"
+    const val DELETE_CONFIRM = "viewerDeleteConfirm"
+    fun page(key: String) = "photoPage-$key"
 }
 
 /** The shared-element key of a photo (grid tile ↔ viewer). */
@@ -114,10 +126,31 @@ fun AlbumRoute(
     contentPadding: PaddingValues = PaddingValues(),
     viewing: String? = null,
     onOpen: (Photo) -> Unit = {},
+    onToast: (String) -> Unit = {},
 ) {
+    val album = repository.album
     val linkState by link.state.collectAsStateWithLifecycle()
-    val photos by repository.album.photos.collectAsStateWithLifecycle()
-    AlbumScreen(linkState, photos, repository.album.max, repository::loadOlderPhotos, modifier, contentPadding, viewing, onOpen)
+    val photos by album.photos.collectAsStateWithLifecycle()
+    val fresh by album.fresh.collectAsStateWithLifecycle()
+    val saver = rememberPhotoSaver(album, onToast)
+    AlbumScreen(
+        linkState,
+        photos,
+        album.max,
+        repository::loadOlderPhotos,
+        modifier,
+        contentPadding,
+        viewing,
+        onOpen = { p ->
+            album.markSeen(p.key)
+            onOpen(p)
+        },
+        fresh = fresh,
+        saving = saver.busy,
+        // As the page: the newest unsaved ones, up to 20 at a time.
+        onSaveNew = { saver.save(photos.filter { !it.saved }.take(SAVE_NEW_MAX)) },
+    )
+    saver.BlockedDialog()
 }
 
 /**
@@ -136,8 +169,12 @@ fun AlbumScreen(
     contentPadding: PaddingValues = PaddingValues(),
     viewing: String? = null,
     onOpen: (Photo) -> Unit = {},
+    fresh: Set<String> = emptySet(),
+    saving: Boolean = false,
+    onSaveNew: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
+    val unsaved = photos.any { !it.saved }
     val online = linkState is LinkState.Online
     val arriving = rememberArriving(linkState)
     val grid = rememberLazyGridState()
@@ -179,7 +216,19 @@ fun AlbumScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         wide("title") {
-            SectionTitle("Screenshots and videos", count = if (photos.isEmpty()) "" else photos.size.toString(), modifier = Modifier.padding(top = 0.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle(
+                    "Screenshots and videos",
+                    count = if (photos.isEmpty()) "" else photos.size.toString(),
+                    modifier = Modifier.weight(1f).padding(top = 0.dp),
+                )
+                AnimatedVisibility(unsaved, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
+                    SaveNew(enabled = !saving) {
+                        haptics.tick()
+                        onSaveNew()
+                    }
+                }
+            }
         }
         wide("note") {
             Text(
@@ -192,7 +241,7 @@ fun AlbumScreen(
         when {
             photos.isNotEmpty() -> {
                 items(photos, key = { it.key }, contentType = { "photo" }) { p ->
-                    PhotoTile(p, hidden = p.key == viewing, modifier = Modifier.animateItem()) {
+                    PhotoTile(p, hidden = p.key == viewing, isNew = p.key in fresh, modifier = Modifier.animateItem()) {
                         haptics.tick()
                         onOpen(p)
                     }
@@ -229,7 +278,7 @@ internal fun describe(p: Photo): String =
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun PhotoTile(photo: Photo, hidden: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PhotoTile(photo: Photo, hidden: Boolean, isNew: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val label = describe(photo)
     Box(
@@ -253,6 +302,37 @@ private fun PhotoTile(photo: Photo, hidden: Boolean, modifier: Modifier = Modifi
             PhotoImage(photo, fly.fillMaxSize(), full = false)
         }
         if (photo.video) VideoBadge(Modifier.align(Alignment.Center))
+        // The page's dot on a photo that came while the app ran, until it is seen or saved.
+        AnimatedVisibility(isNew && !hidden, Modifier.align(Alignment.TopEnd), enter = fadeIn(), exit = fadeOut()) {
+            Box(
+                Modifier
+                    .padding(6.dp)
+                    .size(8.dp)
+                    .background(Cards.Teal, CircleShape)
+                    .testTag(AlbumTags.NEW_DOT),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SaveNew(enabled: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .padding(start = 8.dp, top = 8.dp)
+            .testTag(AlbumTags.SAVE_NEW)
+            .pressScale(source)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(CircleShape)
+            .background(Cards.Teal.copy(alpha = 0.12f))
+            .clickable(source, ripple(), enabled = enabled, role = Role.Button, onClickLabel = "Save new photos to the gallery", onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Icons.Rounded.Download, contentDescription = null, tint = Cards.Teal, modifier = Modifier.size(16.dp))
+        Text("Save new", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), color = Cards.Teal)
     }
 }
 
@@ -333,12 +413,17 @@ internal fun PhotoImage(photo: Photo, modifier: Modifier, full: Boolean) {
     val placeholder = if (full) Thumbs.get(photo.key) else null
     var loaded by remember(photo.key) { mutableStateOf(placeholder != null) }
     val alpha by animateFloatAsState(if (loaded) 1f else 0f, tween(180), label = "photo")
-    val request = remember(photo.file, full) {
+    // Full size, but never more than about twice the screen (zoom needs the detail, memory doesn't).
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current.density
+    val cap = (maxOf(config.screenWidthDp, config.screenHeightDp) * density * 2).toInt().coerceAtLeast(1)
+    val request = remember(photo.file, full, cap) {
         ImageRequest.Builder(context)
             .data(photo.file)
             .apply {
                 if (full) {
-                    size(Size.ORIGINAL)
+                    size(Size(cap, cap))
+                    precision(Precision.INEXACT)
                     placeholderMemoryCacheKey(placeholder)
                 } else {
                     listener(onSuccess = { _, result -> Thumbs.put(photo.key, result.memoryCacheKey) })

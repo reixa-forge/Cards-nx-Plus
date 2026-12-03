@@ -1,10 +1,8 @@
 package dev.reixaforge.cardsnx.ui.pairing
 
 import android.Manifest
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -83,6 +81,7 @@ import androidx.core.content.ContextCompat
 import dev.reixaforge.cardsnx.R
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.pairing.PairingLink
+import dev.reixaforge.cardsnx.ui.components.findActivity
 import dev.reixaforge.cardsnx.ui.components.AccentButton
 import dev.reixaforge.cardsnx.ui.components.Panel
 import dev.reixaforge.cardsnx.ui.components.SoftButton
@@ -100,11 +99,7 @@ object PairingTags {
 const val BAD_PAIRING_TEXT = "That's not a pairing link or key. Use Pair a phone on your Switch."
 private const val NO_CAMERA_TEXT = "The camera isn't allowed. Allow it for CardsNX in Settings, then try again."
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
+
 
 /** Whether this device has a camera to scan with. */
 @Composable

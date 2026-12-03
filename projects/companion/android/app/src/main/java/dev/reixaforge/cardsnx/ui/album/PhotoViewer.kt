@@ -1,9 +1,6 @@
 package dev.reixaforge.cardsnx.ui.album
 
-import android.Manifest
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -17,14 +14,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,12 +38,15 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -71,16 +70,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.reixaforge.cardsnx.data.AlbumStore
 import dev.reixaforge.cardsnx.data.Photo
 import dev.reixaforge.cardsnx.ui.components.pressScale
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
@@ -89,12 +96,22 @@ import dev.reixaforge.cardsnx.ui.theme.Cards
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM = 4f
 private const val DOUBLE_TAP_ZOOM = 2.5f
+
+/** The page's confirm before deleting a photo. */
+const val DELETE_TEXT = "Delete it from this phone? (It stays on your Switch.)"
+
+/** For tests: the zoom of a photo page, and how far the viewer is dragged towards closing. */
+internal val PhotoScale = SemanticsPropertyKey<Float>("PhotoScale")
+internal var SemanticsPropertyReceiver.photoScale by PhotoScale
+internal val ViewerDrag = SemanticsPropertyKey<Float>("ViewerDrag")
+internal var SemanticsPropertyReceiver.viewerDrag by ViewerDrag
 
 /** The viewer's caption, as the page writes it: a video says it plays on the Switch, then the game. */
 internal fun viewerTitle(p: Photo): String =
@@ -103,33 +120,40 @@ internal fun viewerTitle(p: Photo): String =
 /**
  * The photo viewer, over the whole app: the picture flies in from its tile, then swipe between
  * photos, pinch or double-tap to zoom, tap to hide the bars, drag down (or back) to close. Save puts
- * it in the phone's gallery (Pictures/CardsNX), Share hands it to another app. [onPage] follows the
- * photo on screen, so the grid can keep its tile in sight.
+ * it in the phone's gallery (Pictures/CardsNX), Share hands it to another app, Delete removes it from
+ * this phone. [onPage] follows the photo on screen, so the grid can keep its tile in sight; a photo
+ * shown counts as seen.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SharedTransitionScope.PhotoViewer(
-    photos: List<Photo>,
+    album: AlbumStore,
     viewing: String?,
     onPage: (String) -> Unit,
     onClose: () -> Unit,
     onToast: (String) -> Unit,
 ) {
-    // The photo stays on screen while the viewer leaves.
+    val photos by album.photos.collectAsStateWithLifecycle()
+    // The photo (and the list it was in) stay on screen while the viewer leaves, also after a delete.
     var last by remember { mutableStateOf(viewing) }
-    if (viewing != null) last = viewing
+    var shown by remember { mutableStateOf(photos) }
+    if (viewing != null) {
+        last = viewing
+        shown = photos
+    }
     AnimatedVisibility(
         visible = viewing != null && photos.isNotEmpty(),
         enter = fadeIn(tween(220)),
         exit = fadeOut(tween(220, delayMillis = 40)),
     ) {
-        ViewerBody(photos, last, this, onPage, onClose, onToast)
+        ViewerBody(album, shown, last, this, onPage, onClose, onToast)
     }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun SharedTransitionScope.ViewerBody(
+    album: AlbumStore,
     photos: List<Photo>,
     startKey: String?,
     visibility: AnimatedVisibilityScope,
@@ -141,65 +165,38 @@ private fun SharedTransitionScope.ViewerBody(
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val saver = rememberPhotoSaver(album, onToast)
 
     val start = remember { photos.indexOfFirst { it.key == startKey }.coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = start) { photos.size }
     val photosNow by rememberUpdatedState(photos)
     val onPageNow by rememberUpdatedState(onPage)
     LaunchedEffect(pager) {
-        snapshotFlow { pager.currentPage }.collect { i -> photosNow.getOrNull(i)?.let { onPageNow(it.key) } }
+        snapshotFlow { pager.currentPage }.collect { i ->
+            photosNow.getOrNull(i)?.let {
+                album.markSeen(it.key)
+                onPageNow(it.key)
+            }
+        }
     }
     val current = photos.getOrNull(pager.currentPage)
 
     var chrome by remember { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val dismissPx = with(density) { 110.dp.toPx() }
     val fadePx = with(density) { 520.dp.toPx() }
 
     BackHandler { onClose() }
 
-    // Saving: Android 8–9 asks for storage first.
-    var saving by remember { mutableStateOf(false) }
-    var pendingSave by remember { mutableStateOf<Photo?>(null) }
-    fun save(p: Photo) {
-        if (saving) return
-        saving = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { savePhoto(context, p) }
-            saving = false
-            when (result) {
-                SaveResult.Saved -> {
-                    haptics.confirm()
-                    onToast("Saved to Pictures/$SAVE_FOLDER")
-                }
-                SaveResult.AlreadySaved -> {
-                    haptics.tick()
-                    onToast("Already in Pictures/$SAVE_FOLDER")
-                }
-                SaveResult.NeedsPermission -> {
-                    haptics.reject()
-                    onToast("Saving needs permission to store pictures")
-                }
-                SaveResult.Failed -> {
-                    haptics.reject()
-                    onToast("Couldn't save the picture")
-                }
-            }
-        }
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val p = pendingSave
-        pendingSave = null
-        if (granted && p != null) {
-            save(p)
-        } else if (!granted) {
-            haptics.reject()
-            onToast("Saving needs permission to store pictures")
-        }
-    }
-
-    Box(Modifier.fillMaxSize().testTag(AlbumTags.VIEWER)) {
+    val drag = dragY
+    Box(
+        Modifier
+            .fillMaxSize()
+            .testTag(AlbumTags.VIEWER)
+            .semantics { viewerDrag = drag },
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -222,7 +219,7 @@ private fun SharedTransitionScope.ViewerBody(
                 // Only the photo on screen flies back to its tile.
                 fly = if (isCurrent) Modifier.sharedElement(rememberSharedContentState(photoKey(p.key)), visibility) else Modifier,
                 dragY = if (isCurrent) dragY else 0f,
-                onDrag = { dragY = it },
+                onDragBy = { dragY += it },
                 onDragEnd = { v ->
                     if (abs(dragY) > dismissPx || abs(v) > 2500f) {
                         onClose()
@@ -230,6 +227,7 @@ private fun SharedTransitionScope.ViewerBody(
                         animate(dragY, 0f, animationSpec = spring(stiffness = 600f)) { value, _ -> dragY = value }
                     }
                 },
+                onDragCancel = { animate(dragY, 0f, animationSpec = spring(stiffness = 600f)) { value, _ -> dragY = value } },
                 onZoomed = { if (isCurrent) zoomed = it },
                 onTap = { chrome = !chrome },
             )
@@ -267,28 +265,59 @@ private fun SharedTransitionScope.ViewerBody(
                     .padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                GlassButton("Save", Icons.Rounded.Download, Modifier.weight(1f), enabled = !saving) {
-                    val p = current ?: return@GlassButton
-                    if (saveNeedsPermission(context)) {
-                        pendingSave = p
-                        permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    } else {
-                        save(p)
-                    }
-                }
-                GlassButton("Share", Icons.Rounded.Share, Modifier.weight(1f)) {
+                GlassButton("Save", Icons.Rounded.Download, Modifier.weight(1f).testTag(AlbumTags.SAVE), enabled = !saver.busy) {
                     val p = current ?: return@GlassButton
                     haptics.tick()
-                    if (!sharePhoto(context, p)) onToast("No app on this phone can take it")
+                    saver.save(listOf(p))
+                }
+                GlassButton("Share", Icons.Rounded.Share, Modifier.weight(1f).testTag(AlbumTags.SHARE)) {
+                    val p = current ?: return@GlassButton
+                    haptics.tick()
+                    scope.launch {
+                        val uri = withContext(Dispatchers.IO) { runCatching { shareUri(context, p) }.getOrNull() }
+                        if (uri == null || !startShare(context, uri)) onToast("No app on this phone can take it")
+                    }
+                }
+                GlassButton(null, Icons.Rounded.DeleteOutline, Modifier.testTag(AlbumTags.DELETE), contentDescription = "Delete", tint = Cards.Red) {
+                    val p = current ?: return@GlassButton
+                    haptics.tick()
+                    confirmDelete = p.key
                 }
             }
         }
     }
+
+    confirmDelete?.let { key ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            containerColor = Cards.Panel2,
+            shape = Cards.CardShape,
+            text = { Text(DELETE_TEXT, style = MaterialTheme.typography.bodyLarge, color = Cards.Ink) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = null
+                        haptics.confirm()
+                        // As the page: gone from this phone, and the viewer closes.
+                        onClose()
+                        album.remove(key)
+                    },
+                    modifier = Modifier.testTag(AlbumTags.DELETE_CONFIRM),
+                ) { Text("Delete", color = Cards.Red, style = MaterialTheme.typography.labelLarge) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = null }) { Text("Cancel", color = Cards.Muted, style = MaterialTheme.typography.labelLarge) }
+            },
+        )
+    }
+    saver.BlockedDialog()
 }
 
 /**
- * One photo: fitted, centred, zoomable from 1× to [MAX_ZOOM]×. Pinching (or panning while zoomed)
- * takes the gesture; otherwise a sideways swipe goes to the pager and a vertical drag to [onDrag].
+ * One photo: fitted, centred, zoomable from 1× to [MAX_ZOOM]×. One gesture handler decides what a
+ * touch is: two fingers pinch (the point under them stays put) and pan, also when the first finger
+ * had already started dragging, which then springs back; while zoomed one finger pans; otherwise a
+ * vertical drag goes to [onDragBy] (to close) and a sideways one is left to the pager.
  */
 @Composable
 private fun ZoomablePage(
@@ -296,8 +325,9 @@ private fun ZoomablePage(
     isCurrent: Boolean,
     fly: Modifier,
     dragY: Float,
-    onDrag: (Float) -> Unit,
+    onDragBy: (Float) -> Unit,
     onDragEnd: suspend (Float) -> Unit,
+    onDragCancel: suspend () -> Unit,
     onZoomed: (Boolean) -> Unit,
     onTap: () -> Unit,
 ) {
@@ -306,8 +336,9 @@ private fun ZoomablePage(
     var area by remember { mutableStateOf(IntSize.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
-    val dragNow by rememberUpdatedState(dragY)
-    val onDragNow by rememberUpdatedState(onDrag)
+    val onDragByNow by rememberUpdatedState(onDragBy)
+    val onDragEndNow by rememberUpdatedState(onDragEnd)
+    val onDragCancelNow by rememberUpdatedState(onDragCancel)
     val onTapNow by rememberUpdatedState(onTap)
 
     // A photo swiped away comes back unzoomed.
@@ -327,23 +358,67 @@ private fun ZoomablePage(
         return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
     }
 
+    val shownScale = scale
     Box(
         Modifier
             .fillMaxSize()
+            .testTag(AlbumTags.page(photo.key))
+            .semantics { photoScale = shownScale }
             .onSizeChanged { area = it }
             .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val velocity = VelocityTracker().apply { addPointerInputChange(down) }
+                    var pinching = false
+                    var dragging = false
+                    var sideways = false // left to the pager
+                    var travel = Offset.Zero
                     do {
                         val event = awaitPointerEvent()
-                        val fingers = event.changes.count { it.pressed }
-                        if (fingers > 1 || scale > 1f) {
-                            val s = (scale * event.calculateZoom()).coerceIn(1f, MAX_ZOOM)
-                            offset = clamp(offset + event.calculatePan(), s)
-                            scale = s
+                        if (!pinching && event.changes.count { it.pressed } > 1) {
+                            pinching = true
+                            if (dragging) {
+                                // The first finger of a pinch had started a close: it springs back.
+                                dragging = false
+                                scope.launch { onDragCancelNow() }
+                            }
+                        }
+                        if (pinching || scale > 1f) {
+                            // A finger coming or going moves the centroid: that event zooms nothing.
+                            val fingersChanged = event.changes.any { it.pressed != it.previousPressed }
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            if (!fingersChanged && centroid != Offset.Unspecified) {
+                                val old = scale
+                                val s = (old * event.calculateZoom()).coerceIn(1f, MAX_ZOOM)
+                                // The point under the fingers stays under them (c: from the centre).
+                                val c = centroid - Offset(area.width / 2f, area.height / 2f)
+                                offset = clamp((offset - c) * (s / old) + c + event.calculatePan(), s)
+                                scale = s
+                            }
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } else if (!sideways) {
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.first()
+                            velocity.addPointerInputChange(change)
+                            if (dragging) {
+                                onDragByNow(change.positionChange().y)
+                                change.consume()
+                            } else if (!change.isConsumed) {
+                                travel += change.positionChange()
+                                if (abs(travel.y) > slop && abs(travel.y) > abs(travel.x)) {
+                                    dragging = true
+                                    onDragByNow(travel.y - sign(travel.y) * slop)
+                                    change.consume()
+                                } else if (abs(travel.x) > slop) {
+                                    sideways = true
+                                }
+                            }
                         }
                     } while (event.changes.any { it.pressed })
+                    if (dragging) {
+                        val v = velocity.calculateVelocity().y
+                        scope.launch { onDragEndNow(v) }
+                    }
                     if (scale < 1.05f) {
                         scale = 1f
                         offset = Offset.Zero
@@ -355,9 +430,9 @@ private fun ZoomablePage(
                     onTap = { onTapNow() },
                     onDoubleTap = { at ->
                         val target = if (scale > 1f) 1f else DOUBLE_TAP_ZOOM
-                        val center = Offset(area.width / 2f, area.height / 2f)
+                        val c = at - Offset(area.width / 2f, area.height / 2f)
                         // Zooms in around the tapped point.
-                        val to = if (target == 1f) Offset.Zero else clamp((center - at) * (target - 1f), target)
+                        val to = if (target == 1f) Offset.Zero else clamp(-c * (target - 1f), target)
                         val fromScale = scale
                         val fromOffset = offset
                         scope.launch {
@@ -368,13 +443,7 @@ private fun ZoomablePage(
                         }
                     },
                 )
-            }
-            .draggable(
-                rememberDraggableState { d -> onDragNow(dragNow + d) },
-                Orientation.Vertical,
-                enabled = !isZoomed,
-                onDragStopped = { v -> onDragEnd(v) },
-            ),
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -398,9 +467,17 @@ private fun ZoomablePage(
     }
 }
 
-/** A translucent button over the photo. */
+/** A translucent button over the photo; icon only when [text] is null. */
 @Composable
-private fun GlassButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+private fun GlassButton(
+    text: String?,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentDescription: String? = null,
+    tint: Color = Color.White,
+    onClick: () -> Unit,
+) {
     val source = remember { MutableInteractionSource() }
     Row(
         modifier
@@ -410,12 +487,12 @@ private fun GlassButton(text: String, icon: ImageVector, modifier: Modifier = Mo
             .background(Color(0x26FFFFFF))
             .border(1.dp, Color(0x24FFFFFF), Cards.FieldShape)
             .clickable(source, ripple(), enabled = enabled, role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .defaultMinSize(minWidth = 52.dp, minHeight = 52.dp)
+            .padding(horizontal = if (text == null) 14.dp else 18.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = Color.White)
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+        if (text != null) Text(text, style = MaterialTheme.typography.labelLarge, color = Color.White)
     }
 }

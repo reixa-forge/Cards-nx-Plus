@@ -39,11 +39,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -56,6 +53,8 @@ import dev.reixaforge.cardsnx.protocol.Friend
 import dev.reixaforge.cardsnx.protocol.PlayedGame
 import dev.reixaforge.cardsnx.protocol.Profile
 import dev.reixaforge.cardsnx.ui.ago
+import dev.reixaforge.cardsnx.ui.localDate
+import dev.reixaforge.cardsnx.ui.rememberLocalDate
 import dev.reixaforge.cardsnx.ui.components.FaceImage
 import dev.reixaforge.cardsnx.ui.components.GameIcon
 import dev.reixaforge.cardsnx.ui.components.GroupRow
@@ -78,21 +77,24 @@ object MeTags {
     const val CODE = "meFriendCode"
 }
 
-/** Favourites first, then who is online (playing counts), then by name as the phone's language sorts it. */
+/**
+ * As the page: who is online first (playing counts), then favourites, then by name as the phone's
+ * language sorts it.
+ */
 internal fun sortFriends(friends: List<Friend>): List<Friend> {
     val collator = Collator.getInstance()
     return friends.sortedWith(
-        compareByDescending<Friend> { it.fav }
-            .thenByDescending { it.status != 0 }
+        compareByDescending<Friend> { it.status != 0 }
+            .thenByDescending { it.fav }
             .thenComparator { a, b -> collator.compare(a.name, b.name) },
     )
 }
 
 /** A friend's line under the name, as the page writes it. */
-internal fun friendStatus(f: Friend, nowMs: Long): String = when {
+internal fun friendStatus(f: Friend, nowMs: Long, date: (Long) -> String = { localDate(it) }): String = when {
     f.status == 2 -> "Playing online"
     f.status != 0 -> "Online"
-    f.last != 0L -> "Online ${ago(f.last, nowMs)}"
+    f.last != 0L -> "Online ${ago(f.last, nowMs, date)}"
     else -> "Offline"
 }
 
@@ -135,6 +137,7 @@ fun MeScreen(
     }
     val sorted = remember(friends) { sortFriends(friends.distinctBy { it.id }) }
     val loading = profile == null && arriving
+    val date = rememberLocalDate()
 
     LazyColumn(
         modifier.fillMaxSize().testTag(MeTags.LIST),
@@ -160,7 +163,7 @@ fun MeScreen(
                 skeletonRows("topSkeleton", 3, RoundedCornerShape(12.dp))
             } else {
                 itemsIndexed(top, key = { _, g -> "top-" + g.tid }, contentType = { _, _ -> "game" }) { i, g ->
-                    TopGameRow(g, first = i == 0, last = i == top.lastIndex, nowMs = now, modifier = Modifier.animateItem())
+                    TopGameRow(g, first = i == 0, last = i == top.lastIndex, nowMs = now, date = date, modifier = Modifier.animateItem())
                 }
             }
         }
@@ -170,7 +173,7 @@ fun MeScreen(
         }
         when {
             sorted.isNotEmpty() -> itemsIndexed(sorted, key = { _, f -> "friend-" + f.id }, contentType = { _, _ -> "friend" }) { i, f ->
-                FriendRow(f, avatars[f.id], first = i == 0, last = i == sorted.lastIndex, nowMs = now, modifier = Modifier.animateItem())
+                FriendRow(f, avatars[f.id], first = i == 0, last = i == sorted.lastIndex, nowMs = now, date = date, modifier = Modifier.animateItem())
             }
             loading -> skeletonRows("friendSkeleton", 4, CircleShape)
             profile == null && linkState !is LinkState.Online ->
@@ -249,13 +252,13 @@ private fun ProfileCard(profile: Profile?, face: Face?, loading: Boolean, onToas
 }
 
 @Composable
-private fun TopGameRow(g: PlayedGame, first: Boolean, last: Boolean, nowMs: Long, modifier: Modifier = Modifier) {
+private fun TopGameRow(g: PlayedGame, first: Boolean, last: Boolean, nowMs: Long, date: (Long) -> String, modifier: Modifier = Modifier) {
     GroupRow(first, last, modifier) {
         GameIcon(g.tid, g.name, Modifier.size(42.dp), shape = RoundedCornerShape(12.dp), letterSize = 17.sp)
         Column(Modifier.weight(1f)) {
             Text(g.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (g.last != 0L) {
-                Text("Last played ${ago(g.last, nowMs)}", style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1)
+                Text("Last played ${ago(g.last, nowMs, date)}", style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1)
             }
         }
         Text(hoursLong(g.minutes), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Cards.Muted)
@@ -263,19 +266,21 @@ private fun TopGameRow(g: PlayedGame, first: Boolean, last: Boolean, nowMs: Long
 }
 
 @Composable
-private fun FriendRow(f: Friend, face: Face?, first: Boolean, last: Boolean, nowMs: Long, modifier: Modifier = Modifier) {
+private fun FriendRow(f: Friend, face: Face?, first: Boolean, last: Boolean, nowMs: Long, date: (Long) -> String, modifier: Modifier = Modifier) {
     GroupRow(first, last, modifier) {
         FaceImage(face, f.name, Modifier.size(42.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                buildAnnotatedString {
-                    append(f.name)
-                    if (f.fav) withStyle(SpanStyle(color = Cards.Amber)) { append(" ★") }
-                },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // The star sits outside the name, so a long name ellipsizes and the star stays.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    f.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (f.fav) Text(" ★", style = MaterialTheme.typography.titleSmall, color = Cards.Amber, maxLines = 1)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val dot = when {
                     f.status == 2 -> Cards.Teal
@@ -283,7 +288,7 @@ private fun FriendRow(f: Friend, face: Face?, first: Boolean, last: Boolean, now
                     else -> Cards.Muted.copy(alpha = 0.6f)
                 }
                 Box(Modifier.padding(end = 6.dp).size(8.dp).background(dot, CircleShape))
-                Text(friendStatus(f, nowMs), style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1)
+                Text(friendStatus(f, nowMs, date), style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1)
             }
         }
     }

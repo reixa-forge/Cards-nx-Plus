@@ -52,7 +52,7 @@ import dev.reixaforge.cardsnx.ui.components.MutedText
 import dev.reixaforge.cardsnx.ui.components.SectionTitle
 import dev.reixaforge.cardsnx.ui.components.StatTile
 import dev.reixaforge.cardsnx.ui.components.rememberArriving
-import dev.reixaforge.cardsnx.ui.localDate
+import dev.reixaforge.cardsnx.ui.rememberLocalDate
 import dev.reixaforge.cardsnx.ui.theme.Cards
 
 object AwardsTags {
@@ -92,7 +92,7 @@ fun AwardsRoute(
 
 /**
  * Awards: earned and points, the earned ones grouped by game (with its icon when the game is on the
- * Switch) with tier and date, then the ones still to get.
+ * Switch) with tier and date, then the ones still to earn.
  */
 @Composable
 fun AwardsScreen(
@@ -108,6 +108,7 @@ fun AwardsScreen(
     val groups = remember(a) { groupEarned(a?.earned.orEmpty()) }
     val tids = remember(games) { games.associate { it.name.trim().lowercase() to it.tid } }
     val points = remember(a) { a?.earned?.sumOf { TierPoints[tierOf(it.tier)] } }
+    val date = rememberLocalDate()
 
     LazyColumn(
         modifier.fillMaxSize().testTag(AwardsTags.LIST),
@@ -147,14 +148,14 @@ fun AwardsScreen(
                 GameHeader(g, tids[g.game.lowercase()], Modifier.padding(top = if (gi == 0) 0.dp else 18.dp).animateItem())
             }
             itemsIndexed(g.awards, key = { i, e -> "earned-${g.game}-$i-${e.name}" }, contentType = { _, _ -> "award" }) { i, e ->
-                AwardRow(e.name, e.about, e.tier, earnedAt = e.`when`, first = i == 0, last = i == g.awards.lastIndex)
+                AwardRow(e.name, e.about, e.tier, earnedAt = e.`when`, date = date, first = i == 0, last = i == g.awards.lastIndex)
             }
         }
 
         if (a.left.isNotEmpty()) {
-            item(key = "leftTitle", contentType = "title") { SectionTitle("Still to get", count = a.left.size.toString()) }
+            item(key = "leftTitle", contentType = "title") { SectionTitle("Still to earn", count = a.left.size.toString()) }
             itemsIndexed(a.left, key = { i, l -> "left-$i-${l.name}" }, contentType = { _, _ -> "award" }) { i, l: Left ->
-                AwardRow(l.name, l.about, l.tier, earnedAt = null, first = i == 0, last = i == a.left.lastIndex)
+                AwardRow(l.name, l.about, l.tier, earnedAt = null, date = date, first = i == 0, last = i == a.left.lastIndex)
             }
         }
     }
@@ -201,9 +202,9 @@ private fun GameHeader(g: AwardGroup, tid: String?, modifier: Modifier = Modifie
     }
 }
 
-/** One award: its medal, name and what it takes; the date it was earned, or a dashed medal if still to get. */
+/** One award: its medal, name and what it takes; the date it was earned, or a dashed medal if still to earn. */
 @Composable
-private fun AwardRow(name: String, about: String, tier: Int, earnedAt: Long?, first: Boolean, last: Boolean) {
+private fun AwardRow(name: String, about: String, tier: Int, earnedAt: Long?, date: (Long) -> String, first: Boolean, last: Boolean) {
     GroupRow(first, last) {
         Medal(tier, earned = earnedAt != null)
         Column(Modifier.weight(1f)) {
@@ -211,7 +212,7 @@ private fun AwardRow(name: String, about: String, tier: Int, earnedAt: Long?, fi
             if (about.isNotEmpty()) Text(about, style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (earnedAt != null && earnedAt != 0L) {
-            Text(localDate(earnedAt * 1000), style = MaterialTheme.typography.bodySmall, color = Cards.Muted)
+            Text(date(earnedAt * 1000), style = MaterialTheme.typography.bodySmall, color = Cards.Muted)
         }
     }
 }

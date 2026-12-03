@@ -107,6 +107,10 @@ class SwitchRepository(
     /** Text of the Switch's `toast` and `alert` messages. */
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
+    private val _newPhotos = MutableStateFlow(0)
+    /** New photos that came while another tab was open (the Album tab's badge); 0 once Album opens. */
+    val newPhotos: StateFlow<Int> = _newPhotos.asStateFlow()
+
     private val assembler = PicAssembler()
     @Volatile private var tab = Tab.Home
 
@@ -124,6 +128,7 @@ class SwitchRepository(
     }
 
     init {
+        album.onNew = { if (tab != Tab.Album) _newPhotos.update { it + 1 } }
         // Subscribed before this returns, so the connection can be started right after. Messages
         // wait for the disk read (they queue up in the connection's buffer), so it can't overwrite them.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -137,6 +142,7 @@ class SwitchRepository(
     /** Asks the Switch for what [tab] shows, and remembers it as the open tab (it is asked again on reconnect). */
     fun refresh(tab: Tab) {
         this.tab = tab
+        if (tab == Tab.Album) _newPhotos.value = 0
         ask(tab)
     }
 

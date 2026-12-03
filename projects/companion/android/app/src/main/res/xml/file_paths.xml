@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the FileProvider may hand out: only the album (filesDir/album, see AlbumStore). -->
+<!-- What the FileProvider may hand out: only the copies made to share (cache/share/CardsNX-<key>.jpg). -->
 <paths>
-    <files-path name="album" path="album/" />
+    <cache-path name="share" path="share/" />
 </paths>

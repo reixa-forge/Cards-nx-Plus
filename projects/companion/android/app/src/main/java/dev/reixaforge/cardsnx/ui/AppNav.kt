@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -66,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +118,9 @@ private val Tabs = listOf(
     TabSpec(Tab.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
 )
 
+/** The test tag of a tab's badge in the bottom bar. */
+internal fun tabBadgeTag(tab: Tab) = "tabBadge-" + tab.name.lowercase()
+
 /** The bottom bar's height above the system navigation bar. */
 private val BarHeight = 80.dp
 
@@ -160,7 +166,7 @@ private fun AppShell(vm: AppViewModel) {
     var repairing by rememberSaveable { mutableStateOf(false) }
     // The photo open in the viewer (over the whole app), by key.
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
-    val photos by vm.repository.album.photos.collectAsStateWithLifecycle()
+    val newPhotos by vm.repository.newPhotos.collectAsStateWithLifecycle()
 
     val toast: (String) -> Unit = { text ->
         coroutines.launch {
@@ -218,6 +224,7 @@ private fun AppShell(vm: AppViewModel) {
                             contentPadding = contentPadding,
                             viewing = viewing,
                             onOpen = { viewing = it.key },
+                            onToast = toast,
                         )
                     }
                     composable(Tab.Me.name.lowercase()) {
@@ -238,7 +245,8 @@ private fun AppShell(vm: AppViewModel) {
                 enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
                 exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
             ) {
-                BottomBar(current) { spec ->
+                BottomBar(current.tab, badges = mapOf(Tab.Album to newPhotos)) { tab ->
+                    val spec = Tabs.first { it.tab == tab }
                     if (spec != current) haptics.tick()
                     nav.navigate(spec.route) {
                         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -249,7 +257,7 @@ private fun AppShell(vm: AppViewModel) {
             }
 
             PhotoViewer(
-                photos = photos,
+                album = vm.repository.album,
                 viewing = viewing,
                 onPage = { key -> if (viewing != null) viewing = key },
                 onClose = { viewing = null },
@@ -371,17 +379,31 @@ private fun HeaderTitle(title: String, modifier: Modifier) {
 }
 
 @Composable
-private fun BottomBar(current: TabSpec, onSelect: (TabSpec) -> Unit) {
+internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelect: (Tab) -> Unit) {
     NavigationBar(
         containerColor = Color(0xF00A0E22),
         tonalElevation = 0.dp,
     ) {
         for (spec in Tabs) {
-            val selected = spec == current
+            val selected = spec.tab == current
+            val count = badges[spec.tab] ?: 0
             NavigationBarItem(
                 selected = selected,
-                onClick = { onSelect(spec) },
-                icon = { Icon(if (selected) spec.selectedIcon else spec.icon, contentDescription = null) },
+                onClick = { onSelect(spec.tab) },
+                icon = {
+                    // The page's red count on Album: new photos since it was last open.
+                    BadgedBox(
+                        badge = {
+                            if (count > 0) {
+                                Badge(
+                                    containerColor = Cards.Red,
+                                    contentColor = Color.White,
+                                    modifier = Modifier.testTag(tabBadgeTag(spec.tab)),
+                                ) { Text(if (count > 99) "99+" else count.toString()) }
+                            }
+                        },
+                    ) { Icon(if (selected) spec.selectedIcon else spec.icon, contentDescription = null) }
+                },
                 label = { Text(spec.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                 alwaysShowLabel = true,
                 colors = NavigationBarItemDefaults.colors(
