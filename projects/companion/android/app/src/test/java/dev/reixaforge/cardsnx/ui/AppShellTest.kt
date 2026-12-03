@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
@@ -62,7 +63,9 @@ class AppShellTest {
         assertTrue("pill $pill vs title $title", pill.top < title.bottom && title.top < pill.bottom)
     }
 
+    /** Native graphics: real font metrics (the legacy mode measures every character as 1 px). */
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun header_keeps_the_longest_pill_text_whole_on_a_360dp_phone() {
         val longest = listOf(LinkState.NotPaired, LinkState.Connecting, LinkState.Online("1.2.3.4"), LinkState.Busy, LinkState.WrongKey, LinkState.Offline)
             .maxBy { pillText(it).length }
