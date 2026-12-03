@@ -1,5 +1,6 @@
 package dev.reixaforge.cardsnx.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +23,8 @@ import dev.reixaforge.cardsnx.ui.settings.SettingsScreen
 import dev.reixaforge.cardsnx.ui.settings.SettingsTags
 import dev.reixaforge.cardsnx.ui.settings.ToggleKnob
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
+import dev.reixaforge.cardsnx.update.UpdateResult
+import dev.reixaforge.cardsnx.update.UpdateUi
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -38,6 +41,8 @@ class SettingsScreenTest {
     private val sent = mutableListOf<Pair<String, JsonPrimitive>>()
     private var repairs = 0
     private var forgets = 0
+    private var checks = 0
+    private var updates = 0
 
     /** The daemon's defaults (`kKnobs`), as its `settings` message sends them. */
     private val defaults: Map<String, JsonPrimitive> = mapOf(
@@ -49,6 +54,8 @@ class SettingsScreenTest {
         "notificationCards" to JsonPrimitive(true),
     )
 
+    private val update = mutableStateOf<UpdateUi>(UpdateUi.Idle)
+
     private fun show(link: LinkState = LinkState.Online("192.168.1.37"), values: Map<String, JsonPrimitive> = defaults) {
         compose.setContent {
             CardsTheme {
@@ -59,6 +66,9 @@ class SettingsScreenTest {
                     onRepair = { repairs++ },
                     onForget = { forgets++ },
                     version = "1.0.42",
+                    update = update.value,
+                    onCheckUpdate = { checks++ },
+                    onUpdate = { updates++ },
                 )
             }
         }
@@ -176,5 +186,38 @@ class SettingsScreenTest {
         compose.onNodeWithText("Licences").performClick()
         compose.onNodeWithText("ZXing").assertIsDisplayed()
         compose.onNodeWithText("Lexend").assertIsDisplayed()
+    }
+
+    @Test
+    fun app_section_checks_for_updates() {
+        show(LinkState.Offline, emptyMap())
+        val list = compose.onNodeWithTag(SettingsTags.LIST)
+        // Works without the Switch: GitHub, not the Switch, answers.
+        list.performScrollToNode(hasTestTag(SettingsTags.UPDATE))
+        compose.onNodeWithText("Check for updates").performClick()
+        assertEquals(1, checks)
+
+        update.value = UpdateUi.Checking
+        compose.onNodeWithText("Checking…").assertIsDisplayed()
+        compose.onNodeWithTag(SettingsTags.UPDATE).performClick()
+        assertEquals(1, checks)
+
+        update.value = UpdateUi.UpToDate
+        compose.onNodeWithText("Up to date").assertIsDisplayed()
+
+        val offer = UpdateResult.Available("1.50", 1050, "0".repeat(64))
+        update.value = UpdateUi.Available(offer)
+        compose.onNodeWithText("Update to 1.50").performClick()
+        assertEquals(1, updates)
+
+        update.value = UpdateUi.Downloading(offer, 0.4f)
+        compose.onNodeWithText("Downloading 1.50…").assertIsDisplayed()
+        compose.onNodeWithTag(SettingsTags.UPDATE).performClick()
+        assertEquals(1, updates)
+
+        update.value = UpdateUi.Ready(offer, java.io.File("CardsNX-1.50.apk"))
+        compose.onNodeWithText("Install 1.50").performClick()
+        assertEquals(2, updates)
+        assertEquals(1, checks)
     }
 }

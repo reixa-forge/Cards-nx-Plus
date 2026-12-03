@@ -14,6 +14,10 @@ Exit 1 if
     other than the two Switch URL templates, whose host must be a Kotlin
     template variable ($ip or ${...}):
         ws://$ip:8765/ws?key=...   http://$ip:8765/icon/<TID16>?key=...
+    and the update check's base, exactly this string and nothing appended
+    (the app resolves the two file names against it; asked only on the
+    user's tap in Settings):
+        https://github.com/reixa-forge/homenx/releases/download/latest/
     (only res/raw/lexend_license.txt, the font's OFL text, is exempt);
   * app/src/main mentions WebView.
 """
@@ -40,6 +44,9 @@ ALLOWED_URLS = (
     re.compile(r"^ws://" + _HOST + r":8765/ws\?key="),
     re.compile(r"^http://" + _HOST + r":8765/icon/"),
 )
+# "Check for updates" (Settings): the fork's release "latest", exactly. Anything longer, shorter
+# or on another host (a look-alike, userinfo, the redirect's objects.githubusercontent.com) fails.
+UPDATE_BASE = "https://github.com/reixa-forge/homenx/releases/download/latest/"
 # XML namespace declarations (xmlns:android="http://schemas.android.com/...") are not network URLs.
 XMLNS_RE = re.compile(r"xmlns(?::\w+)?\s*=\s*\"[^\"]*\"")
 # The bundled font's OFL licence text names the OFL's own web pages.
@@ -90,7 +97,7 @@ def check_sources(android_dir):
                     if "WebView" in line:
                         errors.append(f"{rel}:{n}: WebView is not allowed")
                     for url in URL_RE.findall(XMLNS_RE.sub("", line)):
-                        if not any(a.match(url) for a in ALLOWED_URLS):
+                        if url != UPDATE_BASE and not any(a.match(url) for a in ALLOWED_URLS):
                             errors.append(f"{rel}:{n}: URL not allowed: {url}")
     return errors
 
@@ -116,7 +123,8 @@ def self_test():
     good = {
         kt: 'val a = "ws://$ip:8765/ws?key=$key"\n'
             'val b = "http://${host.ip}:8765/icon/$tid?key=$key"\n'
-            'val c = "ws://${ip}:8765/ws?key=${k}"\n',
+            'val c = "ws://${ip}:8765/ws?key=${k}"\n'
+            'val d = "https://github.com/reixa-forge/homenx/releases/download/latest/".toHttpUrl()\n',
         "AndroidManifest.xml": '<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n',
         os.path.join("res", "raw", "lexend_license.txt"): "https://openfontlicense.org\n",
     }
@@ -130,6 +138,17 @@ def self_test():
         "url in asset": ({os.path.join("assets", "a.js"): 'fetch("https://x.io")\n'}, good_deps),
         "url in raw txt": ({os.path.join("res", "raw", "n.txt"): "see http://x.io\n"}, good_deps),
         "WebView": ({kt: "import android.webkit.WebView\n"}, good_deps),
+        # The update check's one GitHub base, and nothing near it.
+        "github other repo": ({kt: 'val u = "https://github.com/someone/homenx/releases/download/latest/"\n'}, good_deps),
+        "github other tag": ({kt: 'val u = "https://github.com/reixa-forge/homenx/releases/download/v1/"\n'}, good_deps),
+        "github longer path": ({kt: 'val u = "https://github.com/reixa-forge/homenx/releases/download/latest/x.apk"\n'}, good_deps),
+        "github base + template": ({kt: 'val u = "https://github.com/reixa-forge/homenx/releases/download/latest/$name"\n'}, good_deps),
+        "github over http": ({kt: 'val u = "http://github.com/reixa-forge/homenx/releases/download/latest/"\n'}, good_deps),
+        "github lookalike host": ({kt: 'val u = "https://github.com.evil.io/reixa-forge/homenx/releases/download/latest/"\n'}, good_deps),
+        "github userinfo": ({kt: 'val u = "https://github.com@evil.io/reixa-forge/homenx/releases/download/latest/"\n'}, good_deps),
+        "github api": ({kt: 'val u = "https://api.github.com/repos/reixa-forge/homenx/releases/latest"\n'}, good_deps),
+        "github objects": ({kt: 'val u = "https://objects.githubusercontent.com/github-production-release-asset/1"\n'}, good_deps),
+        "github without path": ({kt: 'val u = "https://github.com/"\n'}, good_deps),
         "firebase": ({}, good_deps + "+--- com.google.firebase:firebase-messaging:24.0.0\n"),
         "gms": ({}, good_deps + "|    \\--- com.google.android.gms:play-services-base:18.0.0\n"),
         "analytics": ({}, good_deps + "+--- io.sentry:sentry-android:7.0.0\n"),

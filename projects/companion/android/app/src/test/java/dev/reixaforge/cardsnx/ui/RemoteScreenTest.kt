@@ -4,7 +4,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
@@ -225,5 +227,28 @@ class RemoteScreenTest {
         compose.mainClock.advanceTimeBy(4_000)
         assertEquals(2, link.sent.count { it == MusicCmd() })
         assertTrue(link.sent.all { it is MusicCmd })
+    }
+
+    @Test
+    fun brightness_unknown_still_settable_from_50() {
+        // The Switch could not read its brightness: the slider starts in the middle and still sends.
+        val link = RemoteFakeLink(online)
+        show(link, brightness = null)
+        val slider = compose.onNodeWithTag(RemoteTags.BRIGHTNESS).performScrollTo()
+        slider.assertIsEnabled()
+        assertEquals(50f, slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0.5f)
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(70f) }
+        assertEquals(SysCmd(70), link.sent.last())
+        compose.onNodeWithText("70%").assertIsDisplayed()
+    }
+
+    @Test
+    fun pad_keys_have_a_click_action_for_talkback() {
+        val link = RemoteFakeLink(online)
+        show(link)
+        compose.onNodeWithTag(RemoteTags.key(PadButton.B)).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf<Command>(pad(2), pad(0)), link.sent)
+        compose.onNodeWithTag(RemoteTags.key(PadButton.Home)).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf<Command>(pad(262144), pad(0)), link.sent.takeLast(2))
     }
 }

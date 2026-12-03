@@ -2,7 +2,6 @@ package dev.reixaforge.cardsnx.ui
 
 import androidx.compose.ui.graphics.Color
 import dev.reixaforge.cardsnx.ui.theme.Cards
-import dev.reixaforge.cardsnx.ui.theme.Scheme
 import dev.reixaforge.cardsnx.ui.theme.TextOnFills
 import kotlin.math.max
 import kotlin.math.min
@@ -49,11 +48,20 @@ class ThemeContrastTest {
             val mid = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
             assertAA(Cards.OnAccent, mid, "accent gradient at $t")
         }
-        // Material's own pairs (buttons, chips, the error colour).
-        assertAA(Scheme.onPrimary, Scheme.primary, "primary")
-        assertAA(Scheme.onSecondary, Scheme.secondary, "secondary")
-        assertAA(Scheme.onError, Scheme.error, "error")
         // White text on the accent, as the user asked (not near-black).
         assertEquals(Color.White, Cards.OnAccent)
+    }
+
+    @Test
+    fun pairs_are_the_ones_the_ui_draws() {
+        assertEquals(
+            setOf(
+                Cards.OnAccent to Cards.AccentStart, // AccentButton, a held pad button (both gradient ends)
+                Cards.OnAccent to Cards.AccentEnd,
+                Cards.OnRed to Cards.Red, // the Album tab's count badge
+                Cards.Ink to Cards.Panel2, // snackbars and dialogs
+            ),
+            TextOnFills.toSet(),
+        )
     }
 }
