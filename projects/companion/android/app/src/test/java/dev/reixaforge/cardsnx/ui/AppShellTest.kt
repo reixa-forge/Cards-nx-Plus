@@ -3,12 +3,16 @@ package dev.reixaforge.cardsnx.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.reixaforge.cardsnx.connection.LinkState
+import org.junit.Assert.assertEquals
 import dev.reixaforge.cardsnx.ui.components.pillText
 import dev.reixaforge.cardsnx.ui.pairing.PairingTags
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
@@ -56,5 +60,36 @@ class AppShellTest {
         // Side by side: the pill starts right of the title and the two share their rows.
         assertTrue("pill $pill vs title $title", pill.left >= title.right)
         assertTrue("pill $pill vs title $title", pill.top < title.bottom && title.top < pill.bottom)
+    }
+
+    @Test
+    fun header_keeps_the_longest_pill_text_whole_on_a_360dp_phone() {
+        val longest = listOf(LinkState.NotPaired, LinkState.Connecting, LinkState.Online("1.2.3.4"), LinkState.Busy, LinkState.WrongKey, LinkState.Offline)
+            .maxBy { pillText(it).length }
+        val text = pillText(longest)
+        compose.setContent { CardsTheme { Header(title = "Settings", link = longest, onRepair = {}) } }
+        compose.waitForIdle()
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        val node = compose.onNodeWithText(text).fetchSemanticsNode()
+        node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        val layout = layouts.single()
+        // Two lines at most, nothing cut off or ellipsized.
+        assertTrue("${layout.lineCount} lines", layout.lineCount <= 2)
+        assertFalse("overflow", layout.hasVisualOverflow)
+        for (line in 0 until layout.lineCount) assertFalse("line $line ellipsized", layout.isLineEllipsized(line))
+        assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
+        // Lines break between words, never inside one.
+        for (line in 0 until layout.lineCount - 1) {
+            val end = layout.getLineEnd(line)
+            assertTrue("line $line breaks inside a word at $end: $text", text[end - 1].isWhitespace() || text[end].isWhitespace())
+        }
+
+        // The title stays on screen, left of the pill, and is not squeezed away.
+        val title = compose.onNodeWithText("Settings").getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithText(text).getUnclippedBoundsInRoot()
+        assertTrue("title $title", title.left >= 0.dp && title.right <= pill.left)
+        assertTrue("title $title", title.right - title.left >= 60.dp)
+        assertTrue("pill $pill", pill.right <= 360.dp)
     }
 }

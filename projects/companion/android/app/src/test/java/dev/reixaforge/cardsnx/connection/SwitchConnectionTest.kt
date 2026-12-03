@@ -452,4 +452,32 @@ class SwitchConnectionTest {
         d.resume()
         assertEquals(LinkState.Connecting, d.state.value)
     }
+
+    @Test
+    fun nudge_before_a_wrong_key_wait_does_not_cut_it() {
+        val sw = fakeSwitch().apply { code = 403 }
+        val c = connection(clientTo("10.0.0.7" to sw))
+        c.start(PairedSwitch(key, "10.0.0.7"))
+        c.nudge() // sent during the attempt (the nudge after a pairing, or Wi-Fi changing mid-attempt)
+        pumpUntil("refused") { c.state.value == LinkState.WrongKey && sw.server.requestCount == 1 }
+        settle(200)
+        advance(14_999)
+        settle(200)
+        assertEquals(1, sw.server.requestCount)
+        advance(1)
+        pumpUntil("retried after 15 s") { sw.server.requestCount == 2 }
+    }
+
+    @Test
+    fun nudge_during_a_wrong_key_wait_cuts_it() {
+        // The deliberate exception: a real network change (or pairing again) during the wait.
+        val sw = fakeSwitch().apply { code = 403 }
+        val c = connection(clientTo("10.0.0.7" to sw))
+        c.start(PairedSwitch(key, "10.0.0.7"))
+        pumpUntil("refused") { c.state.value == LinkState.WrongKey && sw.server.requestCount == 1 }
+        settle(200)
+        advance(5_000)
+        c.nudge()
+        pumpUntil("retried at once") { sw.server.requestCount == 2 }
+    }
 }

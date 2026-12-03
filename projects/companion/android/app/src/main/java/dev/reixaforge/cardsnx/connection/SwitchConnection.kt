@@ -126,7 +126,9 @@ class SwitchConnection(
      * Retries now: ends the current backoff wait (and starts the backoff again from
      * [FIRST_BACKOFF_MS]). For a network change (the Wi-Fi came back). Does nothing while Online,
      * paused or stopped; a [LinkState.Busy] wait is not cut (that Switch has two phones).
-     * A nudge during a connect attempt ends the wait that follows it.
+     * A nudge during a connect attempt ends the backoff wait that follows it, but not a
+     * [LinkState.WrongKey] wait: only a nudge sent during that wait cuts it (a deliberate exception
+     * to the 15 s rule, for a real network change or the user pairing again).
      */
     fun nudge() {
         synchronized(lock) {
@@ -210,6 +212,17 @@ class SwitchConnection(
             nudges.tryReceive()
         }
 
+        /**
+         * WrongKey: retry no faster than every [REFUSED_RETRY_MS] (the Switch has a cooldown for
+         * wrong keys). Nudges sent before the wait (during the connect or the scan, or the one that
+         * follows a pairing) are dropped; only a nudge sent DURING the wait cuts it. That is a
+         * deliberate exception to the 15 s rule: a real network change, or the user pairing again.
+         */
+        suspend fun wrongKeyWait() {
+            nudges.tryReceive()
+            if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
+        }
+
         suspend fun failedWait() {
             setState(gen, LinkState.Offline)
             backoff = nextBackoff(wait(backoff))
@@ -261,7 +274,7 @@ class SwitchConnection(
                             justDiscovered = false
                             if (outcome == Outcome.WrongKey) {
                                 setState(gen, LinkState.WrongKey)
-                                if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
+                                wrongKeyWait()
                             } else {
                                 failedWait()
                             }
@@ -285,12 +298,12 @@ class SwitchConnection(
                             }
                             is DiscoveryResult.WrongKey -> {
                                 setState(gen, LinkState.WrongKey)
-                                if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
+                                wrongKeyWait()
                             }
                             DiscoveryResult.NotFound -> {
                                 if (outcome == Outcome.WrongKey) {
                                     setState(gen, LinkState.WrongKey)
-                                    if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
+                                    wrongKeyWait()
                                 } else {
                                     failedWait()
                                 }

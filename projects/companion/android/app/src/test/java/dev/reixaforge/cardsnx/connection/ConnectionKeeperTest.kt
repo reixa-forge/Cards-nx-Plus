@@ -127,10 +127,14 @@ class ConnectionKeeperTest {
         val link = RecordingLink()
         val keeper = ConnectionKeeper(paired, link, process.lifecycle, scope)
         val other = PairedSwitch("bbbb0000000000000000000000000000", "192.168.1.50")
-        // The store's flow first, then the keeper's signal: one start.
+        // The store's flow first, then the keeper's signal: one start, and no nudge after it (the
+        // fresh run's first WrongKey wait must not be cut short).
         paired.value = other
         keeper.repaired(other)
-        assertEquals(listOf("start aaaa 192.168.1.37", "start bbbb 192.168.1.50", "nudge"), link.calls)
+        assertEquals(listOf("start aaaa 192.168.1.37", "start bbbb 192.168.1.50"), link.calls)
+        // The same pairing once more, later: a retry now.
+        keeper.repaired(other)
+        assertEquals("nudge", link.calls.last())
 
         // The signal first, then the flow: still one start (the flow only resumes the running link).
         link.calls.clear()

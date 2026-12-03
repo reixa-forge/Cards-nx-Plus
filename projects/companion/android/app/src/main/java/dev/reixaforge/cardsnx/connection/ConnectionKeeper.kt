@@ -48,6 +48,11 @@ class ConnectionKeeper(
     private var startedWith: PairedSwitch? = null
     /** The user paired again while in the background: start (not resume) on return. */
     private var restartPending = false
+    /**
+     * The link was (re)started by the store's flow and no [repaired] has followed yet: the
+     * [repaired] that follows a save of a new key only confirms that start (no nudge).
+     */
+    private var startedByFlow = false
 
     init {
         scope.launch {
@@ -70,7 +75,8 @@ class ConnectionKeeper(
 
     /**
      * The user paired [p] again (after it was saved). Restarts the link with [p]'s IP, even for
-     * the same key; the same pairing as the running link only retries at once.
+     * the same key; the same pairing as the running link only retries at once (unless the link was
+     * just started for it by the store's flow).
      */
     fun repaired(p: PairedSwitch) {
         synchronized(lock) {
@@ -79,7 +85,9 @@ class ConnectionKeeper(
                 restartPending = true
                 apply()
             } else if (startedWith == p) {
-                link.nudge()
+                // Just started for this pairing by the store's flow: nothing more. Otherwise the
+                // same pairing again: retry now.
+                if (startedByFlow) startedByFlow = false else link.nudge()
             } else {
                 start(p)
             }
@@ -92,6 +100,7 @@ class ConnectionKeeper(
         startedKey = p.key
         startedWith = p
         restartPending = false
+        startedByFlow = false
     }
 
     private fun apply() {
@@ -112,7 +121,13 @@ class ConnectionKeeper(
             }
             return
         }
-        if (startedKey != p.key || restartPending) start(p) else link.resume()
+        if (startedKey != p.key || restartPending) {
+            val byFlow = !restartPending
+            start(p)
+            startedByFlow = byFlow
+        } else {
+            link.resume()
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) = synchronized(lock) {
@@ -122,6 +137,7 @@ class ConnectionKeeper(
 
     override fun onStop(owner: LifecycleOwner) = synchronized(lock) {
         foreground = false
+        startedByFlow = false
         if (startedKey != null) link.pause()
     }
 }

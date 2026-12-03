@@ -63,6 +63,7 @@ class AndroidNetworkInfo(context: Context, private val lan: LanNetwork<Network>)
 
     private fun isLan(network: Network): Boolean {
         val caps = connectivity?.getNetworkCapabilities(network) ?: return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
