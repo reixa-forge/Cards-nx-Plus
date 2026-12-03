@@ -137,6 +137,7 @@ class WatchSession(
             if (job != null) return
             started = true
             gate.reset()
+            clearUnplayable()
             if (player == null) player = newPlayer?.invoke()
             job = scope.launch {
                 launch {
@@ -180,6 +181,7 @@ class WatchSession(
     fun attach(newPlayer: () -> VideoPlayer) {
         val old = synchronized(lock) {
             this.newPlayer = newPlayer
+            clearUnplayable()
             val old = player
             player = if (job != null) newPlayer() else null
             gate.reset()
@@ -204,6 +206,12 @@ class WatchSession(
     fun rendered() {
         openFailures.set(0)
         if (started) _showing.value = true
+    }
+
+    /** A new start or surface tries decoders afresh. */
+    private fun clearUnplayable() {
+        openFailures.set(0)
+        _unplayable.value = false
     }
 
     /** No decoder could be set up for a keyframe (from the feeding thread). */

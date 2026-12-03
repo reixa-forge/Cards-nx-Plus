@@ -39,7 +39,7 @@ class FrameGate(private val maxBehind: Int = 8) {
 
 /**
  * Notices a lost reference frame from the slices' `frame_num` (H.264 7.4.3): after a reference
- * picture, the next picture's `frame_num` is the same or one more, modulo MaxFrameNum. The field's
+ * picture, the next picture's `frame_num` is one more, modulo MaxFrameNum (the stream has no fields). The field's
  * size comes from the SPS (the Switch puts one in every keyframe); with no SPS seen, nothing is
  * checked.
  */
@@ -52,7 +52,7 @@ class FrameNumCheck {
         var slice: IntRange? = null
         for (nal in AnnexB.nalUnits(au)) {
             when (au[nal.first].toInt() and 0x1F) {
-                AnnexB.NAL_SPS -> AnnexB.parseSps(au, nal)?.let { sps = it }
+                AnnexB.NAL_SPS -> sps = AnnexB.parseSps(au, nal) // (unreadable: nothing checked)
                 1, AnnexB.NAL_IDR -> if (slice == null) slice = nal
             }
         }
@@ -70,7 +70,8 @@ class FrameNumCheck {
             return true
         }
         val max = 1 shl s.log2MaxFrameNum
-        val ok = prevRef < 0 || frameNum == prevRef || frameNum == (prevRef + 1) % max
+        // Every frame after a reference frame is one more (equal only for second fields: none here).
+        val ok = prevRef < 0 || frameNum == (prevRef + 1) % max
         if (!ok) {
             prevRef = -1
             return false
@@ -83,24 +84,35 @@ class FrameNumCheck {
 /**
  * How far behind a decoder is, in frames: the frames it holds beyond what it always holds (a
  * decoder without low-latency mode keeps several for reordering, about 9 at 720p, and still keeps
- * up). That steady hold is the fewest frames left inside after an output since the decoder started;
- * until the first output it is taken as 16 (H.264's most).
+ * up). That steady hold is learned again after every keyframe: the fewest frames left inside after
+ * an output of a frame from that keyframe on. Outputs of older frames (a decoder may give out all it
+ * holds when an IDR comes in) don't count, so such a flush never makes the hold look smaller. Until
+ * it is learned again the hold is taken as 16 (H.264's most), so a decoder still counts as behind
+ * when it really stalls: frames pile up inside past the hold (or wait for input buffers, counted by
+ * the player).
  */
 class DecoderLag {
     private val inside = ArrayDeque<Long>()
     private var hold = UNKNOWN_HOLD
-    private var seenOutput = false
+    private var learned = false
+    private var keyPts = Long.MIN_VALUE
 
-    /** A frame went into the decoder. */
-    fun input(ptsUs: Long) {
+    /** A frame went into the decoder ([key]: a keyframe, after which the hold is learned again). */
+    fun input(ptsUs: Long, key: Boolean = false) {
         inside.addLast(ptsUs)
+        if (key) {
+            keyPts = ptsUs
+            hold = UNKNOWN_HOLD
+            learned = false
+        }
     }
 
     /** The decoder gave out the frame stamped [ptsUs] (any before it are gone too). */
     fun output(ptsUs: Long) {
         while (inside.isNotEmpty() && inside.first() <= ptsUs) inside.removeFirst()
-        hold = if (seenOutput) minOf(hold, inside.size) else inside.size
-        seenOutput = true
+        if (ptsUs < keyPts) return // (flushed out before the keyframe: says nothing of the hold)
+        hold = if (learned) minOf(hold, inside.size) else inside.size
+        learned = true
     }
 
     /** Frames behind, beyond the steady hold. */
@@ -110,7 +122,8 @@ class DecoderLag {
     fun reset() {
         inside.clear()
         hold = UNKNOWN_HOLD
-        seenOutput = false
+        learned = false
+        keyPts = Long.MIN_VALUE
     }
 
     private companion object {

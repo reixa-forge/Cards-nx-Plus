@@ -84,8 +84,8 @@ class H264Player(
             var first = false
             synchronized(lock) {
                 if (c !== codec || broken) return
-                lag.output(info.presentationTimeUs)
                 val picture = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                if (picture) lag.output(info.presentationTimeUs)
                 try {
                     c.releaseOutputBuffer(index, picture)
                 } catch (e: IllegalStateException) { // (CodecException too)
@@ -177,7 +177,7 @@ class H264Player(
                 buffer.clear()
                 buffer.put(input.data)
                 c.queueInputBuffer(index, 0, input.data.size, input.ptsUs, if (input.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                lag.input(input.ptsUs)
+                lag.input(input.ptsUs, input.key)
             } catch (e: IllegalStateException) { // (CodecException too)
                 broken = true
                 return
