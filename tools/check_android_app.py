@@ -8,8 +8,9 @@
     gradle :app:dependencies --configuration releaseRuntimeClasspath
 
 Exit 1 if
-  * the release runtime classpath holds a forbidden dependency group
-    (Google Play services, Firebase, ML Kit, or any analytics/crash/ads SDK);
+  * the release runtime classpath holds a dependency whose group is not on the allowlist
+    (ALLOWED_GROUPS below: an unknown group fails until someone adds it on purpose), or one that
+    looks like Google Play services, Firebase, ML Kit or an analytics/crash/ads SDK;
   * any text file under app/src/main has an http(s):// or ws(s):// literal
     other than the two Switch URL templates, whose host must be a Kotlin
     template variable ($ip or ${...}):
@@ -25,6 +26,17 @@ import os
 import re
 import sys
 
+# The groups the release runtime classpath may hold: a group is allowed when it equals an entry or
+# lies below it (entry + "."). Anything else, however harmless it looks, fails the build.
+# (Test-only libraries, org.robolectric and junit, are not on the release classpath and so not here.)
+ALLOWED_GROUPS = (
+    "androidx",             # Compose, lifecycle, navigation, datastore, camera, core ...
+    "org.jetbrains",        # Kotlin stdlib, kotlinx coroutines/serialization, annotations
+    "com.squareup",         # okhttp3, okio
+    "io.coil-kt",           # coil3
+    "com.google.zxing",     # QR decoding
+    "com.google.guava",     # listenablefuture (CameraX)
+)
 FORBIDDEN_PREFIXES = ("com.google.android.gms", "com.google.firebase", "com.google.mlkit")
 # Words that mark analytics, crash reporting or ads SDKs, matched against the
 # group and artifact split on . - _ :
@@ -58,9 +70,10 @@ def is_binary(path):
         return b"\0" in f.read(8192)
 
 
-def check_deps(path):
+def check_deps(path, report=True):
     errors = []
     seen = set()
+    groups = set()
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if not line[:1] in "+|\\ " or "---" not in line:
@@ -73,12 +86,20 @@ def check_deps(path):
                 continue
             seen.add((group, artifact))
             words = set(re.split(r"[.\-_]", group.lower())) | set(re.split(r"[.\-_]", artifact.lower()))
-            bad = group.startswith(FORBIDDEN_PREFIXES) or words & FORBIDDEN_WORDS
-            if bad:
+            if group.startswith(FORBIDDEN_PREFIXES) or words & FORBIDDEN_WORDS:
                 errors.append(f"forbidden dependency: {group}:{artifact}")
+            elif not allowed_group(group):
+                errors.append(f"dependency group not on the allowlist: {group}:{artifact}")
+            groups.add(group)
     if not seen:
         errors.append(f"no dependencies found in {path} (wrong file or configuration?)")
+    elif report:
+        print(f"check_android_app: {len(seen)} dependencies in groups: {', '.join(sorted(groups))}")
     return errors
+
+
+def allowed_group(group):
+    return any(group == g or group.startswith(g + ".") for g in ALLOWED_GROUPS)
 
 
 def check_sources(android_dir):
@@ -116,9 +137,17 @@ def self_test():
             dp = os.path.join(d, "deps.txt")
             with open(dp, "w", encoding="utf-8") as f:
                 f.write(deps)
-            return check_deps(dp) + check_sources(d)
+            return check_deps(dp, report=False) + check_sources(d)
 
-    good_deps = "+--- androidx.core:core-ktx:1.15.0\n\\--- com.squareup.okhttp3:okhttp:4.12.0\n"
+    good_deps = (
+        "+--- androidx.core:core-ktx:1.15.0\n"
+        "+--- org.jetbrains.kotlin:kotlin-stdlib:2.0.21\n"
+        "+--- org.jetbrains:annotations:23.0.0\n"
+        "+--- io.coil-kt.coil3:coil-compose:3.0.4\n"
+        "+--- com.google.zxing:core:3.5.3\n"
+        "+--- com.google.guava:listenablefuture:1.0\n"
+        "\\--- com.squareup.okhttp3:okhttp:4.12.0\n"
+    )
     kt = os.path.join("java", "x", "A.kt")
     good = {
         kt: 'val a = "ws://$ip:8765/ws?key=$key"\n'
@@ -152,6 +181,13 @@ def self_test():
         "firebase": ({}, good_deps + "+--- com.google.firebase:firebase-messaging:24.0.0\n"),
         "gms": ({}, good_deps + "|    \\--- com.google.android.gms:play-services-base:18.0.0\n"),
         "analytics": ({}, good_deps + "+--- io.sentry:sentry-android:7.0.0\n"),
+        # The allowlist: a group nobody listed fails, however harmless it looks.
+        "unknown group": ({}, good_deps + "+--- com.example:library:1.0\n"),
+        "unknown nested": ({}, good_deps + "|    \\--- org.apache.commons:commons-lang3:3.12\n"),
+        "lookalike prefix": ({}, good_deps + "+--- androidxevil:core:1.0\n"),
+        "lookalike squareup": ({}, good_deps + "+--- com.squareupevil:okhttp:1.0\n"),
+        "allowed name inside": ({}, good_deps + "+--- evil.androidx:core:1.0\n"),
+        "other google group": ({}, good_deps + "+--- com.google.android.material:material:1.12.0\n"),
         "empty deps": ({}, "nothing here\n"),
     }
     for name, (files, deps) in bad_cases.items():

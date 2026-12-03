@@ -177,6 +177,9 @@ class DiskCache(private val dir: File, dispatcher: CoroutineDispatcher = Dispatc
     /** Waits until everything saved so far is on disk. */
     suspend fun flush() = queue.flush()
 
+    /** Deletes everything kept (the snapshots and the profile pictures), after the writes posted so far. */
+    suspend fun clear() = queue.run { dir.deleteRecursively(); Unit }
+
     /** Reads what an earlier run saved (on the cache's dispatcher, after earlier writes). Broken or missing files count as nothing. */
     suspend fun load(): CachedData = queue.run(::loadNow)
 

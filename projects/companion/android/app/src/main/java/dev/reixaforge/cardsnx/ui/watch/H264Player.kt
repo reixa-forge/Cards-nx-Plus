@@ -30,7 +30,7 @@ interface VideoPlayer {
     /** One Annex-B access unit; nothing happens until the first [keyframe]. */
     fun feed(annexB: ByteArray, keyframe: Boolean)
 
-    /** Lets go of the decoder; [feed] does nothing afterwards. */
+    /** Lets go of the decoder; [feed] does nothing afterwards (also one still running on another thread). */
     fun release()
 }
 
@@ -42,11 +42,17 @@ interface VideoPlayer {
  * display shows the newest one and drops any that are already late. A decoder error drops the
  * decoder; the next keyframe starts a new one. [onRendered] runs (on the decoder's thread) for the
  * first frame shown by each decoder; [onOpenFailed] each time no decoder could be set up.
+ *
+ * Setting a decoder up and letting one go can take a while, so neither happens under [lock]
+ * (which [release] and the decoder's callbacks need): the decoder is made and started outside it,
+ * then published under it, or released at once if [release] came meanwhile.
+ * [newDecoder] makes the unconfigured decoder (tests give their own).
  */
 class H264Player(
     private val surface: Surface,
     private val onRendered: () -> Unit = {},
     private val onOpenFailed: () -> Unit = {},
+    private val newDecoder: (() -> MediaCodec?)? = null,
 ) : VideoPlayer {
     private class Input(val data: ByteArray, val key: Boolean, val ptsUs: Long)
 
@@ -55,6 +61,9 @@ class H264Player(
     private val handler = Handler(thread.looper)
 
     private var codec: MediaCodec? = null
+
+    /** A decoder being set up by [feed] (not yet [codec]): its callbacks already count. */
+    private var opening: MediaCodec? = null
     private var broken = false
     private var released = false
     private var shown = false
@@ -74,7 +83,7 @@ class H264Player(
     private val callback = object : MediaCodec.Callback() {
         override fun onInputBufferAvailable(c: MediaCodec, index: Int) {
             synchronized(lock) {
-                if (c !== codec || broken) return
+                if ((c !== codec && c !== opening) || broken) return
                 free.addLast(index)
                 drain(c)
             }
@@ -83,7 +92,7 @@ class H264Player(
         override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             var first = false
             synchronized(lock) {
-                if (c !== codec || broken) return
+                if ((c !== codec && c !== opening) || broken) return
                 val picture = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
                 if (picture) lag.output(info.presentationTimeUs)
                 try {
@@ -120,20 +129,35 @@ class H264Player(
             }
         }
         stale?.let(::quietRelease)
-        var openFailed = false
-        synchronized(lock) {
+        var c = synchronized(lock) {
             if (released) return
-            var c = codec
-            if (c == null) {
-                if (!keyframe) return
-                c = open(annexB)
-                if (c == null) {
-                    openFailed = true
+            codec
+        }
+        if (c == null) {
+            if (!keyframe) return
+            val opened = open(annexB)
+            if (opened == null) {
+                if (!synchronized(lock) { released }) onOpenFailed()
+                return
+            }
+            // Published only if nobody released the player (or took the surface) meanwhile.
+            val lost = synchronized(lock) {
+                opening = null
+                if (released) {
+                    opened
                 } else {
-                    codec = c
+                    codec = opened
+                    null
                 }
             }
-            if (c == null) return@synchronized
+            if (lost != null) {
+                quietRelease(lost)
+                return
+            }
+            c = opened
+        }
+        synchronized(lock) {
+            if (released || c !== codec) return
             // A keyframe needs nothing before it: frames still waiting for a buffer are dropped.
             if (keyframe) waiting.clear()
             var pts = System.nanoTime() / 1_000
@@ -142,7 +166,6 @@ class H264Player(
             waiting.addLast(Input(annexB, keyframe, pts))
             drain(c)
         }
-        if (openFailed) onOpenFailed()
     }
 
     override fun release() {
@@ -196,10 +219,12 @@ class H264Player(
         return c
     }
 
-    /** A started decoder for the stream [keyframe] begins, or null (tried again at the next one). */
+    /** A started decoder for the stream [keyframe] begins, or null (tried again at the next one). Not under [lock]. */
     private fun open(keyframe: ByteArray): MediaCodec? {
         val sets = AnnexB.parameterSets(keyframe)
-        val c = createDecoder() ?: return null
+        val c = (newDecoder?.invoke() ?: createDecoder()) ?: return null
+        // From here its callbacks count (input buffers it offers while it starts are kept).
+        synchronized(lock) { opening = c }
         return try {
             try {
                 c.setCallback(callback, handler)
@@ -213,6 +238,7 @@ class H264Player(
             c.start()
             c
         } catch (e: Exception) {
+            synchronized(lock) { if (opening === c) opening = null }
             quietRelease(c)
             null
         }

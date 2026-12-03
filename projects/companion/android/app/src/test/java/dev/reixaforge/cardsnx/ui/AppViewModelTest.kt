@@ -97,6 +97,7 @@ class AppViewModelTest {
             AlbumStore(File(root, "files"), Dispatchers.Unconfined),
             CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             Dispatchers.Unconfined,
+            Dispatchers.Unconfined,
         )
         val icons = IconLoader.create(RuntimeEnvironment.getApplication(), { OkHttpClient() }, File(root, "icons"))
         vm = AppViewModel(pairing, link, repo, icons, { repaired += it })

@@ -220,15 +220,21 @@ class WatchSession(
     }
 
     private fun onFrame(frame: ByteArray) {
+        // Decided under the lock, fed outside it: feed can set up a codec (it takes a while), and
+        // attach, detach and stop run on the main thread and need the lock. A player released
+        // meanwhile ignores the frame (see [VideoPlayer.feed]).
+        val p: VideoPlayer
+        val data: ByteArray
         synchronized(lock) {
-            val p = player
-            if (p == null || job == null) {
+            val current = player
+            if (current == null || job == null) {
                 gate.reset() // (the next decoder starts at a keyframe)
                 return
             }
-            val data = gate.accept(frame, p.queued) ?: return
-            p.feed(data, frame[0] == KEYFRAME)
+            data = gate.accept(frame, current.queued) ?: return
+            p = current
         }
+        p.feed(data, frame[0] == KEYFRAME)
     }
 }
 

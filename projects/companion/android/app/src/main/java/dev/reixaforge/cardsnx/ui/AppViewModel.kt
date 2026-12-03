@@ -12,6 +12,7 @@ import dev.reixaforge.cardsnx.pairing.PairingStore
 import dev.reixaforge.cardsnx.update.UpdateModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -50,13 +51,18 @@ class AppViewModel(
     /** Saves [s] and restarts the link with its IP (also when it is the same Switch). */
     fun pair(s: PairedSwitch) {
         viewModelScope.launch {
+            // Another Switch (another key): nothing of the old one stays, not even its newest photo.
+            if (store.paired.first()?.key != s.key) repository.clear()
             store.save(s)
             repaired(s)
         }
     }
 
     fun forget() {
-        viewModelScope.launch { store.forget() }
+        viewModelScope.launch {
+            store.forget()
+            repository.clear()
+        }
     }
 
     fun refresh(tab: Tab) = repository.refresh(tab)

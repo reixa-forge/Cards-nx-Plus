@@ -83,7 +83,7 @@ class SwitchRepositoryTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         return SwitchRepository(
             link, DiskCache(File(dir, "cache"), Dispatchers.Unconfined), AlbumStore(File(dir, "files"), Dispatchers.Unconfined),
-            scope, Dispatchers.Unconfined,
+            scope, Dispatchers.Unconfined, Dispatchers.Unconfined,
         )
     }
 
@@ -119,6 +119,51 @@ class SwitchRepositoryTest {
         assertEquals(setOf("me"), second.avatars.value.keys)
         assertEquals(listOf<Byte>(5, 6, 7), second.avatars.value.getValue("me").file.readBytes().toList())
         assertEquals(null, second.state.value)
+    }
+
+    @Test
+    fun clear_forgets_everything_in_memory_and_on_disk() = runTest {
+        val dir = tmp.newFolder()
+        val link = FakeLink()
+        val r = repo(link, dir)
+        link.emit(games)
+        link.emit(Homebrew(listOf(HomebrewApp("Checkpoint", "/switch/checkpoint.nro"))))
+        link.emit(Profile("Reixa", "SW-1234-5678-9012", 18240, 37, emptyList()))
+        link.emit(Friends(listOf(Friend("A1B2C3D4E5F60718", "Mika", 2, 1764690000, true))))
+        link.emit(Settings(mapOf("accent" to JsonPrimitive(3))))
+        link.emit(jpegParts("avatar", "me"))
+        link.emit(jpegPhoto("20240201000000"))
+        // A half-received picture must not be finished by parts of the next Switch.
+        link.emit(PicPart("photo", "20240301000000", 0, 2, Base64.getEncoder().encodeToString(byteArrayOf(1)), "Zelda", false))
+        r.flush()
+        assertEquals(1, r.album.photos.value.size)
+
+        r.clear()
+
+        assertTrue(r.games.value.isEmpty())
+        assertTrue(r.homebrew.value.isEmpty())
+        assertEquals(null, r.profile.value)
+        assertTrue(r.friends.value.isEmpty())
+        assertEquals(null, r.achievements.value)
+        assertTrue(r.settings.value.isEmpty())
+        assertTrue(r.avatars.value.isEmpty())
+        assertTrue(r.album.photos.value.isEmpty())
+        assertEquals(0, r.newPhotos.value)
+        assertTrue(File(dir, "cache").walkTopDown().none { it.isFile })
+        assertTrue(File(dir, "files").walkTopDown().none { it.isFile })
+
+        // The second part of the half picture alone makes nothing; a restart finds nothing on disk.
+        link.emit(PicPart("photo", "20240301000000", 1, 2, Base64.getEncoder().encodeToString(byteArrayOf(2)), "Zelda", false))
+        r.flush()
+        assertTrue(r.album.photos.value.isEmpty())
+        val again = repo(FakeLink(), dir)
+        assertTrue(again.games.value.isEmpty())
+        assertTrue(again.album.photos.value.isEmpty())
+        assertTrue(again.avatars.value.isEmpty())
+
+        // And it works again afterwards.
+        link.emit(games)
+        assertEquals(3, r.games.value.size)
     }
 
     @Test
@@ -207,7 +252,7 @@ class SwitchRepositoryTest {
         val disk = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
         val r = SwitchRepository(
             FakeLink(), DiskCache(File(dir, "cache"), disk), AlbumStore(File(dir, "files"), disk),
-            CoroutineScope(UnconfinedTestDispatcher(testScheduler)), Dispatchers.Unconfined,
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)), Dispatchers.Unconfined, Dispatchers.Unconfined,
         )
         assertTrue(r.games.value.isEmpty())
         assertTrue(r.album.photos.value.isEmpty())

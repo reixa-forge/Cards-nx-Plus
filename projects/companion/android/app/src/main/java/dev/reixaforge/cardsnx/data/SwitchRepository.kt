@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -71,6 +73,8 @@ class SwitchRepository(
     private val scope: CoroutineScope,
     /** Where messages are handled (JSON and base64 work); the caller's scope may be the main thread. */
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    /** Where the disk cache is read at startup (never the caller's thread). */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The repository's scope: it lives as long as the app, for work that must outlive a screen. */
     val appScope: CoroutineScope get() = scope
@@ -115,18 +119,21 @@ class SwitchRepository(
     val newPhotos: StateFlow<Int> = _newPhotos.asStateFlow()
 
     private val assembler = PicAssembler()
+
+    /** Messages and [clear] take turns: [assembler] is used by one at a time. */
+    private val turns = Mutex()
     @Volatile private var tab = Tab.Home
 
     /** Reading the cache and the album from disk; flows start empty and fill when it is done. */
     private val loading = scope.launch {
-        val cached = cache.load()
+        val cached = withContext(io) { cache.load() }
         _games.value = sorted(cached.games?.games.orEmpty())
         _homebrew.value = cached.homebrew?.list.orEmpty()
         _profile.value = cached.profile
         _friends.value = cached.friends?.friends.orEmpty()
         _achievements.value = cached.achievements
         _settings.value = cached.settings?.values.orEmpty()
-        _avatars.value = withContext(work) { cached.faces.mapValues { (_, f) -> Face(f, f.lastModified()) } }
+        _avatars.value = withContext(io) { cached.faces.mapValues { (_, f) -> Face(f, f.lastModified()) } }
         album.flush()
     }
 
@@ -137,8 +144,33 @@ class SwitchRepository(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             connection.messages.collect { m ->
                 loading.join()
-                withContext(work) { handle(m) }
+                turns.withLock { withContext(work) { handle(m) } }
             }
+        }
+    }
+
+    /**
+     * Forgets everything of the paired Switch: every flow back to its first value, the disk cache,
+     * the album (photos and index), the half-received pictures and the new-photo badge. Waits for
+     * the message being handled; what the connection delivers afterwards is of the next Switch.
+     */
+    suspend fun clear() {
+        loading.join()
+        turns.withLock {
+            assembler.clear()
+            _state.value = null
+            _games.value = emptyList()
+            _homebrew.value = emptyList()
+            _profile.value = null
+            _friends.value = emptyList()
+            _achievements.value = null
+            _settings.value = emptyMap()
+            _music.value = null
+            _brightness.value = null
+            _avatars.value = emptyMap()
+            _newPhotos.value = 0
+            cache.clear()
+            album.clear()
         }
     }
 

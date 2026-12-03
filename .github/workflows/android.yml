@@ -120,6 +120,18 @@ jobs:
             "$CARDS_VERSION_CODE" "$CARDS_VERSION_NAME" "$RUNNER_TEMP/out/CardsNX-companion.version.json"
           cat "$RUNNER_TEMP/out/CardsNX-companion.version.json"; echo
 
+      # The APK must be signed by the key the app has always had (an update from another key would
+      # not install). The SHA-256 of that certificate is public and lives in the repo.
+      - name: Check the signer certificate
+        run: |
+          want="$(tr -d ' :\n' < signer-cert.sha256 | tr 'A-F' 'a-f')"
+          echo "$want" | grep -Eq '^[0-9a-f]{64}$' || { echo "::error::signer-cert.sha256 is not a SHA-256"; exit 1; }
+          test "$(grep -c 'certificate SHA-256 digest' "$RUNNER_TEMP/signer.txt")" = 1 ||
+            { echo "::error::the APK must have exactly one signer"; cat "$RUNNER_TEMP/signer.txt"; exit 1; }
+          got="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/signer.txt" | tr -d ' :' | tr 'A-F' 'a-f')"
+          echo "signer certificate SHA-256: $got"
+          test "$got" = "$want" || { echo "::error::signer certificate $got is not the pinned $want"; exit 1; }
+
       - uses: actions/upload-artifact@v4
         with:
           name: CardsNX-companion

@@ -43,6 +43,27 @@ class AlbumStoreTest {
     }
 
     @Test
+    fun clear_deletes_photos_and_index_and_lets_the_keys_come_again() = runTest {
+        val dir = tmp.newFolder()
+        val store = AlbumStore(dir, Dispatchers.Unconfined)
+        store.add(photo("20240101000000"))
+        store.add(photo("20240201000000"))
+        store.flush()
+        assertEquals(2, store.photos.value.size)
+        assertTrue(java.io.File(dir, "album/20240101000000.json").exists())
+
+        store.clear()
+        assertTrue(store.photos.value.isEmpty())
+        assertTrue(store.fresh.value.isEmpty())
+        assertTrue(java.io.File(dir, "album").walkTopDown().none { it.isFile })
+        assertTrue(AlbumStore(dir, Dispatchers.Unconfined).photos.value.isEmpty())
+
+        store.add(photo("20240101000000"))
+        store.flush()
+        assertEquals(listOf("20240101000000"), store.photos.value.map { it.key })
+    }
+
+    @Test
     fun keys_that_are_not_file_names_are_refused() = runTest {
         val dir = tmp.newFolder()
         val store = AlbumStore(dir, Dispatchers.Unconfined)

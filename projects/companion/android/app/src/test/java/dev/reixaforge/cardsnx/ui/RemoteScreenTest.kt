@@ -216,7 +216,7 @@ class RemoteScreenTest {
         val link = RemoteFakeLink(online)
         val repo = SwitchRepository(
             link, DiskCache(File(tmp.root, "cache"), Dispatchers.Unconfined), AlbumStore(File(tmp.root, "files"), Dispatchers.Unconfined),
-            scope, Dispatchers.Unconfined,
+            scope, Dispatchers.Unconfined, Dispatchers.Unconfined,
         )
         compose.mainClock.autoAdvance = false
         compose.setContent { CardsTheme { RemoteRoute(repository = repo, link = link) } }

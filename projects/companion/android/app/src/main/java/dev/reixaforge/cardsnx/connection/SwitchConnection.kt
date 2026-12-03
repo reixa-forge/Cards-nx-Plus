@@ -82,7 +82,11 @@ class SwitchConnection(
         clock: Clock = SystemClock,
     ) : this({ client }, scope, discovery, network, onIpChanged, clock)
 
-    private val client = DerivedClient(clients) { it.connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+    private val client = DerivedClient(clients) {
+        it.connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            // The daemon answers pings: a dead socket shows within seconds (the watchdog below stays as the backstop).
+            .pingInterval(PING_INTERVAL_S, TimeUnit.SECONDS)
+    }
 
     private val _state = MutableStateFlow<LinkState>(LinkState.NotPaired)
     override val state: StateFlow<LinkState> = _state.asStateFlow()
@@ -429,5 +433,6 @@ class SwitchConnection(
         const val MAX_BACKOFF_MS = 15_000L
         const val REFUSED_RETRY_MS = 15_000L
         const val CONNECT_TIMEOUT_MS = 5_000L
+        const val PING_INTERVAL_S = 10L
     }
 }

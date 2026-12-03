@@ -87,7 +87,7 @@ class AlbumScreenTest {
     private fun repoWith(link: SwitchLink, max: Int = 600, photoKeys: List<String> = keys): SwitchRepository {
         val album = AlbumStore(File(tmp.root, "files"), Dispatchers.Unconfined, max)
         for (k in photoKeys) album.add(Pic("photo", k, byteArrayOf(1, 2, 3), "Zelda", k == photoKeys.last()))
-        return SwitchRepository(link, DiskCache(File(tmp.root, "cache"), Dispatchers.Unconfined), album, scope, Dispatchers.Unconfined)
+        return SwitchRepository(link, DiskCache(File(tmp.root, "cache"), Dispatchers.Unconfined), album, scope, Dispatchers.Unconfined, Dispatchers.Unconfined)
     }
 
     private fun waitForTiles(count: Int) {

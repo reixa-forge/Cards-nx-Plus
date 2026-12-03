@@ -46,6 +46,11 @@ class PicAssembler {
         return Pic(p.kind, p.key, jpeg, entry.game, entry.video)
     }
 
+    /** Forgets every picture that is still waiting for parts. */
+    fun clear() {
+        pending.clear()
+    }
+
     private companion object {
         const val MAX_PENDING = 16
         const val MAX_PARTS = 256

@@ -96,6 +96,18 @@ class AlbumStore(dir: File, dispatcher: CoroutineDispatcher = Dispatchers.IO, va
         }
     }
 
+    /**
+     * Forgets the whole album: the photos, their `.json` index files and the list in memory. Runs
+     * in the queue, after the writes posted so far; keys can be added again afterwards.
+     */
+    suspend fun clear() = queue.run {
+        _photos.value = emptyList()
+        _fresh.value = emptySet()
+        synchronized(claimed) { claimed.clear() }
+        albumDir.deleteRecursively()
+        Unit
+    }
+
     /** The user saw [key]: it is no longer new. */
     fun markSeen(key: String) {
         _fresh.update { it - key }

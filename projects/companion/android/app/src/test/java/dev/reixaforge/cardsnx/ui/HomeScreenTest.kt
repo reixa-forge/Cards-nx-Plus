@@ -80,7 +80,7 @@ class HomeScreenTest {
         val link = UiFakeLink(LinkState.Offline)
         val repo = SwitchRepository(
             link, DiskCache(dir, Dispatchers.Unconfined), AlbumStore(File(tmp.root, "files"), Dispatchers.Unconfined),
-            scope, Dispatchers.Unconfined,
+            scope, Dispatchers.Unconfined, Dispatchers.Unconfined,
         )
         compose.setContent { CardsTheme { HomeRoute(repository = repo, link = link) } }
 
