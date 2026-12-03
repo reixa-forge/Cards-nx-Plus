@@ -371,4 +371,85 @@ class SwitchConnectionTest {
         assertEquals(2, calls.get())
         assertEquals(listOf("192.168.1.37"), ipChanges.toList())
     }
+
+    @Test
+    fun nudge_ends_the_backoff_and_reconnects_now() {
+        val c = connection(routedClient(attempts, { scheduler.currentTime }) { null })
+        c.start(PairedSwitch(key, "10.0.0.9"))
+        // Refused attempts at 0, 1, 3, 7 and 15 s; after the fifth the run waits the full 15 s.
+        for ((i, t) in listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L).withIndex()) {
+            if (t > scheduler.currentTime) advance(t - scheduler.currentTime)
+            pumpUntil("attempt ${i + 1}") { attempts.size == i + 1 }
+            settle(150) // the refusal arrives; the run is in its next wait
+        }
+        assertEquals(LinkState.Offline, c.state.value)
+        advance(5_000) // 20 s: 10 s of the 15 s backoff left
+        settle(100)
+        assertEquals(5, attempts.size)
+
+        c.nudge()
+        pumpUntil("attempt right after the nudge") { attempts.size == 6 }
+        assertEquals(20_000L, attempts[5].at)
+        settle(150)
+        // The backoff starts again from 1 s.
+        advance(999)
+        settle(100)
+        assertEquals(6, attempts.size)
+        advance(1)
+        pumpUntil("attempt 1 s later") { attempts.size == 7 }
+        assertEquals(21_000L, attempts[6].at)
+
+        // Paused: a nudge starts nothing.
+        settle(150)
+        c.pause()
+        c.nudge()
+        advance(60_000)
+        settle(200)
+        assertEquals(7, attempts.size)
+    }
+
+    @Test
+    fun nudge_while_online_does_nothing() {
+        val sw = fakeSwitch()
+        val c = connection(clientTo("10.0.0.7" to sw))
+        c.start(PairedSwitch(key, "10.0.0.7"))
+        pumpUntil("online") { c.state.value is LinkState.Online && sw.open.size == 1 }
+        c.nudge()
+        settle(200)
+        assertTrue(c.state.value is LinkState.Online)
+        assertEquals(1, attempts.size)
+        // A dropped link still waits its 1 s (no nudge was kept for later).
+        sw.open.forEach { it.close(1000, null) }
+        pumpUntil("dropped") { c.state.value == LinkState.Connecting }
+        advance(999)
+        settle(100)
+        assertEquals(1, attempts.size)
+        advance(1)
+        pumpUntil("reconnected") { attempts.size == 2 }
+    }
+
+    @Test
+    fun pause_never_shows_offline_and_resume_shows_connecting() {
+        // Online, then paused: not Offline (the screen would say the Switch can't be found on return).
+        val sw = fakeSwitch()
+        val c = connection(clientTo("10.0.0.7" to sw))
+        c.start(PairedSwitch(key, "10.0.0.7"))
+        pumpUntil("online") { c.state.value is LinkState.Online }
+        c.pause()
+        assertEquals(LinkState.Connecting, c.state.value)
+        assertFalse(c.send(GamesCmd))
+        c.resume()
+        assertEquals(LinkState.Connecting, c.state.value)
+        pumpUntil("online again") { c.state.value is LinkState.Online }
+        c.stop()
+
+        // Offline, then paused: the last state stays; resume shows Connecting at once.
+        val d = connection(routedClient(attempts, { scheduler.currentTime }) { null })
+        d.start(PairedSwitch(key, "10.0.0.9"))
+        pumpUntil("offline") { d.state.value == LinkState.Offline }
+        d.pause()
+        assertEquals(LinkState.Offline, d.state.value)
+        d.resume()
+        assertEquals(LinkState.Connecting, d.state.value)
+    }
 }

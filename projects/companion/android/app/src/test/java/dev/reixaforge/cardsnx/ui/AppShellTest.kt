@@ -1,0 +1,60 @@
+package dev.reixaforge.cardsnx.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import dev.reixaforge.cardsnx.connection.LinkState
+import dev.reixaforge.cardsnx.ui.components.pillText
+import dev.reixaforge.cardsnx.ui.pairing.PairingTags
+import dev.reixaforge.cardsnx.ui.theme.CardsTheme
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
+class AppShellTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun repair_overlay_closes_when_the_link_comes_online() {
+        var open by mutableStateOf(true)
+        var link by mutableStateOf<LinkState>(LinkState.WrongKey)
+        compose.setContent {
+            CardsTheme {
+                RepairOverlay(open = open, link = link, onClose = { open = false }, onPaired = {}, canScan = false)
+            }
+        }
+        compose.onNodeWithTag(PairingTags.FIELD).assertIsDisplayed()
+
+        // Still not online: the overlay stays.
+        link = LinkState.Connecting
+        compose.waitForIdle()
+        assertTrue(open)
+        compose.onNodeWithTag(PairingTags.FIELD).assertIsDisplayed()
+
+        link = LinkState.Online("192.168.1.37")
+        compose.waitForIdle()
+        assertFalse(open)
+        compose.onNodeWithTag(PairingTags.FIELD).assertDoesNotExist()
+    }
+
+    @Test
+    fun header_is_one_row_on_a_360dp_phone() {
+        compose.setContent { CardsTheme { Header(title = "Home", link = LinkState.Connecting, onRepair = {}) } }
+        val title = compose.onNodeWithText("Home").getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithText(pillText(LinkState.Connecting)).getUnclippedBoundsInRoot()
+        // Side by side: the pill starts right of the title and the two share their rows.
+        assertTrue("pill $pill vs title $title", pill.left >= title.right)
+        assertTrue("pill $pill vs title $title", pill.top < title.bottom && title.top < pill.bottom)
+    }
+}
