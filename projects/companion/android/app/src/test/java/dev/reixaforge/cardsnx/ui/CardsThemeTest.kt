@@ -2,7 +2,11 @@ package dev.reixaforge.cardsnx.ui
 
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.window.Dialog
 import dev.reixaforge.cardsnx.ui.theme.Cards
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import org.junit.Assert.assertEquals
@@ -27,5 +31,22 @@ class CardsThemeTest {
         assertNotNull(seen)
         assertEquals(Cards.Teal, seen!!.handleColor)
         assertEquals(Cards.Teal.copy(alpha = 0.4f), seen!!.backgroundColor)
+    }
+
+    @Test
+    fun plain_text_is_light_ink_not_black() {
+        // (user report: page titles, homebrew names, play time, charging, the game playing were dark)
+        var seen: Color? = null
+        var inDialog: Color? = null
+        compose.setContent {
+            CardsTheme {
+                seen = LocalContentColor.current
+                Text("label")
+                Dialog(onDismissRequest = {}) { inDialog = LocalContentColor.current }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(Cards.Ink, seen)
+        assertEquals(Cards.Ink, inDialog)
     }
 }

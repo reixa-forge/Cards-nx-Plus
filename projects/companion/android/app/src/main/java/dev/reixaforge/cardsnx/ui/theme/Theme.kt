@@ -3,6 +3,7 @@ package dev.reixaforge.cardsnx.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -116,6 +117,13 @@ private val CardsShapes = Shapes(
 @Composable
 fun CardsTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = Scheme, typography = CardsTypography, shapes = CardsShapes) {
-        CompositionLocalProvider(LocalTextSelectionColors provides CardsSelection, content = content)
+        // Text without its own colour uses LocalContentColor, which is black unless something
+        // provides it (only Surface/Scaffold do, and the app draws its own backgrounds): light ink
+        // here, so no plain label is ever dark on the night background.
+        CompositionLocalProvider(
+            LocalContentColor provides Cards.Ink,
+            LocalTextSelectionColors provides CardsSelection,
+            content = content,
+        )
     }
 }
