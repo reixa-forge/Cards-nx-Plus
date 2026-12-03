@@ -84,11 +84,12 @@ class RemoteScreenTest {
     @After fun tearDown() = scope.cancel()
 
     private fun show(link: RemoteFakeLink, music: Music? = playing, brightness: Int? = 50) {
+        val state = link.state.value
         compose.setContent {
             CardsTheme {
                 val padScope = rememberCoroutineScope()
                 val pad = remember { PadController(link::send, padScope) }
-                RemoteScreen(link.state.value, music, brightness, pad, link::send)
+                RemoteScreen(state, music, brightness, pad, link::send)
             }
         }
     }
