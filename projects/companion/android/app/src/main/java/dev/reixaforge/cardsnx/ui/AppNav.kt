@@ -63,6 +63,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,7 +80,11 @@ import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.ui.components.IconSource
 import dev.reixaforge.cardsnx.ui.components.LocalIconSource
 import dev.reixaforge.cardsnx.ui.components.Skeleton
+import dev.reixaforge.cardsnx.ui.components.PILL_MAX_LINES
+import dev.reixaforge.cardsnx.ui.components.PillChrome
 import dev.reixaforge.cardsnx.ui.components.StatusPill
+import dev.reixaforge.cardsnx.ui.components.pillText
+import dev.reixaforge.cardsnx.ui.components.pillTextStyle
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
@@ -268,14 +275,27 @@ private val HeaderEnd = 18.dp
 /**
  * Title and status pill. They share a row (the pill takes at most about half the space inside the
  * padding) when the header is at least [HeaderRowMin] wide, measured outside its side padding, so
- * every phone of 360 dp and up gets one row; on narrower screens the pill sits under the title, so
- * its words never break.
+ * every phone of 360 dp and up gets one row, and the pill's text fits that half in two lines.
+ * Otherwise (a narrower screen, or a long text such as the WrongKey one) the pill sits under the
+ * title, so its text is never cut off and the title keeps its room.
  */
 @Composable
 internal fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
-        val stacked = maxWidth < HeaderRowMin
         val pillMax = (maxWidth - HeaderStart - HeaderEnd) * 0.55f
+        val measurer = rememberTextMeasurer()
+        val style = pillTextStyle()
+        val text = pillText(link)
+        val textMaxPx = with(LocalDensity.current) { (pillMax - PillChrome).roundToPx() }.coerceAtLeast(0)
+        val fitsBeside = remember(text, style, textMaxPx) {
+            !measurer.measure(
+                text,
+                style,
+                maxLines = PILL_MAX_LINES,
+                constraints = Constraints(maxWidth = textMaxPx),
+            ).hasVisualOverflow
+        }
+        val stacked = maxWidth < HeaderRowMin || !fitsBeside
         val pill: @Composable (Modifier) -> Unit = { modifier ->
             StatusPill(link, modifier, onClick = if (link == LinkState.WrongKey) onRepair else null)
         }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.ui.theme.Cards
@@ -58,6 +60,18 @@ private fun dotColor(state: LinkState): Color = when (state) {
     LinkState.NotPaired -> Cards.Muted
     LinkState.WrongKey, LinkState.Offline -> Cards.Red
 }
+
+/** The pill text's style. */
+@Composable
+@ReadOnlyComposable
+fun pillTextStyle(): TextStyle =
+    MaterialTheme.typography.labelLarge.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize)
+
+/** The most lines the pill's text takes. */
+const val PILL_MAX_LINES = 2
+
+/** The width the pill adds around its text: 12 dp padding each side, the 8 dp dot and an 8 dp gap. */
+val PillChrome = 40.dp
 
 /**
  * The connection pill: a coloured dot (glowing when online, breathing while connecting) and the text.
@@ -90,9 +104,9 @@ fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> 
         ) { text ->
             Text(
                 text,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
+                style = pillTextStyle(),
                 color = if (online) Cards.Ink else Cards.Muted,
-                maxLines = 2,
+                maxLines = PILL_MAX_LINES,
                 overflow = TextOverflow.Ellipsis,
             )
         }

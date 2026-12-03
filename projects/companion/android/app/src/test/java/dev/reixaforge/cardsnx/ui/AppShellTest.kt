@@ -85,11 +85,12 @@ class AppShellTest {
             assertTrue("line $line breaks inside a word at $end: $text", text[end - 1].isWhitespace() || text[end].isWhitespace())
         }
 
-        // The title stays on screen, left of the pill, and is not squeezed away.
+        // The title stays on screen and is not squeezed away; the pill is beside it or under it.
         val title = compose.onNodeWithText("Settings").getUnclippedBoundsInRoot()
         val pill = compose.onNodeWithText(text).getUnclippedBoundsInRoot()
-        assertTrue("title $title", title.left >= 0.dp && title.right <= pill.left)
+        assertTrue("title $title", title.left >= 0.dp && title.right <= 360.dp)
         assertTrue("title $title", title.right - title.left >= 60.dp)
-        assertTrue("pill $pill", pill.right <= 360.dp)
+        assertTrue("pill $pill vs title $title", title.right <= pill.left || title.bottom <= pill.top)
+        assertTrue("pill $pill", pill.left >= 0.dp && pill.right <= 360.dp)
     }
 }
