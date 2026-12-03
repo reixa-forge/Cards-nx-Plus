@@ -1,6 +1,7 @@
 package dev.reixaforge.cardsnx.ui
 
 import android.content.ContentResolver
+import android.view.View
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.ui.test.hasTestTag
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import dev.reixaforge.cardsnx.data.Tab
@@ -30,13 +32,16 @@ import dev.reixaforge.cardsnx.protocol.Pic
 import dev.reixaforge.cardsnx.protocol.SwitchMessage
 import dev.reixaforge.cardsnx.ui.album.AlbumRoute
 import dev.reixaforge.cardsnx.ui.album.AlbumTags
+import dev.reixaforge.cardsnx.ui.album.PhotoSaver
 import dev.reixaforge.cardsnx.ui.album.SaveResult
+import dev.reixaforge.cardsnx.ui.components.Haptics
 import dev.reixaforge.cardsnx.ui.album.savePhoto
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -225,5 +230,29 @@ class AlbumScreenTest {
         count = 0
         compose.waitForIdle()
         compose.onNodeWithTag(tabBadgeTag(Tab.Album), useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun save_finishes_after_the_screen_goes() {
+        val context = RuntimeEnvironment.getApplication()
+        val album = AlbumStore(File(tmp.root, "files"), Dispatchers.Unconfined)
+        album.add(Pic("photo", "20261203120000", byteArrayOf(1, 2, 3), "Zelda", false))
+        runBlocking { album.flush() }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        shadowOf(context.contentResolver as ContentResolver).registerOutputStream(Uri.parse("$collection/1"), ByteArrayOutputStream())
+        // The screen that asked is already gone (its scope cancelled); the app's scope lives on.
+        val screen = CoroutineScope(Job()).apply { cancel() }
+        val toasts = mutableListOf<String>()
+        val saver = PhotoSaver(
+            context, album, screen, scope, Haptics(View(context)), { toasts += it }, mutableStateOf(""), mutableStateOf(false),
+        )
+
+        saver.save(album.photos.value)
+
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!album.photos.value.single().saved && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue("saved and marked although the screen left", album.photos.value.single().saved)
+        // What the user would have seen belonged to the screen: nothing shows.
+        assertEquals(emptyList<String>(), toasts)
     }
 }

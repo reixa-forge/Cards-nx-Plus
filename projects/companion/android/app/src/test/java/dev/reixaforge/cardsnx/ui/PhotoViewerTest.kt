@@ -20,8 +20,12 @@ import dev.reixaforge.cardsnx.ui.album.ViewerDrag
 import dev.reixaforge.cardsnx.ui.album.shareUri
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +49,10 @@ class PhotoViewerTest {
     private val newest = "20261203120000"
     private var closed = 0
     private val toasts = mutableListOf<String>()
+    // The app's scope, which a save runs in (it outlives the viewer).
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @After fun tearDown() = work.cancel()
 
     private fun album(): AlbumStore {
         val album = AlbumStore(File(tmp.root, "files"), Dispatchers.Unconfined)
@@ -58,7 +66,7 @@ class PhotoViewerTest {
         compose.setContent {
             CardsTheme {
                 SharedTransitionLayout {
-                    PhotoViewer(album, viewing = key, onPage = {}, onClose = { closed++ }, onToast = { toasts += it })
+                    PhotoViewer(album, work, viewing = key, onPage = {}, onClose = { closed++ }, onToast = { toasts += it })
                 }
             }
         }
