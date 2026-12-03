@@ -55,7 +55,7 @@ class AwardsScreenTest {
         assertTrue("grouped rows in order: $order", order.zipWithNext().all { (x, y) -> x < y })
 
         compose.onNodeWithTag(AwardsTags.LIST).performScrollToNode(hasText("Collector"))
-        compose.onNodeWithText("Still to get").assertIsDisplayed()
+        compose.onNodeWithText("Still to earn").assertIsDisplayed()
         compose.onNodeWithText("Collector").assertIsDisplayed()
     }
 }

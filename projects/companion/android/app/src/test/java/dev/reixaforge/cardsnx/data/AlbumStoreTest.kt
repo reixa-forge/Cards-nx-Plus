@@ -73,4 +73,68 @@ class AlbumStoreTest {
         assertEquals(listOf("20240103000000"), smaller.photos.value.map { it.key })
         assertFalse(java.io.File(dir, "album/20240102000000.jpg").exists())
     }
+
+    @Test
+    fun new_photos_are_fresh_until_seen_or_saved_and_older_ones_are_not() = runTest {
+        val dir = tmp.newFolder()
+        val store = AlbumStore(dir, Dispatchers.Unconfined)
+        val told = mutableListOf<String>()
+        store.onNew = { told += it.key }
+        store.add(photo("20240201000000"))
+        store.add(photo("20240301000000"))
+        // Older than the oldest held: it came from "Load older", so it is not new (as on the page).
+        store.add(photo("20240101000000"))
+        store.flush()
+        assertEquals(setOf("20240201000000", "20240301000000"), store.fresh.value)
+        assertEquals(listOf("20240201000000", "20240301000000"), told)
+
+        store.markSeen("20240301000000")
+        assertEquals(setOf("20240201000000"), store.fresh.value)
+        store.markSaved(listOf("20240201000000"))
+        store.flush()
+        assertTrue(store.fresh.value.isEmpty())
+
+        // Fresh is about this run only; a restart starts with none.
+        assertTrue(AlbumStore(dir, Dispatchers.Unconfined).fresh.value.isEmpty())
+    }
+
+    @Test
+    fun saved_flag_is_kept_on_disk() = runTest {
+        val dir = tmp.newFolder()
+        val store = AlbumStore(dir, Dispatchers.Unconfined)
+        store.add(photo("20240101000000", video = true))
+        store.add(photo("20240201000000"))
+        store.markSaved(listOf("20240101000000"))
+        store.flush()
+        assertEquals(listOf(false, true), store.photos.value.map { it.saved })
+
+        val again = AlbumStore(dir, Dispatchers.Unconfined)
+        again.flush()
+        assertEquals(listOf(false, true), again.photos.value.map { it.saved })
+        // The rest of the metadata survived the rewrite.
+        assertEquals(listOf(false, true), again.photos.value.map { it.video })
+        assertEquals(listOf("Zelda", "Zelda"), again.photos.value.map { it.game })
+    }
+
+    @Test
+    fun remove_deletes_files_and_lets_the_photo_come_again() = runTest {
+        val dir = tmp.newFolder()
+        val store = AlbumStore(dir, Dispatchers.Unconfined)
+        store.add(photo("20240101000000"))
+        store.add(photo("20240201000000"))
+        store.flush()
+
+        store.remove("20240201000000")
+        store.flush()
+        assertEquals(listOf("20240101000000"), store.photos.value.map { it.key })
+        assertFalse(java.io.File(dir, "album/20240201000000.jpg").exists())
+        assertFalse(java.io.File(dir, "album/20240201000000.json").exists())
+        assertFalse("20240201000000" in store.fresh.value)
+
+        // Sent again by the Switch: it is taken in again.
+        store.add(photo("20240201000000", bytes = byteArrayOf(7)))
+        store.flush()
+        assertEquals(listOf("20240201000000", "20240101000000"), store.photos.value.map { it.key })
+        assertArrayEquals(byteArrayOf(7), java.io.File(dir, "album/20240201000000.jpg").readBytes())
+    }
 }
