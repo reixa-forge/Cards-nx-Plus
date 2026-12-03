@@ -104,6 +104,14 @@ class FrameGateTest {
         assertNull(gate.accept(p(5), 0))
         assertNotNull(gate.accept(key(), 0))
         assertNotNull(gate.accept(p(1), 0))
+        // A reference frame repeating the number (only legal for second fields): something's wrong.
+        assertNull(gate.accept(p(1), 0))
+        assertNotNull(gate.accept(key(), 0))
+        // An SPS that can't be read: nothing is checked until a readable one.
+        val broken = byteArrayOf(1) + START + byteArrayOf(0x67) + slice(5, true, 0, 4)
+        assertNotNull(gate.accept(broken, 0))
+        assertNotNull(gate.accept(p(5), 0))
+        assertNotNull(gate.accept(p(9), 0))
     }
 
     @Test
@@ -173,5 +181,52 @@ class FrameGateTest {
             pts += 33_333
         }
         assertTrue("dropped $dropped", dropped > 0)
+    }
+
+    /**
+     * A decoder that keeps 9 frames for reordering (a frame comes out once 10 are in) and gives out
+     * everything it holds when an IDR comes in, then refills. From [stallAt] on it gives out nothing.
+     * Returns the frame indices the gate dropped.
+     */
+    private fun runFlushingDecoder(frames: Int, gop: Int, stallAt: Int = Int.MAX_VALUE): List<Int> {
+        val gate = FrameGate()
+        val lag = DecoderLag()
+        val inside = ArrayDeque<Long>()
+        val dropped = ArrayList<Int>()
+        var pts = 0L
+        for (i in 0 until frames) {
+            val isKey = i % gop == 0
+            val au = gate.accept(frame(isKey, if (isKey) idr else slice), lag.behind)
+            if (au == null) {
+                dropped += i
+            } else {
+                lag.input(pts, isKey)
+                inside.addLast(pts)
+                if (i < stallAt) {
+                    if (isKey) {
+                        while (inside.size > 1) lag.output(inside.removeFirst()) // (the flush; the IDR stays)
+                    } else if (inside.size >= 10) {
+                        lag.output(inside.removeFirst())
+                    }
+                }
+            }
+            pts += 33_333
+        }
+        return dropped
+    }
+
+    @Test
+    fun decoder_flushing_at_each_idr_is_not_behind() {
+        assertEquals(emptyList<Int>(), runFlushingDecoder(frames = 600, gop = 60))
+    }
+
+    @Test
+    fun decoder_that_stalls_is_still_behind() {
+        // Mid-GOP, with the hold learned (9): behind once more than 9 + 8 are inside.
+        val mid = runFlushingDecoder(frames = 300, gop = 60, stallAt = 200)
+        assertTrue("dropped $mid", mid.isNotEmpty() && mid.first() in 200..215)
+        // Right at an IDR, before the hold is learned again (taken as 16): still caught.
+        val atKey = runFlushingDecoder(frames = 300, gop = 60, stallAt = 240)
+        assertTrue("dropped $atKey", atKey.isNotEmpty() && atKey.first() in 240..270)
     }
 }

@@ -234,6 +234,16 @@ class WatchLifecycleTest {
         assertFalse(s.unplayable.value)
         s.openFailed()
         assertTrue(s.unplayable.value)
+        // Watching again (or a new surface) tries afresh.
+        s.stop()
+        s.start(backgroundScope)
+        assertFalse(s.unplayable.value)
+        s.openFailed()
+        s.openFailed()
+        s.openFailed()
+        assertTrue(s.unplayable.value)
+        s.attach { FakePlayer() }
+        assertFalse(s.unplayable.value)
         s.stop()
     }
 }
