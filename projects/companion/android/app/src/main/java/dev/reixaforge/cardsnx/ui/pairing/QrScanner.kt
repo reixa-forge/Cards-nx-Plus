@@ -1,5 +1,6 @@
 package dev.reixaforge.cardsnx.ui.pairing
 
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import androidx.camera.core.CameraSelector
@@ -125,6 +126,23 @@ fun QrScanner(onFound: (PairedSwitch) -> Unit, onCancel: () -> Unit) {
             }
         }
         val previewCase = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+        // The activity handles turns itself (no recreation), so the use cases follow the display.
+        val displays = context.getSystemService(DisplayManager::class.java)
+        val displayId = preview.display?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+        fun turn() {
+            val rotation = displays?.getDisplay(displayId)?.rotation ?: return
+            previewCase.targetRotation = rotation
+            analysis.targetRotation = rotation
+        }
+        turn()
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) = Unit
+            override fun onDisplayRemoved(id: Int) = Unit
+            override fun onDisplayChanged(id: Int) {
+                if (id == displayId) turn()
+            }
+        }
+        displays?.registerDisplayListener(displayListener, main)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
             {
@@ -142,6 +160,7 @@ fun QrScanner(onFound: (PairedSwitch) -> Unit, onCancel: () -> Unit) {
             ContextCompat.getMainExecutor(context),
         )
         onDispose {
+            displays?.unregisterDisplayListener(displayListener)
             done.set(true)
             provider?.unbind(previewCase, analysis)
             analysis.clearAnalyzer()

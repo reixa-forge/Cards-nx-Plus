@@ -86,12 +86,16 @@ import kotlinx.coroutines.launch
 /** While watching, `screen` is sent this often; the Switch stops sending once it isn't (as the page). */
 const val SCREEN_REPEAT_MS = 4_000L
 
+/** After this many decoders in a row could not be set up, the phone can't play the stream. */
+const val MAX_OPEN_FAILURES = 3
+
 /** Once the picture is live, the close button and label hide after this long (a tap shows them). */
 private const val CHROME_MS = 3_000L
 
 object WatchTags {
     const val SCREEN = "watchScreen"
     const val WAITING = "watchWaiting"
+    const val RECONNECTING = "watchReconnecting"
 }
 
 /**
@@ -101,6 +105,8 @@ object WatchTags {
  * decoder of the current surface; [stop] sends [ScreenOff] and releases the decoder. The decoder
  * comes from [attach] (a surface exists) and goes at [detach] (the surface is gone). [showing] is
  * false ("Waiting for the game's picture…") until a decoder reports its first frame via [rendered].
+ * When the link comes back, frames may have been lost, so the gate waits for a keyframe. After
+ * [MAX_OPEN_FAILURES] decoders in a row failed to start ([openFailed]), [unplayable] turns true.
  */
 class WatchSession(
     private val send: (Command) -> Boolean,
@@ -117,6 +123,10 @@ class WatchSession(
 
     private val _showing = MutableStateFlow(false)
     val showing: StateFlow<Boolean> = _showing.asStateFlow()
+
+    private val openFailures = java.util.concurrent.atomic.AtomicInteger()
+    private val _unplayable = MutableStateFlow(false)
+    val unplayable: StateFlow<Boolean> = _unplayable.asStateFlow()
 
     /**
      * Starts watching in [scope]; frames are fed in [feed] (off the main thread in the app). Does
@@ -139,7 +149,11 @@ class WatchSession(
                     // The page asks again as soon as the socket is back (not up to 4 s later).
                     var was: Boolean? = null
                     online.collect { now ->
-                        if (was == false && now) send(Screen)
+                        if (was == false && now) {
+                            // Frames were lost meanwhile: decoding on from them would smear.
+                            synchronized(lock) { gate.reset() }
+                            send(Screen)
+                        }
                         was = now
                     }
                 }
@@ -188,7 +202,13 @@ class WatchSession(
 
     /** The decoder showed its first frame (from the decoder's thread). */
     fun rendered() {
+        openFailures.set(0)
         if (started) _showing.value = true
+    }
+
+    /** No decoder could be set up for a keyframe (from the feeding thread). */
+    fun openFailed() {
+        if (openFailures.incrementAndGet() >= MAX_OPEN_FAILURES) _unplayable.value = true
     }
 
     private fun onFrame(frame: ByteArray) {
@@ -214,6 +234,7 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
     val linkState by link.state.collectAsStateWithLifecycle()
     val session = remember(link) { WatchSession(link::send, link.frames, link.state.map { it is LinkState.Online }) }
     val showing by session.showing.collectAsStateWithLifecycle()
+    val unplayable by session.unplayable.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
@@ -277,7 +298,7 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                         holder.setFixedSize(VIDEO_WIDTH, VIDEO_HEIGHT) // (the display scales it)
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
-                                session.attach { H264Player(holder.surface, session::rendered) }
+                                session.attach { H264Player(holder.surface, session::rendered, session::openFailed) }
                             }
 
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
@@ -289,8 +310,19 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                 modifier = Modifier.align(Alignment.Center).aspectRatio(VIDEO_WIDTH.toFloat() / VIDEO_HEIGHT),
             )
 
+            val online = linkState is LinkState.Online
             AnimatedVisibility(!showing, enter = fadeIn(tween(200)), exit = fadeOut(tween(400))) {
-                Waiting(linkState is LinkState.Online)
+                Waiting(online, unplayable)
+            }
+
+            // The link dropped: the last picture stays, saying so.
+            AnimatedVisibility(
+                showing && !online,
+                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout),
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(300)),
+            ) {
+                Badge("Reconnecting…", Cards.Amber, Modifier.padding(bottom = 22.dp).testTag(WatchTags.RECONNECTING))
             }
 
             AnimatedVisibility(
@@ -303,7 +335,7 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f)) { if (showing) LiveLabel() }
+                    Box(Modifier.weight(1f)) { if (showing && online) Badge("Live from your Switch", Cards.Red) }
                     CloseButton(onClose)
                 }
             }
@@ -313,39 +345,48 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
 
 /** Until the first frame shows: what the page says, over the night background. */
 @Composable
-private fun Waiting(online: Boolean) {
+private fun Waiting(online: Boolean, unplayable: Boolean) {
     Column(
         Modifier.fillMaxSize().background(Cards.Night).padding(32.dp).testTag(WatchTags.WAITING),
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CircularProgressIndicator(color = Cards.Teal, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
-        Text(
-            if (online) "Waiting for the game's picture…" else "Connecting to your Switch…",
-            style = MaterialTheme.typography.titleMedium,
-            color = Cards.Ink,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            "HOME isn't sent, only games",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Cards.Muted,
-            textAlign = TextAlign.Center,
-        )
+        if (unplayable) {
+            Text(
+                "This phone can't play the Switch's video",
+                style = MaterialTheme.typography.titleMedium,
+                color = Cards.Ink,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            CircularProgressIndicator(color = Cards.Teal, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
+            Text(
+                if (online) "Waiting for the game's picture…" else "Connecting to your Switch…",
+                style = MaterialTheme.typography.titleMedium,
+                color = Cards.Ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "HOME isn't sent, only games",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Cards.Muted,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
-/** "Live from your Switch", as the page says once the picture shows. */
+/** A small label over the picture: "Live from your Switch" (the page's), or "Reconnecting…". */
 @Composable
-private fun LiveLabel() {
+private fun Badge(text: String, dot: Color, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(50)
     Row(
-        Modifier.background(Color(0xB3070B1D), shape).border(1.dp, Cards.Line, shape).padding(horizontal = 12.dp, vertical = 7.dp),
+        modifier.background(Color(0xB3070B1D), shape).border(1.dp, Cards.Line, shape).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(8.dp).background(Cards.Red, CircleShape))
-        Text("Live from your Switch", style = MaterialTheme.typography.labelLarge, color = Cards.Ink)
+        Box(Modifier.size(8.dp).background(dot, CircleShape))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Cards.Ink)
     }
 }
 

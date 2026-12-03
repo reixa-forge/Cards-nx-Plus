@@ -21,7 +21,10 @@ private const val MAX_INPUT = 512 * 1024
 
 /** What [WatchSession] needs of a decoder (so the session is tested without MediaCodec). */
 interface VideoPlayer {
-    /** Frames given to [feed] and not shown yet. */
+    /**
+     * How many frames behind the decoder is: frames waiting for an input buffer, plus frames inside
+     * it beyond what it always holds (see [DecoderLag]).
+     */
     val queued: Int
 
     /** One Annex-B access unit; nothing happens until the first [keyframe]. */
@@ -38,11 +41,12 @@ interface VideoPlayer {
  * arrival time on the [System.nanoTime] clock and every decoded frame is rendered at once, so the
  * display shows the newest one and drops any that are already late. A decoder error drops the
  * decoder; the next keyframe starts a new one. [onRendered] runs (on the decoder's thread) for the
- * first frame shown by each decoder.
+ * first frame shown by each decoder; [onOpenFailed] each time no decoder could be set up.
  */
 class H264Player(
     private val surface: Surface,
     private val onRendered: () -> Unit = {},
+    private val onOpenFailed: () -> Unit = {},
 ) : VideoPlayer {
     private class Input(val data: ByteArray, val key: Boolean, val ptsUs: Long)
 
@@ -62,10 +66,10 @@ class H264Player(
     /** Frames waiting for an input buffer. */
     private val waiting = ArrayDeque<Input>()
 
-    /** Timestamps of frames in the decoder that have not come out yet. */
-    private val inside = ArrayDeque<Long>()
+    /** Frames in the decoder that have not come out yet, beyond its steady hold. */
+    private val lag = DecoderLag()
 
-    override val queued: Int get() = synchronized(lock) { waiting.size + inside.size }
+    override val queued: Int get() = synchronized(lock) { waiting.size + lag.behind }
 
     private val callback = object : MediaCodec.Callback() {
         override fun onInputBufferAvailable(c: MediaCodec, index: Int) {
@@ -80,7 +84,7 @@ class H264Player(
             var first = false
             synchronized(lock) {
                 if (c !== codec || broken) return
-                while (inside.isNotEmpty() && inside.first() <= info.presentationTimeUs) inside.removeFirst()
+                lag.output(info.presentationTimeUs)
                 val picture = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
                 try {
                     c.releaseOutputBuffer(index, picture)
@@ -116,9 +120,20 @@ class H264Player(
             }
         }
         stale?.let(::quietRelease)
+        var openFailed = false
         synchronized(lock) {
             if (released) return
-            val c = codec ?: (if (keyframe) open(annexB) else null)?.also { codec = it } ?: return
+            var c = codec
+            if (c == null) {
+                if (!keyframe) return
+                c = open(annexB)
+                if (c == null) {
+                    openFailed = true
+                } else {
+                    codec = c
+                }
+            }
+            if (c == null) return@synchronized
             // A keyframe needs nothing before it: frames still waiting for a buffer are dropped.
             if (keyframe) waiting.clear()
             var pts = System.nanoTime() / 1_000
@@ -127,6 +142,7 @@ class H264Player(
             waiting.addLast(Input(annexB, keyframe, pts))
             drain(c)
         }
+        if (openFailed) onOpenFailed()
     }
 
     override fun release() {
@@ -145,7 +161,13 @@ class H264Player(
             val index = free.removeFirst()
             val input = waiting.removeFirst()
             try {
-                val buffer = c.getInputBuffer(index) ?: continue
+                val buffer = c.getInputBuffer(index)
+                if (buffer == null) {
+                    // No buffer behind the index: hand it back empty and keep the frame for the next.
+                    c.queueInputBuffer(index, 0, 0, 0, 0)
+                    waiting.addFirst(input)
+                    continue
+                }
                 if (input.data.size > buffer.capacity()) {
                     // Can't take it: give the buffer back empty, and start again at a keyframe.
                     c.queueInputBuffer(index, 0, 0, input.ptsUs, 0)
@@ -155,7 +177,7 @@ class H264Player(
                 buffer.clear()
                 buffer.put(input.data)
                 c.queueInputBuffer(index, 0, input.data.size, input.ptsUs, if (input.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                inside.addLast(input.ptsUs)
+                lag.input(input.ptsUs)
             } catch (e: IllegalStateException) { // (CodecException too)
                 broken = true
                 return
@@ -169,7 +191,7 @@ class H264Player(
         codec = null
         free.clear()
         waiting.clear()
-        inside.clear()
+        lag.reset()
         shown = false
         return c
     }
