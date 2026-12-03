@@ -1398,6 +1398,7 @@ static void finishSleepSequence() {
             daemon::lifecycle::State::Active);
     }
     switchu::FileLog::log("[power] wake");
+    switchu::daemon::companion::onWake(); // (sleep leaves the companion's listening socket dead)
     g_batteryRefreshPending.store(true);
     const bool lockEnabled = lock_screen::enabled();
     if (g_foregroundAppletActive && !lockEnabled) {

@@ -585,6 +585,10 @@ inline std::string homebrewJson() {
 }
 
 inline std::atomic<int> g_power{0}; // the phone asked: 1 sleep, 2 power off, 3 restart
+// The console woke from sleep. Sleep kills the listening socket without accept() ever failing
+// (companion.log: no phone ever joined after a wake until the next boot), so the server is
+// started again from scratch on every wake.
+inline std::atomic<bool> g_woke{false};
 
 // ---- The screen: the game's own video, as the Switch's recorder makes it (the stream SysDVR reads),
 // to the phone while it watches ({"cmd":"screen"} every few seconds; "screen_off" stops it). Its own
@@ -826,6 +830,14 @@ inline void threadFunc(void*) {
                 // CardsNX takes effect at once. While serving, every 10 s is enough.
                 cfgAt = t + (cfg.enabled && gw.listening() ? 10000 : 1000);
             }
+            if (g_woke.exchange(false) && gw.listening()) {
+                clog("console woke: restarting the server");
+                gw.stop();
+                g_inbox.clear();
+                g_joined.clear();
+                g_phoneIds.clear();
+                startAt = t + 1000; // (the Wi-Fi needs a moment after wake; start() retries every 5 s anyway)
+            }
             if (!cfg.enabled) {
                 if (gw.listening()) gw.stop();
                 g_inbox.clear();
@@ -996,6 +1008,8 @@ inline void threadFunc(void*) {
 inline u64 takeLaunch() { return detail::g_launch.exchange(0); }
 inline bool takeSettingsNews() { return detail::g_settingsNew.exchange(false); }
 inline int takePower() { return detail::g_power.exchange(0); }
+// main.cpp's wake handler: the server is restarted (sleep leaves its socket dead).
+inline void onWake() { detail::g_woke.store(true); }
 
 inline void start() {
     if (detail::g_started) return;
