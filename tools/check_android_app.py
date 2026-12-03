@@ -36,6 +36,8 @@ ALLOWED_GROUPS = (
     "io.coil-kt",           # coil3
     "com.google.zxing",     # QR decoding
     "com.google.guava",     # listenablefuture (CameraX)
+    "com.google.auto.value",   # annotations only (from CameraX/Guava)
+    "com.google.accompanist",  # drawablepainter, pulled in by coil-compose
 )
 FORBIDDEN_PREFIXES = ("com.google.android.gms", "com.google.firebase", "com.google.mlkit")
 # Words that mark analytics, crash reporting or ads SDKs, matched against the
@@ -187,6 +189,7 @@ def self_test():
         "lookalike prefix": ({}, good_deps + "+--- androidxevil:core:1.0\n"),
         "lookalike squareup": ({}, good_deps + "+--- com.squareupevil:okhttp:1.0\n"),
         "allowed name inside": ({}, good_deps + "+--- evil.androidx:core:1.0\n"),
+        "google group not listed": ({}, good_deps + "+--- com.google.android.datatransport:transport-api:3.0.0\n"),
         "other google group": ({}, good_deps + "+--- com.google.android.material:material:1.12.0\n"),
         "empty deps": ({}, "nothing here\n"),
     }
