@@ -76,7 +76,12 @@ class AppShellTest {
         val layout = layouts.single()
         // Two lines at most, nothing cut off or ellipsized.
         assertTrue("${layout.lineCount} lines", layout.lineCount <= 2)
-        assertFalse("overflow", layout.hasVisualOverflow)
+        val why = "lines=${layout.lineCount} size=${layout.size} " +
+            "constraints=${layout.layoutInput.constraints} oW=${layout.didOverflowWidth} oH=${layout.didOverflowHeight} " +
+            "pill=${compose.onNodeWithText(text).getUnclippedBoundsInRoot()} " +
+            "title=${compose.onNodeWithText("Settings").getUnclippedBoundsInRoot()} " +
+            "ends=${(0 until layout.lineCount).map { layout.getLineEnd(it) }} len=${text.length}"
+        assertFalse("overflow: $why", layout.hasVisualOverflow)
         for (line in 0 until layout.lineCount) assertFalse("line $line ellipsized", layout.isLineEllipsized(line))
         assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
         // Lines break between words, never inside one.
