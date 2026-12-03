@@ -80,7 +80,9 @@ import dev.reixaforge.cardsnx.ui.components.Skeleton
 import dev.reixaforge.cardsnx.ui.components.StatusPill
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
+import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.ui.pairing.PairingScreen
+import dev.reixaforge.cardsnx.ui.pairing.rememberCanScan
 import dev.reixaforge.cardsnx.ui.theme.Cards
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import kotlinx.coroutines.launch
@@ -218,49 +220,74 @@ private fun AppShell(vm: AppViewModel) {
                 Snackbar(data, shape = RoundedCornerShape(14.dp), containerColor = Cards.Panel2, contentColor = Cards.Ink)
             }
 
-            AnimatedVisibility(
-                visible = repairing,
-                enter = slideInVertically(tween(320)) { it / 6 } + fadeIn(tween(240)),
-                exit = slideOutVertically(tween(240)) { it / 6 } + fadeOut(tween(200)),
-            ) {
-                BackHandler { repairing = false }
-                PairingScreen(
-                    onPaired = {
-                        repairing = false
-                        vm.pair(it)
-                    },
-                    onClose = { repairing = false },
-                )
-            }
+            RepairOverlay(
+                open = repairing,
+                link = link,
+                onClose = { repairing = false },
+                onPaired = vm::pair,
+            )
         }
     }
 }
 
 /**
- * Title and status pill. On a wide header they share a row (the pill takes at most about half);
- * below 380 dp the pill sits under the title, so its words never break.
+ * Pairing again, over the tabs. It closes itself once the link is [LinkState.Online]: the flag is
+ * saved across process death, and coming back to a working link must not show the pairing screen.
  */
 @Composable
-private fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 20.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
+internal fun RepairOverlay(
+    open: Boolean,
+    link: LinkState,
+    onClose: () -> Unit,
+    onPaired: (PairedSwitch) -> Unit,
+    canScan: Boolean = rememberCanScan(),
+) {
+    val online = link is LinkState.Online
+    LaunchedEffect(open, online) { if (open && online) onClose() }
+    AnimatedVisibility(
+        visible = open,
+        enter = slideInVertically(tween(320)) { it / 6 } + fadeIn(tween(240)),
+        exit = slideOutVertically(tween(240)) { it / 6 } + fadeOut(tween(200)),
     ) {
-        val stacked = maxWidth < 380.dp
-        val pillMax = maxWidth * 0.55f
+        BackHandler { onClose() }
+        PairingScreen(
+            onPaired = {
+                onClose()
+                onPaired(it)
+            },
+            canScan = canScan,
+            onClose = onClose,
+        )
+    }
+}
+
+/** The header's side padding. */
+private val HeaderStart = 20.dp
+private val HeaderEnd = 18.dp
+
+/**
+ * Title and status pill. They share a row (the pill takes at most about half the space inside the
+ * padding) when the header is at least [HeaderRowMin] wide, measured outside its side padding, so
+ * every phone of 360 dp and up gets one row; on narrower screens the pill sits under the title, so
+ * its words never break.
+ */
+@Composable
+internal fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
+        val stacked = maxWidth < HeaderRowMin
+        val pillMax = (maxWidth - HeaderStart - HeaderEnd) * 0.55f
         val pill: @Composable (Modifier) -> Unit = { modifier ->
             StatusPill(link, modifier, onClick = if (link == LinkState.WrongKey) onRepair else null)
         }
+        val padded = Modifier.fillMaxWidth().padding(start = HeaderStart, end = HeaderEnd, top = 6.dp, bottom = 6.dp)
         if (stacked) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(padded, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 HeaderTitle(title, Modifier.fillMaxWidth())
                 pill(Modifier)
             }
         } else {
             Row(
-                Modifier.heightIn(min = 52.dp),
+                padded.heightIn(min = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -270,6 +297,9 @@ private fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
         }
     }
 }
+
+/** The narrowest header (side padding included) that puts the title and the pill in one row. */
+internal val HeaderRowMin = 342.dp
 
 @Composable
 private fun HeaderTitle(title: String, modifier: Modifier) {

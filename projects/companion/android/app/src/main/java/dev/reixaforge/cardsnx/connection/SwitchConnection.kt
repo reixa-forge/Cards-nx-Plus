@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -55,20 +56,33 @@ interface NetworkInfo {
  * 1000 ms, doubling to [MAX_BACKOFF_MS] while attempts fail. When the known IP doesn't answer (or a
  * Switch with another key does), [Discovery] looks for the Switch on the phone's subnet and a new IP
  * goes to [onIpChanged]. [LinkState.Busy] and [LinkState.WrongKey] retry every [REFUSED_RETRY_MS].
- * [pause] closes the socket and stops retrying until [resume].
+ * [nudge] (the Wi-Fi came back or changed) ends a backoff wait at once. [pause] closes the socket
+ * and stops retrying until [resume]; it never shows [LinkState.Offline] (the app is out of sight,
+ * and on return the user should see Connecting, not "can't find your Switch").
  *
+ * Each socket uses the client [clients] gives at that moment (the one bound to the Wi-Fi network).
  * All the logic runs in [scope] (one coroutine per run); socket callbacks only feed it events.
  * Binary frames go straight to [frames] from the socket thread.
  */
 class SwitchConnection(
-    client: OkHttpClient,
+    clients: () -> OkHttpClient,
     private val scope: CoroutineScope,
     private val discovery: Discovery,
     private val network: NetworkInfo,
     private val onIpChanged: suspend (String) -> Unit,
     private val clock: Clock = SystemClock,
 ) : SwitchLink {
-    private val client = client.newBuilder().connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
+    /** One fixed client (tests, or no network binding). */
+    constructor(
+        client: OkHttpClient,
+        scope: CoroutineScope,
+        discovery: Discovery,
+        network: NetworkInfo,
+        onIpChanged: suspend (String) -> Unit,
+        clock: Clock = SystemClock,
+    ) : this({ client }, scope, discovery, network, onIpChanged, clock)
+
+    private val client = DerivedClient(clients) { it.connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
 
     private val _state = MutableStateFlow<LinkState>(LinkState.NotPaired)
     override val state: StateFlow<LinkState> = _state.asStateFlow()
@@ -82,6 +96,8 @@ class SwitchConnection(
     private val lock = Any()
     private var paired: PairedSwitch? = null
     private var job: Job? = null
+    /** The current run's nudges (conflated: many nudges in a row are one). */
+    private var nudges: Channel<Unit>? = null
     /** Bumped on every start/pause/resume/stop; a run only touches [state] while it is current. */
     private var generation = 0L
     @Volatile private var onlineSocket: WebSocket? = null
@@ -94,11 +110,27 @@ class SwitchConnection(
         }
     }
 
-    /** Closes the socket and stops retrying (the app went to the background). */
+    /**
+     * Closes the socket and stops retrying (the app went to the background). The state stays as it
+     * was, except that Online (no longer true) becomes Connecting: never Offline, which the user
+     * would read as "can't find your Switch" on return.
+     */
     fun pause() {
         synchronized(lock) {
             halt()
-            if (paired != null) _state.value = LinkState.Offline
+            if (paired != null && _state.value is LinkState.Online) _state.value = LinkState.Connecting
+        }
+    }
+
+    /**
+     * Retries now: ends the current backoff wait (and starts the backoff again from
+     * [FIRST_BACKOFF_MS]). For a network change (the Wi-Fi came back). Does nothing while Online,
+     * paused or stopped; a [LinkState.Busy] wait is not cut (that Switch has two phones).
+     * A nudge during a connect attempt ends the wait that follows it.
+     */
+    fun nudge() {
+        synchronized(lock) {
+            if (job?.isActive == true && _state.value !is LinkState.Online) nudges?.trySend(Unit)
         }
     }
 
@@ -132,6 +164,7 @@ class SwitchConnection(
         generation++
         job?.cancel()
         job = null
+        nudges = null
         onlineSocket = null
     }
 
@@ -139,7 +172,9 @@ class SwitchConnection(
         halt()
         val gen = generation
         _state.value = LinkState.Connecting
-        job = scope.launch { runLink(gen, p) }
+        val runNudges = Channel<Unit>(Channel.CONFLATED)
+        nudges = runNudges
+        job = scope.launch { runLink(gen, p, runNudges) }
     }
 
     private fun setState(gen: Long, s: LinkState) {
@@ -158,15 +193,26 @@ class SwitchConnection(
         }
     }
 
-    private suspend fun runLink(gen: Long, p: PairedSwitch) {
+    private suspend fun runLink(gen: Long, p: PairedSwitch, nudges: Channel<Unit>) {
         var ip = p.ip
         var backoff = FIRST_BACKOFF_MS
         var justDiscovered = false
 
+        /** Waits [ms], or less if nudged. True when a nudge ended it. */
+        suspend fun wait(ms: Long): Boolean = withTimeoutOrNull(ms) { nudges.receive() } != null
+
+        /** The next backoff after a wait of [backoff]: doubled, or the first step again after a nudge. */
+        fun nextBackoff(nudged: Boolean) = if (nudged) FIRST_BACKOFF_MS else (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+
+        /** A wait no nudge cuts short (Busy: our Switch is there but full); drops nudges meanwhile. */
+        suspend fun refusedWait() {
+            delay(REFUSED_RETRY_MS)
+            nudges.tryReceive()
+        }
+
         suspend fun failedWait() {
             setState(gen, LinkState.Offline)
-            delay(backoff)
-            backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+            backoff = nextBackoff(wait(backoff))
         }
 
         suspend fun movedTo(newIp: String) {
@@ -195,20 +241,19 @@ class SwitchConnection(
                         backoff = FIRST_BACKOFF_MS
                         justDiscovered = false
                         setState(gen, LinkState.Connecting)
-                        delay(backoff)
-                        backoff *= 2
+                        nudges.tryReceive() // a nudge from before the drop is stale
+                        backoff = nextBackoff(wait(backoff))
                     }
                     Outcome.Opened -> {
                         // Our Switch let us in but the link ended before hello: retry the same IP.
                         justDiscovered = false
-                        delay(backoff)
-                        backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+                        backoff = nextBackoff(wait(backoff))
                     }
                     Outcome.Busy -> {
                         // 503 comes only after the key matched: it is our Switch, it has two phones.
                         justDiscovered = false
                         setState(gen, LinkState.Busy)
-                        delay(REFUSED_RETRY_MS)
+                        refusedWait()
                     }
                     Outcome.WrongKey, Outcome.Failed -> {
                         if (justDiscovered) {
@@ -216,7 +261,7 @@ class SwitchConnection(
                             justDiscovered = false
                             if (outcome == Outcome.WrongKey) {
                                 setState(gen, LinkState.WrongKey)
-                                delay(REFUSED_RETRY_MS)
+                                if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
                             } else {
                                 failedWait()
                             }
@@ -236,16 +281,16 @@ class SwitchConnection(
                             is DiscoveryResult.Busy -> {
                                 movedTo(found.ip)
                                 setState(gen, LinkState.Busy)
-                                delay(REFUSED_RETRY_MS)
+                                refusedWait()
                             }
                             is DiscoveryResult.WrongKey -> {
                                 setState(gen, LinkState.WrongKey)
-                                delay(REFUSED_RETRY_MS)
+                                if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
                             }
                             DiscoveryResult.NotFound -> {
                                 if (outcome == Outcome.WrongKey) {
                                     setState(gen, LinkState.WrongKey)
-                                    delay(REFUSED_RETRY_MS)
+                                    if (wait(REFUSED_RETRY_MS)) backoff = FIRST_BACKOFF_MS
                                 } else {
                                     failedWait()
                                 }
@@ -283,7 +328,7 @@ class SwitchConnection(
         } catch (e: IllegalArgumentException) {
             return@coroutineScope Outcome.Failed
         }
-        val ws = client.newWebSocket(
+        val ws = client.get().newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {

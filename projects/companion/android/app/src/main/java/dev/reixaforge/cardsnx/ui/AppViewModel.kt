@@ -25,12 +25,14 @@ sealed interface PairState {
 /**
  * The screens' state: whether a Switch is paired, the link, the repository. It only reads and
  * writes state; the connection's foreground/background life belongs to the app ([ConnectionKeeper]).
+ * [repaired] tells the keeper that the user paired (again), after the pairing was saved.
  */
 class AppViewModel(
     private val store: PairingStore,
     private val connection: SwitchLink,
     val repository: SwitchRepository,
     val icons: ImageLoader,
+    private val repaired: (PairedSwitch) -> Unit = {},
 ) : ViewModel() {
 
     val pairState: StateFlow<PairState> = store.paired
@@ -42,8 +44,12 @@ class AppViewModel(
     /** The link the screens send through. */
     val connectionLink: SwitchLink get() = connection
 
+    /** Saves [s] and restarts the link with its IP (also when it is the same Switch). */
     fun pair(s: PairedSwitch) {
-        viewModelScope.launch { store.save(s) }
+        viewModelScope.launch {
+            store.save(s)
+            repaired(s)
+        }
     }
 
     fun forget() {

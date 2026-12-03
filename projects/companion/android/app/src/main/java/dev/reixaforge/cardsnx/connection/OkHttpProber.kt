@@ -19,14 +19,18 @@ import okhttp3.WebSocketListener
  * Asks one host whether it is the paired Switch: opens its `/ws` and waits for `hello`.
  * `101` + `hello` → [ProbeResult.Found] (then closes with 1000), `403` → [ProbeResult.WrongKey],
  * `503` → [ProbeResult.Busy], anything else (refused, other status, no hello) → [ProbeResult.Nothing].
- * Each probe takes at most [PROBE_LIMIT_MS]; a cancelled probe cancels its socket.
+ * Each probe takes at most [PROBE_LIMIT_MS]; a cancelled probe cancels its socket. Each probe uses
+ * the client [clients] gives at that moment (the one bound to the Wi-Fi network).
  */
-class OkHttpProber(client: OkHttpClient) : Prober {
-    private val client = client.newBuilder()
-        .connectTimeout(PROBE_LIMIT_MS, TimeUnit.MILLISECONDS)
-        .readTimeout(PROBE_LIMIT_MS, TimeUnit.MILLISECONDS)
-        .writeTimeout(PROBE_LIMIT_MS, TimeUnit.MILLISECONDS)
-        .build()
+class OkHttpProber(clients: () -> OkHttpClient) : Prober {
+    /** One fixed client (tests, or no network binding). */
+    constructor(client: OkHttpClient) : this({ client })
+
+    private val client = DerivedClient(clients) {
+        it.connectTimeout(PROBE_LIMIT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(PROBE_LIMIT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(PROBE_LIMIT_MS, TimeUnit.MILLISECONDS)
+    }
 
     override suspend fun probe(ip: String, key: String): ProbeResult =
         withTimeoutOrNull(PROBE_LIMIT_MS) { ask(ip, key) } ?: ProbeResult.Nothing
@@ -48,7 +52,7 @@ class OkHttpProber(client: OkHttpClient) : Prober {
                 }
                 cont.resume(r)
             }
-            val ws = client.newWebSocket(
+            val ws = client.get().newWebSocket(
                 request,
                 object : WebSocketListener() {
                     override fun onMessage(webSocket: WebSocket, text: String) {
