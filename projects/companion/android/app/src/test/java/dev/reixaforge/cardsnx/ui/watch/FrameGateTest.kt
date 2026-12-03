@@ -1,8 +1,42 @@
 package dev.reixaforge.cardsnx.ui.watch
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+
+/** Writes H.264 syntax elements (u(n), ue, se), then the RBSP stop bit. */
+private class BitWriter {
+    private val bits = ArrayList<Int>()
+
+    fun u(n: Int, v: Int) = apply { for (i in n - 1 downTo 0) bits += (v shr i) and 1 }
+
+    fun ue(v: Int) = apply {
+        val x = v + 1
+        val len = 32 - Integer.numberOfLeadingZeros(x)
+        u(len - 1, 0)
+        u(len, x)
+    }
+
+    fun se(v: Int) = ue(if (v > 0) 2 * v - 1 else -2 * v)
+
+    fun bytes(): ByteArray {
+        val all = ArrayList(bits).apply { add(1) }
+        while (all.size % 8 != 0) all += 0
+        return ByteArray(all.size / 8) { i -> (0 until 8).fold(0) { acc, j -> (acc shl 1) or all[i * 8 + j] }.toByte() }
+    }
+}
+
+private val START = byteArrayOf(0, 0, 0, 1)
+
+/** A baseline SPS with MaxFrameNum = 2^log2. */
+private fun sps(log2: Int) = START + byteArrayOf(0x67, 66, 0xC0.toByte(), 31) + BitWriter().ue(0).ue(log2 - 4).ue(0).ue(0).bytes()
+
+/** A slice NAL: [type] 5 (IDR) or 1, [ref] its nal_ref_idc != 0, then its frame_num. */
+private fun slice(type: Int, ref: Boolean, frameNum: Int, log2: Int) =
+    START + byteArrayOf(((if (ref) 2 else 0) shl 5 or type).toByte()) + BitWriter().ue(0).ue(if (type == 5) 7 else 5).ue(0).u(log2, frameNum).bytes()
 
 class FrameGateTest {
     private val idr = byteArrayOf(0, 0, 0, 1, 0x65, 0x11)
@@ -50,5 +84,94 @@ class FrameGateTest {
         assertArrayEquals(byteArrayOf(0, 0, 0, 1) + sps, sets.first)
         assertArrayEquals(byteArrayOf(0, 0, 0, 1) + pps, sets.second)
         assertNull(AnnexB.parameterSets(slice))
+    }
+
+    private fun key(log2: Int = 4) = byteArrayOf(1) + sps(log2) + slice(5, true, 0, log2)
+    private fun p(frameNum: Int, ref: Boolean = true, log2: Int = 4) = byteArrayOf(0) + slice(1, ref, frameNum, log2)
+
+    @Test
+    fun frame_num_gap_waits_for_the_next_keyframe() {
+        val gate = FrameGate()
+        assertNotNull(gate.accept(key(), 0))
+        // MaxFrameNum 16: 1..15, then round to 0 and 1.
+        for (n in (1..15) + listOf(0, 1)) assertNotNull("frame_num $n", gate.accept(p(n), 0))
+        // Non-reference frames: one more than the last reference, and again the same.
+        assertNotNull(gate.accept(p(2, ref = false), 0))
+        assertNotNull(gate.accept(p(2, ref = false), 0))
+        assertNotNull(gate.accept(p(2), 0))
+        // A lost non-reference frame breaks nothing; a lost reference frame (3) does.
+        assertNull(gate.accept(p(4), 0))
+        assertNull(gate.accept(p(5), 0))
+        assertNotNull(gate.accept(key(), 0))
+        assertNotNull(gate.accept(p(1), 0))
+    }
+
+    @Test
+    fun frame_num_gap_across_the_wrap() {
+        val gate = FrameGate()
+        assertNotNull(gate.accept(key(), 0))
+        for (n in 1..15) assertNotNull(gate.accept(p(n), 0))
+        assertNull(gate.accept(p(1), 0)) // 0 went missing
+        assertNull(gate.accept(p(2), 0))
+        assertNotNull(gate.accept(key(), 0))
+        // A larger field (MaxFrameNum 256) from the next keyframe's SPS.
+        assertNotNull(gate.accept(key(log2 = 8), 0))
+        for (n in 1..255) assertNotNull(gate.accept(p(n, log2 = 8), 0))
+        assertNotNull(gate.accept(p(0, log2 = 8), 0))
+    }
+
+    @Test
+    fun sps_and_escapes() {
+        // High profile, with a scaling matrix to skip before log2_max_frame_num.
+        val w = BitWriter().ue(0).ue(1).ue(0).ue(0).u(1, 0).u(1, 1)
+        w.u(1, 1)
+        repeat(16) { w.se(0) }
+        repeat(7) { w.u(1, 0) }
+        w.ue(4) // log2_max_frame_num = 8
+        val high = byteArrayOf(0x67, 100, 0, 31) + w.bytes()
+        assertEquals(AnnexB.Sps(8, false), AnnexB.parseSps(high, high.indices))
+        assertEquals(AnnexB.Sps(4, false), AnnexB.parseSps(sps(4), 4 until sps(4).size))
+        // 00 00 03 xx: the 03 is not data.
+        val nal = byteArrayOf(0x41, 0, 0, 3, 1, 0, 0, 3, 0)
+        assertArrayEquals(byteArrayOf(0, 0, 1, 0, 0, 0), AnnexB.unescape(nal, nal.indices))
+    }
+
+    @Test
+    fun decoder_holding_frames_but_keeping_up_is_not_behind() {
+        val gate = FrameGate()
+        val lag = DecoderLag()
+        val inside = ArrayDeque<Long>()
+        var pts = 0L
+        // It gives a frame out only once 10 are in (9 kept for reordering), every frame after.
+        repeat(300) { i ->
+            assertNotNull("frame $i", gate.accept(frame(i == 0, if (i == 0) idr else slice), lag.behind))
+            lag.input(pts)
+            inside.addLast(pts)
+            if (inside.size >= 10) lag.output(inside.removeFirst())
+            pts += 33_333
+        }
+        assertTrue(lag.behind <= 1)
+    }
+
+    @Test
+    fun decoder_falling_behind_drops_to_the_next_keyframe() {
+        val gate = FrameGate()
+        val lag = DecoderLag()
+        val inside = ArrayDeque<Long>()
+        var pts = 0L
+        var dropped = 0
+        // A low-latency decoder that keeps up, then manages only every other frame.
+        repeat(60) { i ->
+            val out = gate.accept(frame(i == 0, if (i == 0) idr else slice), lag.behind)
+            if (out == null) {
+                dropped++
+            } else {
+                lag.input(pts)
+                inside.addLast(pts)
+            }
+            if (inside.isNotEmpty() && (i < 10 || i % 2 == 0)) lag.output(inside.removeFirst())
+            pts += 33_333
+        }
+        assertTrue("dropped $dropped", dropped > 0)
     }
 }

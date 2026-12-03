@@ -190,4 +190,50 @@ class WatchLifecycleTest {
         assertEquals(listOf<Command>(Screen, Screen), sent)
         s.stop()
     }
+
+    @Test
+    fun reconnect_drops_frames_until_a_keyframe() = runTest {
+        val online = MutableStateFlow(true)
+        val s = session(online)
+        val player = FakePlayer()
+        s.attach { player }
+        s.start(backgroundScope)
+        runCurrent()
+        frames.emit(key)
+        frames.emit(delta)
+        runCurrent()
+        assertEquals(2, player.fed.size)
+
+        // The link drops and comes back: frames were lost on the way.
+        online.value = false
+        runCurrent()
+        online.value = true
+        runCurrent()
+        frames.emit(delta)
+        frames.emit(delta)
+        runCurrent()
+        assertEquals(2, player.fed.size)
+        frames.emit(key)
+        frames.emit(delta)
+        runCurrent()
+        assertEquals(listOf(true, false, true, false), player.fed.map { it.second })
+        s.stop()
+    }
+
+    @Test
+    fun unplayable_after_three_failed_decoders_in_a_row() = runTest {
+        val s = session()
+        s.attach { FakePlayer() }
+        s.start(backgroundScope)
+        runCurrent()
+        s.openFailed()
+        s.openFailed()
+        s.rendered() // one worked: the count starts over
+        s.openFailed()
+        s.openFailed()
+        assertFalse(s.unplayable.value)
+        s.openFailed()
+        assertTrue(s.unplayable.value)
+        s.stop()
+    }
 }
