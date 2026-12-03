@@ -1,0 +1,193 @@
+package dev.reixaforge.cardsnx.ui.watch
+
+import dev.reixaforge.cardsnx.protocol.Command
+import dev.reixaforge.cardsnx.protocol.Screen
+import dev.reixaforge.cardsnx.protocol.ScreenOff
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A decoder that keeps what it was given. */
+private class FakePlayer(var behind: Int = 0) : VideoPlayer {
+    val fed = mutableListOf<Pair<ByteArray, Boolean>>()
+    var released = false
+
+    override val queued: Int get() = behind
+
+    override fun feed(annexB: ByteArray, keyframe: Boolean) {
+        check(!released) { "fed after release" }
+        fed += annexB to keyframe
+    }
+
+    override fun release() {
+        released = true
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WatchLifecycleTest {
+    private val sent = mutableListOf<Command>()
+    private val frames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
+    private val key = byteArrayOf(1, 0, 0, 0, 1, 0x65, 0x11)
+    private val delta = byteArrayOf(0, 0, 0, 0, 1, 0x41, 0x22)
+
+    private fun session(online: MutableStateFlow<Boolean>? = null) =
+        if (online == null) WatchSession(send = { sent += it; true }, frames = frames)
+        else WatchSession(send = { sent += it; true }, frames = frames, online = online)
+
+    @Test
+    fun screen_repeats_every_4s() = runTest {
+        val s = session()
+        s.start(backgroundScope)
+        runCurrent()
+        assertEquals(listOf<Command>(Screen), sent)
+        advanceTimeBy(3_999)
+        assertEquals(1, sent.size)
+        advanceTimeBy(2)
+        assertEquals(listOf<Command>(Screen, Screen), sent)
+        advanceTimeBy(4_000)
+        assertEquals(3, sent.size)
+        // Started twice (a lifecycle catch-up): still one repeat.
+        s.start(backgroundScope)
+        advanceTimeBy(4_000)
+        assertEquals(4, sent.size)
+        s.stop()
+        advanceTimeBy(20_000)
+        assertEquals(listOf<Command>(Screen, Screen, Screen, Screen, ScreenOff), sent)
+    }
+
+    @Test
+    fun leaving_watch_sends_screen_off_and_releases() = runTest {
+        val s = session()
+        val player = FakePlayer()
+        s.attach { player }
+        s.start(backgroundScope)
+        runCurrent()
+        frames.emit(delta) // before any keyframe: not for the decoder
+        frames.emit(key)
+        frames.emit(delta)
+        runCurrent()
+        assertEquals(2, player.fed.size)
+        assertArrayEquals(key.copyOfRange(1, key.size), player.fed[0].first)
+        assertTrue(player.fed[0].second)
+        assertFalse(player.fed[1].second)
+
+        s.rendered()
+        assertTrue(s.showing.value)
+
+        s.stop()
+        assertEquals(ScreenOff, sent.last())
+        assertTrue(player.released)
+        assertFalse(s.showing.value)
+
+        // Nothing after leaving: no frames fed, no more asking, one screen_off only.
+        frames.emit(key)
+        advanceTimeBy(20_000)
+        assertEquals(2, player.fed.size)
+        assertEquals(listOf<Command>(Screen, ScreenOff), sent)
+        s.stop()
+        s.detach()
+        assertEquals(1, sent.count { it == ScreenOff })
+    }
+
+    @Test
+    fun background_releases_and_starts_again_at_a_keyframe() = runTest {
+        val s = session()
+        val first = FakePlayer()
+        s.attach { first }
+        s.start(backgroundScope)
+        runCurrent()
+        frames.emit(key)
+        runCurrent()
+        assertEquals(1, first.fed.size)
+
+        // To the background: the lifecycle stops, then the surface goes.
+        s.stop()
+        s.detach()
+        assertTrue(first.released)
+        assertEquals(ScreenOff, sent.last())
+
+        // Back: asks again; the new surface's decoder starts at the next keyframe.
+        val second = FakePlayer()
+        s.start(backgroundScope)
+        runCurrent()
+        assertEquals(Screen, sent.last())
+        frames.emit(key) // no surface yet: dropped
+        runCurrent()
+        s.attach { second }
+        frames.emit(delta)
+        frames.emit(key)
+        runCurrent()
+        assertEquals(1, second.fed.size)
+        assertTrue(second.fed[0].second)
+        assertEquals(1, first.fed.size)
+    }
+
+    @Test
+    fun surface_gone_releases_the_decoder() = runTest {
+        val s = session()
+        val player = FakePlayer()
+        s.attach { player }
+        s.start(backgroundScope)
+        runCurrent()
+        frames.emit(key)
+        runCurrent()
+        s.rendered()
+        s.detach()
+        assertTrue(player.released)
+        assertFalse(s.showing.value)
+        frames.emit(key)
+        runCurrent()
+        assertEquals(1, player.fed.size)
+    }
+
+    @Test
+    fun decoder_behind_waits_for_the_next_keyframe() = runTest {
+        val s = session()
+        val player = FakePlayer()
+        s.attach { player }
+        s.start(backgroundScope)
+        runCurrent()
+        frames.emit(key)
+        runCurrent()
+        player.behind = 9
+        frames.emit(delta)
+        runCurrent()
+        player.behind = 0
+        frames.emit(delta)
+        frames.emit(key)
+        runCurrent()
+        assertEquals(listOf(true, true), player.fed.map { it.second })
+    }
+
+    @Test
+    fun waiting_until_the_first_frame_and_asks_again_when_back_online() = runTest {
+        val online = MutableStateFlow(true)
+        val s = session(online)
+        s.attach { FakePlayer() }
+        assertFalse(s.showing.value)
+        s.rendered() // not watching: ignored
+        assertFalse(s.showing.value)
+        s.start(backgroundScope)
+        runCurrent()
+        assertFalse(s.showing.value)
+        s.rendered()
+        assertTrue(s.showing.value)
+        assertEquals(1, sent.size)
+
+        online.value = false
+        runCurrent()
+        online.value = true
+        runCurrent()
+        assertEquals(listOf<Command>(Screen, Screen), sent)
+        s.stop()
+    }
+}
