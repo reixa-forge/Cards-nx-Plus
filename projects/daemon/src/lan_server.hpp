@@ -437,6 +437,9 @@ private:
                 return;
             }
             const uint32_t ip = a.sin_addr.s_addr;
+            if (inCooldown(ip, now))
+                note("ignored %u.%u.%u.%u (2 s pause after a wrong key)", ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF,
+                     ip >> 24);
             if (inCooldown(ip, now) || !setNonBlocking(fd))
             {
                 ::close(fd); // no bytes sent
@@ -538,6 +541,7 @@ private:
 
     void replyStatus(Conn& c, int code, std::string_view reason, uint64_t now, std::string_view extra = {})
     {
+        note("  -> %d %.40s", code, std::string(reason).c_str());
         reply(c, code, reason, "text/plain; charset=utf-8", reason.data(), reason.size(), now, extra);
     }
 
@@ -598,6 +602,9 @@ private:
         case Parse::Ok: break;
         }
         c.in.erase(0, used);
+        // (the path only: the query carries the pairing key)
+        note("http %.8s %.80s from %u.%u.%u.%u", r.method.c_str(), r.path.c_str(), c.ip & 0xFF, (c.ip >> 8) & 0xFF,
+             (c.ip >> 16) & 0xFF, c.ip >> 24);
         if (r.method != "GET")
             replyStatus(c, 405, "Method Not Allowed", now, "Allow: GET\r\n");
         else if (r.path == "/ws")

@@ -862,7 +862,12 @@ inline void threadFunc(void*) {
                     startAt = t + 5000;
                     continue;
                 }
-                clog("server listening on %u", static_cast<unsigned>(gw.port()));
+                {
+                    const long host = gethostid(); // (libnx: the console's IPv4, network byte order)
+                    const auto a = static_cast<unsigned long>(host);
+                    clog("server listening on %lu.%lu.%lu.%lu:%u", a & 0xFF, (a >> 8) & 0xFF, (a >> 16) & 0xFF,
+                         (a >> 24) & 0xFF, static_cast<unsigned>(gw.port()));
+                }
                 serverKey = cfg.key;
             } else if (cfg.key != serverKey) {
                 clog("pairing key changed");
