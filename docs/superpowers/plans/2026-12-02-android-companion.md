@@ -180,3 +180,23 @@
 - [ ] **Step 1: Tests:** `gate_waits_for_keyframe`, `gate_drops_to_next_keyframe_when_behind`, `leaving_watch_sends_screen_off_and_releases` (fake player + fake connection), `screen_repeats_every_4s`.
 - [ ] **Step 2–4:** red, implement, green.
 - [ ] **Step 5:** Commit — "android: watch the screen".
+
+### Task 10: In-app updates from GitHub (added 2026-12-03, user decision)
+
+The user chose: the app checks the fork's GitHub releases itself, **only when the user taps "Check for updates"** (no background or automatic checks). This is the one allowed exception to "only the Switch" (spec addendum).
+
+**Files:**
+- Modify: `.github/workflows/android.yml` — `versionCode = 1000 + github.run_number`, `versionName = "1.${{ github.run_number }}"` (passed to Gradle via `-PcardsVersionCode=… -PcardsVersionName=…`; local default 1 / "dev"); after the APK upload also upload `CardsNX-companion.version.json` = `{"versionCode":N,"versionName":"1.N","sha256":"<hex of the APK>"}` to `latest` with `--clobber`.
+- Modify: `app/build.gradle.kts` (read the two properties), `AndroidManifest.xml` (`REQUEST_INSTALL_PACKAGES`; a `FileProvider` for `cache/update/`), `tools/check_android_app.py` (allow exactly the base `https://github.com/reixa-forge/homenx/releases/download/latest/` and nothing else; self-test covers it).
+- Create: `app/src/main/java/dev/reixaforge/cardsnx/update/{UpdateChecker.kt,UpdateInstaller.kt}`; Settings row in Task 8's Settings screen (if Task 8 is done; otherwise add a minimal "App" section).
+- Test: `app/src/test/java/dev/reixaforge/cardsnx/update/UpdateCheckerTest.kt` (MockWebServer).
+
+**Interfaces:**
+- `class UpdateChecker(client: OkHttpClient, base: HttpUrl = "https://github.com/reixa-forge/homenx/releases/download/latest/".toHttpUrl(), currentVersionCode: Int)` with `suspend fun check(): UpdateResult` — fetches `CardsNX-companion.version.json` (follows GitHub's redirect), returns `UpToDate`, `Available(versionName, versionCode, sha256)` or `Failed(reason)`; `suspend fun download(a: Available, dest: File, progress: (Float) -> Unit): File` — downloads `CardsNX-companion.apk`, verifies SHA-256 (mismatch → delete + throw).
+- `UpdateInstaller.install(context, apk: File)` — if `canRequestPackageInstalls()` is false, open `ACTION_MANAGE_UNKNOWN_APP_SOURCES` for the package first; then hand the APK to the system installer (`ACTION_VIEW`/`ACTION_INSTALL_PACKAGE` with the FileProvider URI). Android itself refuses an APK signed with another key.
+- Uses the default network (not the Wi-Fi-bound Switch client). No checks except on tap; nothing sent but the two GET requests.
+- UI: Settings → "App" → "Version 1.N" + "Check for updates" → states: Checking…, Up to date, "Update to 1.M" button → progress → system installer; errors as a snackbar.
+
+- [ ] **Step 1: Tests:** `newer_version_is_available`, `same_version_is_up_to_date`, `bad_json_or_http_error_is_failed`, `download_verifies_sha256` (wrong hash → file deleted, error), `follows_redirect`, checker self-test accepts the GitHub base and still rejects any other host.
+- [ ] **Step 2–4:** red push, implement, green push; confirm the release now has `CardsNX-companion.version.json` whose versionCode matches the APK (`aapt dump badging` in CI or the Gradle output).
+- [ ] **Step 5:** Commit — "android: check for updates on GitHub".

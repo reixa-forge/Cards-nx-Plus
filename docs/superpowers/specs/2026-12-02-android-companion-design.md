@@ -149,3 +149,6 @@ the user's Switch on the home network and to nothing else.
 ## Left to the builder
 - Exact library versions (current stable), module split (single `app` module is fine), navigation details,
   animation specs, icon set, string wording (plain English, matching the page's tone).
+
+## Addendum (2026-12-03): app updates
+User decision: the app may contact the fork's GitHub releases (`github.com/reixa-forge/homenx/releases/download/latest/`), and only when the user taps "Check for updates" in Settings. It downloads `CardsNX-companion.version.json` and, if newer, `CardsNX-companion.apk`, verifies its SHA-256 and hands it to Android's installer. No automatic or background checks; nothing else leaves the phone. This is the only exception to "talks to nothing but the Switch".
