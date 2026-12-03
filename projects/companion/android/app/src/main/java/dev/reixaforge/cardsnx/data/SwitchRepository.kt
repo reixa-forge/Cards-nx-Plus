@@ -72,6 +72,9 @@ class SwitchRepository(
     /** Where messages are handled (JSON and base64 work); the caller's scope may be the main thread. */
     private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    /** The repository's scope: it lives as long as the app, for work that must outlive a screen. */
+    val appScope: CoroutineScope get() = scope
+
     private val _state = MutableStateFlow<SwitchState?>(null)
     val state: StateFlow<SwitchState?> = _state.asStateFlow()
 

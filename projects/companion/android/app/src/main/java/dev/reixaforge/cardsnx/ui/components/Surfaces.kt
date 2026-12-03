@@ -57,7 +57,7 @@ fun Modifier.pressScale(source: MutableInteractionSource, pressed: Float = 0.96f
     return graphicsLayer { scaleX = s; scaleY = s }
 }
 
-/** Main action: the violet→teal gradient (the page's `.btn.main`). */
+/** Main action (the page's `.btn.main`): white text on the deep-blue accent. */
 @Composable
 fun AccentButton(
     text: String,
@@ -143,12 +143,12 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** A thin rounded progress bar in the accent gradient; it eases to new values. */
+/** A thin rounded progress bar in the violet→teal glow (no text on it); it eases to new values. */
 @Composable
 fun Meter(fraction: Float, modifier: Modifier = Modifier) {
     val f by animateFloatAsState(fraction.coerceIn(0f, 1f), spring(stiffness = 120f), label = "meter")
     val shape = RoundedCornerShape(3.dp)
     Box(modifier.clip(shape).background(Cards.Panel2)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(f).clip(shape).background(Cards.Accent))
+        Box(Modifier.fillMaxHeight().fillMaxWidth(f).clip(shape).background(Cards.Glow))
     }
 }

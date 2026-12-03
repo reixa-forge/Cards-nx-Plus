@@ -1,0 +1,440 @@
+package dev.reixaforge.cardsnx.ui.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.reixaforge.cardsnx.BuildConfig
+import dev.reixaforge.cardsnx.R
+import dev.reixaforge.cardsnx.connection.LinkState
+import dev.reixaforge.cardsnx.connection.SwitchLink
+import dev.reixaforge.cardsnx.data.SwitchRepository
+import dev.reixaforge.cardsnx.ui.components.CardsSlider
+import dev.reixaforge.cardsnx.ui.components.GroupBox
+import dev.reixaforge.cardsnx.ui.components.GroupRow
+import dev.reixaforge.cardsnx.ui.components.GroupRowSkeleton
+import dev.reixaforge.cardsnx.ui.components.MutedText
+import dev.reixaforge.cardsnx.ui.components.SectionTitle
+import dev.reixaforge.cardsnx.ui.components.cardsSwitchColors
+import dev.reixaforge.cardsnx.ui.components.groupShape
+import dev.reixaforge.cardsnx.ui.components.pressedOverlay
+import dev.reixaforge.cardsnx.ui.components.rememberArriving
+import dev.reixaforge.cardsnx.ui.components.rememberHaptics
+import dev.reixaforge.cardsnx.ui.theme.Cards
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import dev.reixaforge.cardsnx.protocol.Set as SetCmd
+
+/** One of CardsNX's settings the phone can change (the daemon's `kKnobs`), with the page's label. */
+sealed interface Knob {
+    val key: String
+    val label: String
+}
+
+/** A whole number from 0 that names one of [options] (the page's select). */
+data class ChoiceKnob(override val key: String, override val label: String, val options: List<String>) : Knob {
+    val range: IntRange get() = 0..options.lastIndex
+}
+
+/** A whole number in [range] (the page's range slider). */
+data class RangeKnob(override val key: String, override val label: String, val range: IntRange) : Knob
+
+/** On or off. */
+data class ToggleKnob(override val key: String, override val label: String) : Knob
+
+class KnobGroup(val title: String, val knobs: List<Knob>)
+
+/** The page's `KNOBS`, in its groups and order; keys and ranges are the daemon's `kKnobs`. */
+val KnobGroups = listOf(
+    KnobGroup(
+        "Look",
+        listOf(
+            ChoiceKnob("style", "Style", listOf("Default", "Material 3", "Soft", "Snow")),
+            ChoiceKnob("layout", "Layout", listOf("Default", "Halo")),
+            ChoiceKnob("accent", "Highlight colour", listOf("White", "Blue", "Green", "Pink", "Orange", "Purple", "Gold")),
+            ChoiceKnob("glass", "Glass", listOf("Clear", "Frosted", "Dark")),
+            ChoiceKnob("launchStyle", "Launch animation", listOf("Card jump", "Splash screen", "Card zoom", "Card flip", "Dive in", "Off")),
+            RangeKnob("haze", "Background softness", 0..80),
+            ToggleKnob("motion", "Animations"),
+            ToggleKnob("bgMotion", "Moving background"),
+        ),
+    ),
+    KnobGroup("Status bar", listOf(ToggleKnob("clock24", "24-hour clock"), ToggleKnob("showFree", "Free space"), ToggleKnob("showTemp", "Temperature"))),
+    KnobGroup(
+        "Sound",
+        listOf(
+            ToggleKnob("music", "Music"),
+            RangeKnob("musicVolume", "Music volume", 0..100),
+            ToggleKnob("shuffle", "Shuffle"),
+            ToggleKnob("sounds", "Sounds"),
+            RangeKnob("soundVolume", "Sound volume", 0..100),
+        ),
+    ),
+    KnobGroup("Notifications", listOf(ToggleKnob("notificationCards", "Notification cards"))),
+)
+
+object SettingsTags {
+    const val LIST = "settingsList"
+    fun knob(key: String) = "knob-$key"
+}
+
+/** The page's note over the settings. */
+const val SETTINGS_NOTE = "These change CardsNX on your Switch straight away (or the next time HOME opens)."
+
+/** A third-party part of the app and its licence (Settings › Licences). */
+internal class Licence(val name: String, val what: String, val licence: String)
+
+internal val Licences = listOf(
+    Licence("Lexend", "The app's font", "SIL Open Font License 1.1"),
+    Licence("ZXing", "Reads the pairing QR code", "Apache License 2.0"),
+    Licence("OkHttp", "Talks to your Switch", "Apache License 2.0"),
+    Licence("Coil", "Loads game icons and photos", "Apache License 2.0"),
+    Licence("AndroidX and Jetpack Compose", "The app's screens", "Apache License 2.0"),
+    Licence("Kotlin, kotlinx.coroutines, kotlinx.serialization", "The language and its libraries", "Apache License 2.0"),
+)
+
+/** Settings bound to the repository: the last values at once, the Switch's when they come. */
+@Composable
+fun SettingsRoute(
+    repository: SwitchRepository,
+    link: SwitchLink,
+    onRepair: () -> Unit,
+    onForget: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+) {
+    val linkState by link.state.collectAsStateWithLifecycle()
+    val values by repository.settings.collectAsStateWithLifecycle()
+    SettingsScreen(
+        linkState,
+        values,
+        onSet = { key, value -> link.send(SetCmd(key, value)) },
+        onRepair = onRepair,
+        onForget = onForget,
+        modifier = modifier,
+        contentPadding = contentPadding,
+    )
+}
+
+/**
+ * Settings: one row per knob (a menu for named choices, a slider for ranges, a switch for on/off)
+ * sending `set{key,value}` at once; they can be changed while the Switch is online and its values are
+ * known. Then the app's own section: pairing, version, licences.
+ */
+@Composable
+fun SettingsScreen(
+    linkState: LinkState,
+    values: Map<String, JsonPrimitive>,
+    onSet: (String, JsonPrimitive) -> Boolean,
+    onRepair: () -> Unit,
+    onForget: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    version: String = BuildConfig.VERSION_NAME,
+) {
+    val haptics = rememberHaptics()
+    val arriving = rememberArriving(linkState)
+    val enabled = linkState is LinkState.Online && values.isNotEmpty()
+    // What the user set shows at once; the Switch's answer (a new `settings`) replaces it.
+    var shown by remember(values) { mutableStateOf(values) }
+    var forgetting by rememberSaveable { mutableStateOf(false) }
+    var licences by rememberSaveable { mutableStateOf(false) }
+    val set = { key: String, value: JsonPrimitive ->
+        if (onSet(key, value)) {
+            shown = shown + (key to value)
+            haptics.tick()
+        }
+    }
+
+    LazyColumn(
+        modifier.fillMaxSize().testTag(SettingsTags.LIST),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = contentPadding.calculateTopPadding() + 4.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+        ),
+    ) {
+        item(key = "note") {
+            val note = when {
+                values.isEmpty() && !arriving -> "Your Switch's settings show up here once it is online."
+                !enabled && values.isNotEmpty() -> "$SETTINGS_NOTE They can be changed while your Switch is online."
+                else -> SETTINGS_NOTE
+            }
+            MutedText(note)
+        }
+        // Nothing known and nothing coming: only the note, no empty groups.
+        val groups = if (values.isEmpty() && !arriving) emptyList() else KnobGroups
+        for (group in groups) {
+            item(key = "title-" + group.title, contentType = "title") { SectionTitle(group.title) }
+            if (values.isEmpty()) {
+                skeletons(group)
+                continue
+            }
+            group.knobs.forEachIndexed { i, knob ->
+                item(key = knob.key, contentType = when (knob) { is ToggleKnob -> "toggle"; is RangeKnob -> "range"; is ChoiceKnob -> "choice" }) {
+                    val first = i == 0
+                    val last = i == group.knobs.lastIndex
+                    val value = shown[knob.key]
+                    Box(Modifier.alpha(if (enabled) 1f else 0.55f)) {
+                        when (knob) {
+                            is ToggleKnob -> ToggleRow(knob, value?.booleanOrNull ?: false, enabled, first, last) { set(knob.key, JsonPrimitive(it)) }
+                            is RangeKnob -> RangeRow(knob, value?.intOrNull, enabled, first, last) { set(knob.key, JsonPrimitive(it)) }
+                            is ChoiceKnob -> ChoiceRow(knob, value?.intOrNull, enabled, first, last) { set(knob.key, JsonPrimitive(it)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The app itself. (Updates join this group: "Check for updates" goes beside the version.)
+        item(key = "title-app", contentType = "title") { SectionTitle("App") }
+        item(key = "pair") {
+            ActionRow(Icons.Rounded.QrCodeScanner, "Pair another Switch", first = true, last = false) {
+                haptics.tick()
+                onRepair()
+            }
+        }
+        item(key = "forget") {
+            ActionRow(Icons.Rounded.LinkOff, "Forget this Switch", first = false, last = false, tint = Cards.Red) {
+                haptics.tick()
+                forgetting = true
+            }
+        }
+        item(key = "version") {
+            GroupRow(first = false, last = false, dividerStart = 52.dp) {
+                Icon(Icons.Rounded.Info, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(22.dp))
+                Text("Version", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(version, style = MaterialTheme.typography.bodyMedium, color = Cards.Muted)
+            }
+        }
+        item(key = "licences") {
+            ActionRow(Icons.Rounded.Description, "Licences", first = false, last = true) { licences = true }
+        }
+    }
+
+    if (forgetting) {
+        AlertDialog(
+            onDismissRequest = { forgetting = false },
+            containerColor = Cards.Panel2,
+            shape = Cards.CardShape,
+            title = { Text("Forget this Switch?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "This phone stops connecting to it. To connect again, pair it once more (CardsNX → Settings → Internet → Pair a phone on your Switch).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Cards.Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    forgetting = false
+                    onForget()
+                }) { Text("Forget", color = Cards.Red, style = MaterialTheme.typography.labelLarge) }
+            },
+            dismissButton = {
+                TextButton(onClick = { forgetting = false }) { Text("Cancel", color = Cards.Muted, style = MaterialTheme.typography.labelLarge) }
+            },
+        )
+    }
+    if (licences) LicencesDialog(onClose = { licences = false })
+}
+
+private fun LazyListScope.skeletons(group: KnobGroup) {
+    items(group.knobs.size, key = { "skeleton-${group.title}-$it" }, contentType = { "skeleton" }) { i ->
+        GroupRowSkeleton(first = i == 0, last = i == group.knobs.lastIndex)
+    }
+}
+
+@Composable
+private fun ToggleRow(knob: ToggleKnob, on: Boolean, enabled: Boolean, first: Boolean, last: Boolean, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    GroupRow(
+        first,
+        last,
+        Modifier
+            .testTag(SettingsTags.knob(knob.key))
+            .pressedOverlay(source, groupShape(first, last))
+            .toggleable(on, source, indication = null, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 56.dp),
+        dividerStart = 16.dp,
+    ) {
+        Text(knob.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = null, enabled = enabled, colors = cardsSwitchColors())
+    }
+}
+
+@Composable
+private fun RangeRow(knob: RangeKnob, value: Int?, enabled: Boolean, first: Boolean, last: Boolean, onSet: (Int) -> Unit) {
+    var moving by remember { mutableStateOf<Int?>(null) }
+    GroupBox(first, last) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(knob.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text((moving ?: value)?.toString() ?: "–", style = MaterialTheme.typography.bodyMedium, color = Cards.Muted)
+        }
+        CardsSlider(
+            value = value,
+            range = knob.range,
+            onSet = {
+                moving = null
+                onSet(it)
+            },
+            onMove = { moving = it },
+            modifier = Modifier.fillMaxWidth().testTag(SettingsTags.knob(knob.key)).semantics { contentDescription = knob.label },
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun ChoiceRow(knob: ChoiceKnob, value: Int?, enabled: Boolean, first: Boolean, last: Boolean, onSet: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    Box {
+        GroupRow(
+            first,
+            last,
+            Modifier
+                .testTag(SettingsTags.knob(knob.key))
+                .pressedOverlay(source, groupShape(first, last))
+                .clickable(source, indication = null, enabled = enabled, onClickLabel = "Choose ${knob.label}", role = Role.DropdownList) { open = true }
+                .heightIn(min = 56.dp),
+            dividerStart = 16.dp,
+        ) {
+            Text(knob.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                value?.let { knob.options.getOrNull(it) } ?: "–",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Cards.Teal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(20.dp))
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = Cards.Panel2,
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            knob.options.forEachIndexed { i, name ->
+                DropdownMenuItem(
+                    text = { Text(name, style = MaterialTheme.typography.bodyLarge, color = if (i == value) Cards.Teal else Cards.Ink) },
+                    trailingIcon = if (i == value) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = Cards.Teal) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        open = false
+                        if (i != value) onSet(i)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(icon: ImageVector, label: String, first: Boolean, last: Boolean, tint: Color = Cards.Ink, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    GroupRow(
+        first,
+        last,
+        Modifier
+            .pressedOverlay(source, groupShape(first, last))
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp),
+        dividerStart = 52.dp,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (tint == Cards.Ink) Cards.Muted else tint, modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun LicencesDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val ofl = remember(context) {
+        try {
+            context.resources.openRawResource(R.raw.lexend_license).bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            ""
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Cards.Panel2,
+        shape = Cards.CardShape,
+        title = { Text("Licences", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (l in Licences) {
+                    Column {
+                        Text(l.name, style = MaterialTheme.typography.titleSmall)
+                        Text("${l.what} · ${l.licence}", style = MaterialTheme.typography.bodySmall, color = Cards.Muted)
+                    }
+                }
+                if (ofl.isNotEmpty()) {
+                    Text("Lexend's licence", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(ofl, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp), color = Cards.Muted)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text("Done", color = Cards.Teal, style = MaterialTheme.typography.labelLarge) }
+        },
+    )
+}

@@ -84,7 +84,6 @@ import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.ui.components.IconSource
 import dev.reixaforge.cardsnx.ui.components.LocalIconSource
-import dev.reixaforge.cardsnx.ui.components.Skeleton
 import dev.reixaforge.cardsnx.ui.components.PILL_MAX_LINES
 import dev.reixaforge.cardsnx.ui.components.PillChrome
 import dev.reixaforge.cardsnx.ui.components.StatusPill
@@ -97,6 +96,8 @@ import dev.reixaforge.cardsnx.ui.album.PhotoViewer
 import dev.reixaforge.cardsnx.ui.awards.AwardsRoute
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.me.MeRoute
+import dev.reixaforge.cardsnx.ui.remote.RemoteRoute
+import dev.reixaforge.cardsnx.ui.settings.SettingsRoute
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.ui.pairing.PairingScreen
 import dev.reixaforge.cardsnx.ui.pairing.rememberCanScan
@@ -233,8 +234,17 @@ private fun AppShell(vm: AppViewModel) {
                     composable(Tab.Awards.name.lowercase()) {
                         AwardsRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
                     }
-                    for (spec in Tabs.filter { it.tab == Tab.Remote || it.tab == Tab.Settings }) {
-                        composable(spec.route) { ComingSoon(spec.label, contentPadding) }
+                    composable(Tab.Remote.name.lowercase()) {
+                        RemoteRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
+                    }
+                    composable(Tab.Settings.name.lowercase()) {
+                        SettingsRoute(
+                            repository = vm.repository,
+                            link = vm.connectionLink,
+                            onRepair = { repairing = true },
+                            onForget = vm::forget,
+                            contentPadding = contentPadding,
+                        )
                     }
                 }
             }
@@ -258,6 +268,7 @@ private fun AppShell(vm: AppViewModel) {
 
             PhotoViewer(
                 album = vm.repository.album,
+                work = vm.repository.appScope,
                 viewing = viewing,
                 onPage = { key -> if (viewing != null) viewing = key },
                 onClose = { viewing = null },
@@ -414,27 +425,6 @@ internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelec
                     unselectedTextColor = Cards.Muted,
                 ),
             )
-        }
-    }
-}
-
-/** Until a tab's screen arrives: its shape in skeletons, so the switch between tabs stays calm. */
-@Composable
-private fun ComingSoon(label: String, contentPadding: PaddingValues) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 4.dp, bottom = contentPadding.calculateBottomPadding()),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Skeleton(Modifier.fillMaxWidth().heightIn(min = 120.dp), Cards.CardShape)
-        Text(
-            "$label is on its way in the next version.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Cards.Muted,
-            modifier = Modifier.padding(horizontal = 2.dp),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Skeleton(Modifier.weight(1f).heightIn(min = 90.dp), RoundedCornerShape(20.dp))
-            Skeleton(Modifier.weight(1f).heightIn(min = 90.dp), RoundedCornerShape(20.dp))
         }
     }
 }

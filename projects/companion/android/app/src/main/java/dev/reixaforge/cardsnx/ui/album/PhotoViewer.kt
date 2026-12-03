@@ -97,6 +97,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,13 +122,14 @@ internal fun viewerTitle(p: Photo): String =
  * The photo viewer, over the whole app: the picture flies in from its tile, then swipe between
  * photos, pinch or double-tap to zoom, tap to hide the bars, drag down (or back) to close. Save puts
  * it in the phone's gallery (Pictures/CardsNX), Share hands it to another app, Delete removes it from
- * this phone. [onPage] follows the photo on screen, so the grid can keep its tile in sight; a photo
+ * this phone (a save under way finishes in [work], the app's scope, even if the viewer closes). [onPage] follows the photo on screen, so the grid can keep its tile in sight; a photo
  * shown counts as seen.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SharedTransitionScope.PhotoViewer(
     album: AlbumStore,
+    work: CoroutineScope,
     viewing: String?,
     onPage: (String) -> Unit,
     onClose: () -> Unit,
@@ -146,7 +148,7 @@ fun SharedTransitionScope.PhotoViewer(
         enter = fadeIn(tween(220)),
         exit = fadeOut(tween(220, delayMillis = 40)),
     ) {
-        ViewerBody(album, shown, last, this, onPage, onClose, onToast)
+        ViewerBody(album, work, shown, last, this, onPage, onClose, onToast)
     }
 }
 
@@ -154,6 +156,7 @@ fun SharedTransitionScope.PhotoViewer(
 @Composable
 private fun SharedTransitionScope.ViewerBody(
     album: AlbumStore,
+    work: CoroutineScope,
     photos: List<Photo>,
     startKey: String?,
     visibility: AnimatedVisibilityScope,
@@ -165,7 +168,7 @@ private fun SharedTransitionScope.ViewerBody(
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val saver = rememberPhotoSaver(album, onToast)
+    val saver = rememberPhotoSaver(album, work, onToast)
 
     val start = remember { photos.indexOfFirst { it.key == startKey }.coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = start) { photos.size }

@@ -47,8 +47,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 enum class SaveResult { Saved, AlreadySaved, NeedsPermission, Failed }
 
@@ -187,12 +187,14 @@ fun startShare(context: Context, uri: Uri): Boolean = try {
  * Saves photos to the gallery for the album and the viewer: asks for storage first on Android 8–9
  * (the photos waiting for the answer survive a configuration change), marks what went in as saved,
  * and tells the user. If storage was refused for good, [BlockedDialog] offers the app's settings.
+ * The saving itself runs in [work] (an app-lifetime scope), the toast and haptic in [scope] (the screen's).
  */
 @Stable
 class PhotoSaver internal constructor(
     private val context: Context,
     private val album: AlbumStore,
     private val scope: CoroutineScope,
+    private val work: CoroutineScope,
     private val haptics: Haptics,
     private val toast: (String) -> Unit,
     private val pending: MutableState<String>,
@@ -233,19 +235,30 @@ class PhotoSaver internal constructor(
     private fun run(photos: List<Photo>) {
         if (photos.isEmpty()) return
         busy = true
-        scope.launch {
-            val results = withContext(Dispatchers.IO) { photos.map { it to savePhoto(context, it) } }
-            busy = false
+        // The copy and its record belong to the app ([work]): they finish even if this screen goes
+        // mid-save. Only what the user sees and feels (busy, toast, haptic) belongs to the screen.
+        val app = context.applicationContext
+        val saving = work.async(Dispatchers.IO) {
+            val results = photos.map { it to savePhoto(app, it) }
             val ok = results.filter { it.second == SaveResult.Saved || it.second == SaveResult.AlreadySaved }
             if (ok.isNotEmpty()) album.markSaved(ok.map { it.first.key })
-            val failed = results.size - ok.size
+            results
+        }
+        scope.launch {
+            val results = try {
+                saving.await()
+            } finally {
+                busy = false
+            }
+            val ok = results.count { it.second == SaveResult.Saved || it.second == SaveResult.AlreadySaved }
+            val failed = results.size - ok
             when {
                 results.size == 1 && results[0].second == SaveResult.Saved -> toast("Saved to Pictures/$SAVE_FOLDER")
                 results.size == 1 && results[0].second == SaveResult.AlreadySaved -> toast("Already in Pictures/$SAVE_FOLDER")
                 results.size == 1 -> toast("Couldn't save the picture")
-                failed == 0 -> toast("Saved ${ok.size} to Pictures/$SAVE_FOLDER")
-                ok.isEmpty() -> toast("Couldn't save the pictures")
-                else -> toast("Saved ${ok.size} to Pictures/$SAVE_FOLDER, $failed couldn't be saved")
+                failed == 0 -> toast("Saved $ok to Pictures/$SAVE_FOLDER")
+                ok == 0 -> toast("Couldn't save the pictures")
+                else -> toast("Saved $ok to Pictures/$SAVE_FOLDER, $failed couldn't be saved")
             }
             if (failed == 0) haptics.confirm() else haptics.reject()
         }
@@ -255,17 +268,20 @@ class PhotoSaver internal constructor(
 private const val NO_STORAGE_TEXT = "Saving needs permission to store pictures"
 private const val STORAGE_BLOCKED_TEXT = "Storage isn't allowed. Allow it for CardsNX in Settings, then save again."
 
-/** The saver for [album]; its toasts go to [onToast]. */
+/**
+ * The saver for [album]; its toasts go to [onToast]. [work] outlives the screen (the repository's
+ * scope), so a save that is under way still lands in the gallery and is marked saved if the user leaves.
+ */
 @Composable
-fun rememberPhotoSaver(album: AlbumStore, onToast: (String) -> Unit): PhotoSaver {
+fun rememberPhotoSaver(album: AlbumStore, work: CoroutineScope, onToast: (String) -> Unit): PhotoSaver {
     val context = LocalContext.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val toast by rememberUpdatedState(onToast)
     val pending = rememberSaveable { mutableStateOf("") }
     val blocked = rememberSaveable { mutableStateOf(false) }
-    val saver = remember(album, context, haptics, scope) {
-        PhotoSaver(context, album, scope, haptics, { toast(it) }, pending, blocked)
+    val saver = remember(album, context, haptics, scope, work) {
+        PhotoSaver(context, album, scope, work, haptics, { toast(it) }, pending, blocked)
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> saver.answered(granted) }
     saver.askPermission = { launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }

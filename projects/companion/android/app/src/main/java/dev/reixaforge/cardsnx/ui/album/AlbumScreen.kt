@@ -132,7 +132,7 @@ fun AlbumRoute(
     val linkState by link.state.collectAsStateWithLifecycle()
     val photos by album.photos.collectAsStateWithLifecycle()
     val fresh by album.fresh.collectAsStateWithLifecycle()
-    val saver = rememberPhotoSaver(album, onToast)
+    val saver = rememberPhotoSaver(album, repository.appScope, onToast)
     AlbumScreen(
         linkState,
         photos,

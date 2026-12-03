@@ -22,10 +22,19 @@ object Cards {
     val Green = Color(0xFF4ADE80)
     val Red = Color(0xFFFF6B7A)
     val Amber = Color(0xFFFFD25C)
-    /** Text on the teal/violet gradient. */
-    val OnAccent = Color(0xFF050816)
 
-    val Accent = Brush.horizontalGradient(listOf(Violet, Teal))
+    /** The deep blues behind text: main buttons, a pressed pad button (white text, WCAG AA on both). */
+    val AccentStart = Color(0xFF4F46E5)
+    val AccentEnd = Color(0xFF2563EB)
+    /** Text on [Accent], [AccentStart] and [AccentEnd]. */
+    val OnAccent = Color(0xFFFFFFFF)
+    /** Text on [Red] (as Material's onError). */
+    val OnRed = Color(0xFF070B1D)
+
+    /** Fills that carry text (indigo → blue). */
+    val Accent = Brush.horizontalGradient(listOf(AccentStart, AccentEnd))
+    /** The page's violet → teal, only for fills without text: meters, the stick's knob. */
+    val Glow = Brush.horizontalGradient(listOf(Violet, Teal))
     val CardFill = Brush.verticalGradient(listOf(Panel2, Panel))
 
     val CardShape = RoundedCornerShape(26.dp)
@@ -33,12 +42,23 @@ object Cards {
     val FieldShape = RoundedCornerShape(16.dp)
 }
 
-private val Scheme = darkColorScheme(
-    primary = Cards.Teal,
+/**
+ * Every text colour drawn on a filled colour of the theme, as (text, fill); each pair must reach a
+ * WCAG AA contrast of at least 4.5:1 (checked by ThemeContrastTest). The [Cards.Accent] gradient
+ * runs between its two ends, so both ends are listed (the test also checks the stops in between).
+ */
+internal val TextOnFills: List<Pair<Color, Color>> = listOf(
+    Cards.OnAccent to Cards.AccentStart,
+    Cards.OnAccent to Cards.AccentEnd,
+    Cards.OnRed to Cards.Red,
+)
+
+internal val Scheme = darkColorScheme(
+    primary = Cards.AccentStart,
     onPrimary = Cards.OnAccent,
     primaryContainer = Cards.Panel2,
     onPrimaryContainer = Cards.Ink,
-    secondary = Cards.Violet,
+    secondary = Cards.AccentEnd,
     onSecondary = Cards.OnAccent,
     secondaryContainer = Color(0xFF1F2A55),
     onSecondaryContainer = Cards.Ink,
@@ -58,7 +78,7 @@ private val Scheme = darkColorScheme(
     outline = Color(0x33FFFFFF),
     outlineVariant = Cards.Line,
     error = Cards.Red,
-    onError = Cards.OnAccent,
+    onError = Cards.OnRed,
     scrim = Color(0xFF04060F),
 )
 
