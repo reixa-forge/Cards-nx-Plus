@@ -196,15 +196,25 @@ class H264Player(
         }
     }
 
-    /** A hardware decoder that does low latency if there is one (API 30+), else any for the stream. */
+    /**
+     * A hardware decoder that does low latency if there is one (API 30+), else the first decoder
+     * for the stream (the list puts hardware ones first). Never a software one picked only for its
+     * low latency over a hardware one.
+     */
     private fun createDecoder(): MediaCodec? {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         val base = MediaFormat.createVideoFormat(MIME, VIDEO_WIDTH, VIDEO_HEIGHT)
         var name: String? = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val lowLatency = MediaFormat.createVideoFormat(MIME, VIDEO_WIDTH, VIDEO_HEIGHT)
-            lowLatency.setFeatureEnabled(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency, true)
-            name = list.findDecoderForFormat(lowLatency)
+            name = list.codecInfos.firstOrNull { info ->
+                !info.isEncoder && info.isHardwareAccelerated && info.supportedTypes.any { it.equals(MIME, ignoreCase = true) } &&
+                    try {
+                        val caps = info.getCapabilitiesForType(MIME)
+                        caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) && caps.isFormatSupported(base)
+                    } catch (e: Exception) {
+                        false
+                    }
+            }?.name
         }
         if (name == null) name = list.findDecoderForFormat(base)
         return try {
