@@ -183,19 +183,24 @@ class FrameGateTest {
         assertTrue("dropped $dropped", dropped > 0)
     }
 
+    /** What a simulated decoder run did: the frames the gate dropped, and the most it was behind. */
+    private class DecoderRun(val dropped: List<Int>, val maxBehind: Int, val maxInside: Int = 0)
+
     /**
-     * A decoder that keeps 9 frames for reordering (a frame comes out once 10 are in) and gives out
-     * everything it holds when an IDR comes in, then refills. From [stallAt] on it gives out nothing.
-     * Returns the frame indices the gate dropped.
+     * A decoder that keeps [hold] frames for reordering (a frame comes out once one more is in) and
+     * gives out everything it holds when an IDR comes in, then refills. From [stallAt] on it gives
+     * out nothing.
      */
-    private fun runFlushingDecoder(frames: Int, gop: Int, stallAt: Int = Int.MAX_VALUE): List<Int> {
+    private fun runFlushingDecoder(frames: Int, gop: Int, hold: Int = 9, stallAt: Int = Int.MAX_VALUE): DecoderRun {
         val gate = FrameGate()
         val lag = DecoderLag()
         val inside = ArrayDeque<Long>()
         val dropped = ArrayList<Int>()
+        var maxBehind = 0
         var pts = 0L
         for (i in 0 until frames) {
             val isKey = i % gop == 0
+            maxBehind = maxOf(maxBehind, lag.behind)
             val au = gate.accept(frame(isKey, if (isKey) idr else slice), lag.behind)
             if (au == null) {
                 dropped += i
@@ -205,28 +210,84 @@ class FrameGateTest {
                 if (i < stallAt) {
                     if (isKey) {
                         while (inside.size > 1) lag.output(inside.removeFirst()) // (the flush; the IDR stays)
-                    } else if (inside.size >= 10) {
+                    } else if (inside.size >= hold + 1) {
                         lag.output(inside.removeFirst())
                     }
                 }
             }
             pts += 33_333
         }
-        return dropped
+        return DecoderRun(dropped, maxBehind)
+    }
+
+    /**
+     * A decoder that keeps [hold] decoded frames and decodes [rate] frames per frame that arrives:
+     * frames not decoded yet wait inside it. Decoding an IDR gives out every decoded frame it holds.
+     */
+    private fun runSlowDecoder(frames: Int, gop: Int, hold: Int, rate: Double): DecoderRun {
+        val gate = FrameGate()
+        val lag = DecoderLag()
+        val undecoded = ArrayDeque<Pair<Long, Boolean>>()
+        val decoded = ArrayDeque<Long>()
+        val dropped = ArrayList<Int>()
+        var maxBehind = 0
+        var maxInside = 0
+        var credit = 0.0
+        var pts = 0L
+        for (i in 0 until frames) {
+            val isKey = i % gop == 0
+            maxBehind = maxOf(maxBehind, lag.behind)
+            if (gate.accept(frame(isKey, if (isKey) idr else slice), lag.behind) == null) {
+                dropped += i
+            } else {
+                lag.input(pts, isKey)
+                undecoded.addLast(pts to isKey)
+            }
+            credit += rate
+            while (credit >= 1.0 && undecoded.isNotEmpty()) {
+                credit -= 1.0
+                val (p, key) = undecoded.removeFirst()
+                if (key) while (decoded.isNotEmpty()) lag.output(decoded.removeFirst())
+                decoded.addLast(p)
+                while (decoded.size > hold) lag.output(decoded.removeFirst())
+            }
+            if (undecoded.isEmpty()) credit = minOf(credit, 1.0)
+            maxInside = maxOf(maxInside, undecoded.size + decoded.size)
+            pts += 33_333
+        }
+        return DecoderRun(dropped, maxBehind, maxInside)
     }
 
     @Test
     fun decoder_flushing_at_each_idr_is_not_behind() {
-        assertEquals(emptyList<Int>(), runFlushingDecoder(frames = 600, gop = 60))
+        for (hold in listOf(9, 10)) {
+            val run = runFlushingDecoder(frames = 600, gop = 60, hold = hold)
+            assertEquals("hold $hold", emptyList<Int>(), run.dropped)
+            assertTrue("hold $hold: behind ${run.maxBehind}", run.maxBehind <= 1)
+        }
     }
 
     @Test
     fun decoder_that_stalls_is_still_behind() {
         // Mid-GOP, with the hold learned (9): behind once more than 9 + 8 are inside.
-        val mid = runFlushingDecoder(frames = 300, gop = 60, stallAt = 200)
+        val mid = runFlushingDecoder(frames = 300, gop = 60, stallAt = 200).dropped
         assertTrue("dropped $mid", mid.isNotEmpty() && mid.first() in 200..215)
-        // Right at an IDR, before the hold is learned again (taken as 16): still caught.
-        val atKey = runFlushingDecoder(frames = 300, gop = 60, stallAt = 240)
+        // Right at an IDR, before the hold is learned again (the baseline stands in): still caught.
+        val atKey = runFlushingDecoder(frames = 300, gop = 60, stallAt = 240).dropped
         assertTrue("dropped $atKey", atKey.isNotEmpty() && atKey.first() in 240..270)
+    }
+
+    @Test
+    fun decoder_slowly_falling_behind_is_caught() {
+        // Holds 9, decodes at 0.97x the frame rate: the backlog grows by 0.03 frames per frame and
+        // an IDR's flush doesn't clear it. Each hold learned again is capped at the first (9), so the
+        // backlog shows as behind and the gate catches up at a keyframe.
+        val run = runSlowDecoder(frames = 1200, gop = 60, hold = 9, rate = 0.97)
+        assertTrue("dropped ${run.dropped.take(3)}", run.dropped.isNotEmpty() && run.dropped.first() <= 330)
+        assertTrue("inside at most ${run.maxInside}", run.maxInside <= 9 + 8 + 3)
+        // Keeping up at full speed, the same decoder drops nothing.
+        val keepsUp = runSlowDecoder(frames = 1200, gop = 60, hold = 9, rate = 1.0)
+        assertEquals(emptyList<Int>(), keepsUp.dropped)
+        assertTrue(keepsUp.maxBehind <= 1)
     }
 }
