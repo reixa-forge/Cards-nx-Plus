@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <netinet/in.h>
 #include <set>
 #include <string>
@@ -154,6 +155,17 @@ static std::string pattern(size_t n)
     return s;
 }
 
+static bool exists(const std::string& p)
+{
+    struct stat st{};
+    return ::stat(p.c_str(), &st) == 0;
+}
+static bool isDirP(const std::string& p)
+{
+    struct stat st{};
+    return ::stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 static void writeFile(const std::string& p, const std::string& data) { std::ofstream(p, std::ios::binary) << data; }
 
 static void pathTests()
@@ -188,6 +200,12 @@ static void pathTests()
     CHECK(fsPath("/" + std::string(kMaxFsPath - 1, 'a')));
     CHECK(!fsPath("/" + std::string(kMaxFsPath, 'a')));
 
+    CHECK(fsName("a%20b") == std::optional<std::string>("a b"));
+    CHECK(!fsName("") && !fsName("..") && !fsName(".") && !fsName("a/b") && !fsName("a%2Fb") && !fsName("a%5Cb") && !fsName("a:b"));
+    CHECK(fsProtected("/") && fsProtected(""));
+    CHECK(fsProtected("/atmosphere") && fsProtected("/Atmosphere/contents/x") && fsProtected("/bootloader/hekate_ipl.ini"));
+    CHECK(fsProtected("/Nintendo/Contents") && fsProtected("/emummc") && fsProtected("/payload.bin") && fsProtected("/HBMENU.NRO"));
+    CHECK(!fsProtected("/switch") && !fsProtected("/switch/payload.bin") && !fsProtected("/atmosphere2") && !fsProtected("/config/x"));
     CHECK(baseName("/a/b.txt") == "b.txt");
     CHECK(baseName("/") == "");
 
@@ -386,6 +404,139 @@ int main()
         CHECK(status(d.rx) == 200 && body(d.rx).size() < 8u * 1024 * 1024);
         CHECK(!h.s.streaming());
         ::unlink((root + "/shrink.bin").c_str());
+    }
+    { // changes: upload (no overwrite, part file, protected folders), mkdir, rename, delete
+        CHECK(::mkdir((root + "/atmosphere").c_str(), 0700) == 0);
+        writeFile(root + "/atmosphere/x.ini", "keep");
+        writeFile(root + "/payload.bin", "keep");
+        H h;
+        CHECK(h.s.start(cfg));
+        auto send = [&](const std::string& method, const std::string& target, const std::string& body = "",
+                        const std::string& extra = "") {
+            Client c(h.s.port());
+            c.send(method + " " + target + " HTTP/1.1\r\nHost: sw\r\n" + extra +
+                   (method == "PUT" ? "Content-Length: " + std::to_string(body.size()) + "\r\n" : "") + "\r\n" + body);
+            CHECK(pumpUntil(h, [&] { c.poll(); return c.eof; }));
+            return c.rx;
+        };
+        auto slurp = [](const std::string& p) {
+            std::ifstream f(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        };
+        // upload
+        CHECK(status(send("PUT", "/fs/file?" + q("/switch/new%20file.txt"), "fresh")) == 201);
+        CHECK(slurp(root + "/switch/new file.txt") == "fresh");
+        CHECK(!exists(root + "/switch/.new file.txt.cardsnx-part"));
+        CHECK(status(send("PUT", "/fs/file?" + q("/switch/new%20file.txt"), "again")) == 409); // never replaced
+        CHECK(slurp(root + "/switch/new file.txt") == "fresh");
+        CHECK(status(send("PUT", "/fs/file?" + q("/switch/empty"), "")) == 201);
+        CHECK(status(send("PUT", "/fs/file?" + q("/nope/x"), "x")) == 404);
+        CHECK(status(send("PUT", "/fs/file?" + q("/atmosphere/evil.ini"), "x")) == 403);
+        CHECK(status(send("PUT", "/fs/file?" + q("/ATMOSPHERE/evil.ini"), "x")) == 403);
+        CHECK(status(send("PUT", "/fs/file?" + q("/payload.bin"), "x")) == 403);
+        CHECK(status(send("PUT", "/fs/file?" + q("/../evil"), "x")) == 400);
+        CHECK(status(send("PUT", "/fs/file?key=wrong&path=/x", "x")) == 403);
+        g_now += 2001;
+        { // no length
+            Client c(h.s.port());
+            c.send("PUT /fs/file?" + q("/switch/nolen") + " HTTP/1.1\r\nHost: sw\r\n\r\n");
+            CHECK(pumpUntil(h, [&] { c.poll(); return c.eof; }));
+            CHECK(status(c.rx) == 411);
+        }
+        CHECK(status(send("PUT", "/fs/file?" + q("/switch/huge"), "", "")) == 201); // (a 0-byte one)
+        { // too big for FAT32: refused before anything is written
+            Client c(h.s.port());
+            c.send("PUT /fs/file?" + q("/switch/toobig") + " HTTP/1.1\r\nHost: sw\r\nContent-Length: 4294967296\r\n\r\n");
+            CHECK(pumpUntil(h, [&] { c.poll(); return c.eof; }));
+            CHECK(status(c.rx) == 413 && !exists(root + "/switch/toobig"));
+        }
+        { // a big upload in pieces, while listings still answer; memory stays small
+            const std::string big2 = pattern(3 * 1024 * 1024 + 7);
+            const size_t before = g_outstanding;
+            g_peak = g_outstanding;
+            Client c(h.s.port());
+            c.send("PUT /fs/file?" + q("/switch/up.bin") + " HTTP/1.1\r\nHost: sw\r\nContent-Length: " +
+                   std::to_string(big2.size()) + "\r\n\r\n");
+            size_t off = 0;
+            bool listed = false;
+            while (off < big2.size())
+            {
+                const size_t n = std::min<size_t>(100000, big2.size() - off);
+                c.send(big2.substr(off, n));
+                off += n;
+                h.pump();
+                if (!listed && h.s.streaming())
+                {
+                    CHECK(status(request(h, "/fs/list?" + q("/"))) == 200);
+                    CHECK(status(request(h, "/fs/file?" + q("/a%20b.txt"))) == 503); // one transfer
+                    CHECK(status(send("POST", "/fs/delete?" + q("/switch/empty"))) == 503);
+                    CHECK(!exists(root + "/switch/up.bin")); // not there until complete
+                    listed = true;
+                }
+            }
+            CHECK(listed);
+            CHECK(pumpUntil(h, [&] { c.poll(); return c.eof; }));
+            CHECK(status(c.rx) == 201);
+            CHECK(slurp(root + "/switch/up.bin") == big2);
+            CHECK(g_peak - before < 256 * 1024);
+        }
+        { // cut half way: nothing stays
+            {
+                Client c(h.s.port());
+                c.send("PUT /fs/file?" + q("/switch/cut.bin") + " HTTP/1.1\r\nHost: sw\r\nContent-Length: 1000000\r\n\r\n" +
+                       std::string(1000, 'x'));
+                CHECK(pumpUntil(h, [&] { return h.s.streaming(); }));
+            }
+            CHECK(pumpUntil(h, [&] { return !h.s.streaming(); }));
+            CHECK(!exists(root + "/switch/cut.bin") && !exists(root + "/switch/.cut.bin.cardsnx-part"));
+        }
+        { // silent for 30 s: dropped, nothing stays
+            Client c(h.s.port());
+            c.send("PUT /fs/file?" + q("/switch/slow.bin") + " HTTP/1.1\r\nHost: sw\r\nContent-Length: 10\r\n\r\nabc");
+            CHECK(pumpUntil(h, [&] { return h.s.streaming(); }));
+            g_now += kStallMs;
+            CHECK(pumpUntil(h, [&] { return !h.s.streaming(); }));
+            CHECK(!exists(root + "/switch/slow.bin") && !exists(root + "/switch/.slow.bin.cardsnx-part"));
+        }
+        // mkdir
+        CHECK(status(send("POST", "/fs/mkdir?" + q("/switch/dir"))) == 201);
+        CHECK(isDirP(root + "/switch/dir"));
+        CHECK(status(send("POST", "/fs/mkdir?" + q("/switch/dir"))) == 409);
+        CHECK(status(send("POST", "/fs/mkdir?" + q("/nope/dir"))) == 404);
+        CHECK(status(send("POST", "/fs/mkdir?" + q("/atmosphere/dir"))) == 403);
+        // rename (in its folder; the new name is one segment)
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch/up.bin") + "&to=moved%20here.bin")) == 200);
+        CHECK(exists(root + "/switch/moved here.bin") && !exists(root + "/switch/up.bin"));
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch/moved%20here.bin") + "&to=..")) == 400);
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch/moved%20here.bin") + "&to=a%2Fb")) == 400);
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch/moved%20here.bin") + "&to=")) == 400);
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch/moved%20here.bin") + "&to=new%20file.txt")) == 409);
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch/nope") + "&to=x")) == 404);
+        CHECK(status(send("POST", "/fs/rename?" + q("/atmosphere") + "&to=x")) == 403);
+        CHECK(status(send("POST", "/fs/rename?" + q("/switch") + "&to=atmosphere")) == 403);
+        CHECK(status(send("POST", "/fs/rename?" + q("/") + "&to=x")) == 403);
+        // delete: a file, a whole folder; never protected ones or the card
+        writeFile(root + "/switch/dir/a", "1");
+        CHECK(::mkdir((root + "/switch/dir/sub").c_str(), 0700) == 0);
+        writeFile(root + "/switch/dir/sub/b", "2");
+        CHECK(status(send("POST", "/fs/delete?" + q("/switch/moved%20here.bin"))) == 200);
+        CHECK(!exists(root + "/switch/moved here.bin"));
+        const std::string del = send("POST", "/fs/delete?" + q("/switch/dir"));
+        CHECK(status(del) == 200 && body(del) == "{\"deleted\":4}");
+        CHECK(!exists(root + "/switch/dir"));
+        CHECK(status(send("POST", "/fs/delete?" + q("/switch/dir"))) == 404);
+        CHECK(status(send("POST", "/fs/delete?" + q("/atmosphere/x.ini"))) == 403);
+        CHECK(status(send("POST", "/fs/delete?" + q("/Atmosphere"))) == 403);
+        CHECK(status(send("POST", "/fs/delete?" + q("/payload.bin"))) == 403);
+        CHECK(status(send("POST", "/fs/delete?" + q("/"))) == 403);
+        CHECK(status(send("POST", "/fs/delete?" + q("/.."))) == 400);
+        CHECK(slurp(root + "/atmosphere/x.ini") == "keep" && slurp(root + "/payload.bin") == "keep");
+        // other methods still refused elsewhere
+        CHECK(status(send("POST", "/fs/list?" + q("/"))) == 405);
+        CHECK(status(send("DELETE", "/fs/file?" + q("/switch/new%20file.txt"))) == 405);
+        for (const char* f : {"/switch/new file.txt", "/switch/empty", "/switch/huge", "/atmosphere/x.ini", "/payload.bin"})
+            ::unlink((root + f).c_str());
+        ::rmdir((root + "/atmosphere").c_str());
     }
     { // stop_mid_download releases everything
         H h;

@@ -73,6 +73,39 @@ inline std::optional<std::string> fsPath(std::string_view encoded)
     return p;
 }
 
+// A new name for something in a folder (rename's `to`, percent-encoded): one segment, the same
+// rules as a path's. nullopt if it isn't one.
+inline std::optional<std::string> fsName(std::string_view encoded)
+{
+    auto decoded = percentDecode(encoded);
+    if (!decoded || decoded->empty() || decoded->find('/') != std::string::npos) return std::nullopt;
+    auto p = fsPath("/" + *decoded);
+    if (!p) return std::nullopt;
+    return p->substr(1);
+}
+
+// What the phone may never change (upload into, rename, delete, make a folder in): the card
+// itself, the CFW's and the console's own folders, and the files the boot chain reads at the top.
+// Reading and downloading them stays allowed.
+inline bool fsProtected(std::string_view path)
+{
+    if (path.empty() || path == "/") return true;
+    std::string_view top = path.substr(1, path.find('/', 1) == std::string_view::npos ? std::string_view::npos : path.find('/', 1) - 1);
+    std::string low(top);
+    for (char& c : low)
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    for (const char* dir : {"atmosphere", "bootloader", "nintendo", "emummc", "sept", "exosphere"})
+        if (low == dir) return true;
+    if (path.find('/', 1) == std::string_view::npos) // a file right at the top
+        for (const char* f : {"hbmenu.nro", "payload.bin", "boot.dat", "boot.ini", "exosphere.ini", "reboot_payload.bin"})
+            if (low == f) return true;
+    return false;
+}
+
+// The largest file FAT32 holds (exFAT cards hold more, but an upload this big over Wi-Fi is not
+// what this is for).
+inline constexpr uint64_t kMaxUpload = 0xFFFFFFFFull;
+
 // The last segment of a checked path ("" for "/").
 inline std::string_view baseName(std::string_view path)
 {

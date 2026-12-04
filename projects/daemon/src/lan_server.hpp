@@ -225,6 +225,7 @@ public:
             if (c.dead) continue;
             if (c.state == State::Http && now - c.since >= kHttpRequestMs) hardClose(c, "no request");
             else if (c.pending() > 0 && now - c.lastProgress >= kStallMs) hardClose(c, "send stalled 30 s");
+            else if (c.state == State::Upload && now - c.lastInbound >= kStallMs) hardClose(c, "upload stalled 30 s");
             else if (c.state == State::Closing && c.deadline && now >= c.deadline) hardClose(c, "close timed out");
         }
         std::erase_if(conns_, [](const Conn& c) { return c.dead; });
@@ -276,7 +277,7 @@ public:
     bool streaming() const
     {
         for (const Conn& c : conns_)
-            if (!c.dead && c.isStream && (c.srcLeft > 0 || c.pending() > 0)) return true;
+            if (!c.dead && c.isStream && (c.srcLeft > 0 || c.pending() > 0 || c.state == State::Upload)) return true;
         return false;
     }
 
@@ -288,7 +289,7 @@ public:
     }
 
 private:
-    enum class State { Http, Phone, Closing };
+    enum class State { Http, Phone, Closing, Upload };
 
     struct Conn
     {
@@ -298,6 +299,9 @@ private:
         bool isStream = false; // a file download: holds the download slot, not the HTTP slot
         int src = -1;          // download: the file, until its last byte is read
         uint64_t srcLeft = 0;  // download: bytes still to read from src
+        int dst = -1;          // upload: the part file being written
+        uint64_t dstLeft = 0;  // upload: body bytes still to come
+        Bytes part, target;    // upload: the part file's path and the file's own
         int id = 0;
         uint32_t ip = 0;
         bool dead = false;
@@ -495,6 +499,8 @@ private:
     {
         if (c.isPhone && !c.dead) note("phone %d dropped: %s (errno %d, pending %zu)", c.id, why, errno, c.pending());
         if (c.isStream && !c.dead && c.srcLeft > 0) note("download cut: %s (%llu bytes not sent)", why, (unsigned long long)c.srcLeft);
+        if (c.isStream && !c.dead && c.state == State::Upload)
+            note("upload cut: %s (%llu bytes not received)", why, (unsigned long long)c.dstLeft);
         closeSrc(c);
         if (c.fd >= 0) ::close(c.fd);
         c.fd = -1;
@@ -519,6 +525,12 @@ private:
     {
         if (c.src >= 0) ::close(c.src);
         c.src = -1;
+        if (c.dst >= 0) // an upload that didn't finish: its part file goes
+        {
+            ::close(c.dst);
+            c.dst = -1;
+            if (!c.part.empty()) ::unlink(c.part.c_str());
+        }
     }
 
     // The next piece of a download into c.cur (whose buffer is reused). False if the file
@@ -653,6 +665,13 @@ private:
                 return;
             }
             if (c.state == State::Closing) continue; // drained and discarded
+            if (c.state == State::Upload)
+            {
+                c.lastInbound = now;
+                uploadBytes(c, rbuf_.data(), (size_t)n, now);
+                if ((size_t)n < rbuf_.size()) return;
+                continue;
+            }
             c.in.append(rbuf_.data(), (size_t)n);
             if (c.state == State::Http) handleHttp(c, in, joined, now);
             else
@@ -680,7 +699,11 @@ private:
         // (the path only: the query carries the pairing key)
         note("http %.8s %.80s from %u.%u.%u.%u", r.method.c_str(), r.path.c_str(), c.ip & 0xFF, (c.ip >> 8) & 0xFF,
              (c.ip >> 16) & 0xFF, c.ip >> 24);
-        if (r.method != "GET")
+        if (r.method == "PUT" && r.path == "/fs/file")
+            handleFsUpload(c, r, now);
+        else if (r.method == "POST" && (r.path == "/fs/mkdir" || r.path == "/fs/rename" || r.path == "/fs/delete"))
+            handleFsChange(c, r, now);
+        else if (r.method != "GET")
             replyStatus(c, 405, "Method Not Allowed", now, "Allow: GET\r\n");
         else if (r.path == "/ws")
             handleUpgrade(c, r, in, joined, now);
@@ -961,6 +984,230 @@ private:
         c.srcLeft = length;
         if (length == 0) closeSrc(c);
         reply(c, std::move(head), now);
+    }
+
+    // ---- /fs changes: upload, new folder, rename, delete (never under fsProtected paths) ----
+
+    bool transferBusy() const
+    {
+        for (const Conn& o : conns_)
+            if (!o.dead && o.isStream) return true;
+        return false;
+    }
+
+    static bool exists(const std::string& p)
+    {
+        struct stat st{};
+        return ::stat(p.c_str(), &st) == 0;
+    }
+
+    static bool isDir(const std::string& p)
+    {
+        struct stat st{};
+        return ::stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    }
+
+    // PUT /fs/file?path=: the body (Content-Length, at most kMaxUpload) becomes a new file. It is
+    // written to ".<name>.cardsnx-part" beside it and renamed when complete, so a cut upload leaves
+    // nothing; an existing file is never replaced (409). Shares the download slot (one transfer).
+    void handleFsUpload(Conn& c, const Request& r, uint64_t now)
+    {
+        auto path = fsRequest(c, r, now);
+        if (!path) return;
+        if (fsProtected(*path))
+        {
+            replyStatus(c, 403, "Protected Folder", now);
+            return;
+        }
+        const std::string_view len = header(r, "content-length");
+        uint64_t size = 0;
+        bool ok = !len.empty() && len.size() <= 12 && header(r, "transfer-encoding").empty();
+        for (char ch : len)
+        {
+            if (ch < '0' || ch > '9') ok = false;
+            else size = size * 10 + (uint64_t)(ch - '0');
+        }
+        if (!ok)
+        {
+            replyStatus(c, 411, "Length Required", now);
+            return;
+        }
+        if (size > kMaxUpload)
+        {
+            replyStatus(c, 413, "File Too Large", now);
+            return;
+        }
+        if (transferBusy())
+        {
+            replyStatus(c, 503, "One Transfer At A Time", now, "Retry-After: 2\r\n");
+            return;
+        }
+        const std::string full = fsFull(*path);
+        const std::string parent = full.substr(0, full.rfind('/') + 1);
+        if (!isDir(parent))
+        {
+            replyStatus(c, 404, "Not Found", now);
+            return;
+        }
+        if (exists(full))
+        {
+            replyStatus(c, 409, "Already There", now);
+            return;
+        }
+        const std::string part = parent + "." + std::string(baseName(*path)) + ".cardsnx-part";
+        const int fd = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0)
+        {
+            replyStatus(c, 500, "Can't Write", now);
+            return;
+        }
+        note("upload %llu bytes", (unsigned long long)size);
+        c.isStream = true; // the HTTP slot is free again
+        c.state = State::Upload;
+        c.dst = fd;
+        c.dstLeft = size;
+        c.part.assign(part.data(), part.size());
+        c.target.assign(full.data(), full.size());
+        c.lastInbound = now;
+        Bytes early;
+        early.swap(c.in); // body bytes that came with the head
+        uploadBytes(c, early.data(), early.size(), now);
+    }
+
+    void uploadBytes(Conn& c, const char* data, size_t n, uint64_t now)
+    {
+        const size_t take = (uint64_t)n < c.dstLeft ? n : (size_t)c.dstLeft; // (anything after the body is ignored)
+        size_t off = 0;
+        while (off < take)
+        {
+            const ssize_t w = ::write(c.dst, data + off, take - off);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0)
+            {
+                closeSrc(c); // (removes the part file)
+                note("upload write failed (errno %d)", errno);
+                replyStatus(c, 507, "Can't Write (Card Full?)", now);
+                return;
+            }
+            off += (size_t)w;
+        }
+        c.dstLeft -= take;
+        if (c.dstLeft > 0) return;
+        const bool closed = ::close(c.dst) == 0;
+        c.dst = -1;
+        const std::string part(c.part.data(), c.part.size()), target(c.target.data(), c.target.size());
+        if (!closed || exists(target) || ::rename(part.c_str(), target.c_str()) != 0)
+        {
+            ::unlink(part.c_str());
+            const bool there = closed && exists(target);
+            note("upload not saved (errno %d)", errno);
+            replyStatus(c, there ? 409 : 500, there ? "Already There" : "Can't Write", now);
+            return;
+        }
+        note("upload saved");
+        reply(c, 201, "Created", "text/plain; charset=utf-8", "Created", 7, now);
+    }
+
+    // Removes `full` (a file, or a folder with everything in it), at most kMaxDeleteDepth deep.
+    // False on the first failure (what was removed before it stays removed).
+    static bool removeTree(const std::string& full, int depth, size_t& count)
+    {
+        struct stat st{};
+        if (::stat(full.c_str(), &st) != 0) return false;
+        if (!S_ISDIR(st.st_mode))
+        {
+            if (::unlink(full.c_str()) != 0) return false;
+            count++;
+            return true;
+        }
+        if (depth >= 24) return false;
+        // A few names at a time (memory stays small however big the folder), each removed with
+        // the folder closed (removing while iterating is not safe everywhere); then look again.
+        std::vector<std::string> names;
+        while (true)
+        {
+            names.clear();
+            DIR* d = ::opendir(full.c_str());
+            if (!d) return false;
+            while (const dirent* e = ::readdir(d))
+            {
+                const std::string_view n = e->d_name;
+                if (n != "." && n != "..") names.emplace_back(n);
+                if (names.size() == 64) break;
+            }
+            ::closedir(d);
+            if (names.empty()) break;
+            for (const std::string& n : names)
+                if (!removeTree(full + (full.back() == '/' ? "" : "/") + n, depth + 1, count)) return false;
+        }
+        if (::rmdir(full.c_str()) != 0) return false;
+        count++;
+        return true;
+    }
+
+    // POST /fs/mkdir?path= (201), /fs/rename?path=&to=<new name> (same folder, 200),
+    // /fs/delete?path= (a file or a whole folder, 200). 409 when the name is taken.
+    void handleFsChange(Conn& c, const Request& r, uint64_t now)
+    {
+        auto path = fsRequest(c, r, now);
+        if (!path) return;
+        if (fsProtected(*path))
+        {
+            replyStatus(c, 403, "Protected Folder", now);
+            return;
+        }
+        if (transferBusy() && r.path == "/fs/delete")
+        {
+            // (it could be the file being sent or written)
+            replyStatus(c, 503, "Wait For The Transfer", now, "Retry-After: 2\r\n");
+            return;
+        }
+        const std::string full = fsFull(*path);
+        const std::string parent = full.substr(0, full.rfind('/') + 1);
+        if (r.path == "/fs/mkdir")
+        {
+            if (!isDir(parent)) replyStatus(c, 404, "Not Found", now);
+            else if (exists(full)) replyStatus(c, 409, "Already There", now);
+            else if (::mkdir(full.c_str(), 0777) != 0) replyStatus(c, 500, "Can't Write", now);
+            else
+            {
+                note("folder made");
+                reply(c, 201, "Created", "text/plain; charset=utf-8", "Created", 7, now);
+            }
+            return;
+        }
+        if (!exists(full))
+        {
+            replyStatus(c, 404, "Not Found", now);
+            return;
+        }
+        if (r.path == "/fs/rename")
+        {
+            auto to = fsName(queryParam(r.query, "to"));
+            if (!to)
+            {
+                replyStatus(c, 400, "Bad Name", now);
+                return;
+            }
+            const std::string dest = parent + *to;
+            const std::string destPath = path->substr(0, path->rfind('/') + 1) + *to;
+            if (fsProtected(destPath)) replyStatus(c, 403, "Protected Folder", now);
+            else if (dest == full) reply(c, 200, "OK", "text/plain; charset=utf-8", "OK", 2, now);
+            else if (exists(dest)) replyStatus(c, 409, "Already There", now);
+            else if (::rename(full.c_str(), dest.c_str()) != 0) replyStatus(c, 500, "Can't Rename", now);
+            else
+            {
+                note("renamed");
+                reply(c, 200, "OK", "text/plain; charset=utf-8", "OK", 2, now);
+            }
+            return;
+        }
+        size_t count = 0;
+        const bool ok = removeTree(full, 0, count);
+        note("deleted %zu items%s", count, ok ? "" : " (then failed)");
+        const std::string body = "{\"deleted\":" + std::to_string(count) + "}";
+        if (ok) reply(c, 200, "OK", "application/json", body.data(), body.size(), now);
+        else replyStatus(c, 500, "Delete Failed Part Way", now);
     }
 
     // Header of a client frame; same rules as lan_http's decodeFrame, without copying the payload.
