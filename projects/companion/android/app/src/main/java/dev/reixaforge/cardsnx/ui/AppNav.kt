@@ -94,6 +94,7 @@ import dev.reixaforge.cardsnx.ui.album.AlbumRoute
 import dev.reixaforge.cardsnx.ui.album.LocalPhotoTransition
 import dev.reixaforge.cardsnx.ui.album.PhotoViewer
 import dev.reixaforge.cardsnx.ui.awards.AwardsRoute
+import dev.reixaforge.cardsnx.ui.files.FilesScreen
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.me.MeRoute
 import dev.reixaforge.cardsnx.ui.remote.RemoteRoute
@@ -170,6 +171,8 @@ private fun AppShell(vm: AppViewModel) {
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
     // The Switch's screen, full screen over the app.
     var watching by rememberSaveable { mutableStateOf(false) }
+    // The Switch's SD card (Settings > Files), over the app.
+    var browsing by rememberSaveable { mutableStateOf(false) }
     val newPhotos by vm.repository.newPhotos.collectAsStateWithLifecycle()
 
     val toast: (String) -> Unit = { text ->
@@ -180,6 +183,7 @@ private fun AppShell(vm: AppViewModel) {
     }
     LaunchedEffect(vm) { vm.repository.notices.collect { toast(it) } }
     LaunchedEffect(vm) { vm.updates?.errors?.collect { toast(it) } }
+    LaunchedEffect(vm) { vm.files?.notices?.collect { toast(it) } }
 
     val entry by nav.currentBackStackEntryAsState()
     val current = Tabs.firstOrNull { spec -> entry?.destination?.hierarchy?.any { it.route == spec.route } == true } ?: Tabs[0]
@@ -250,6 +254,7 @@ private fun AppShell(vm: AppViewModel) {
                             onForget = vm::forget,
                             contentPadding = contentPadding,
                             updates = vm.updates,
+                            onFiles = vm.files?.let { { browsing = true } },
                         )
                     }
                 }
@@ -270,6 +275,11 @@ private fun AppShell(vm: AppViewModel) {
                         restoreState = true
                     }
                 }
+            }
+
+            val files = vm.files
+            if (browsing && files != null) {
+                FilesScreen(files, onClose = { browsing = false })
             }
 
             PhotoViewer(

@@ -10,17 +10,21 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.reixaforge.cardsnx.connection.ConnectionKeeper
 import dev.reixaforge.cardsnx.connection.LanNetwork
 import dev.reixaforge.cardsnx.connection.LinkControl
+import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.OkHttpProber
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.connection.SwitchConnection
 import dev.reixaforge.cardsnx.data.AlbumStore
 import dev.reixaforge.cardsnx.data.DiskCache
+import dev.reixaforge.cardsnx.data.FilesModel
+import dev.reixaforge.cardsnx.data.SwitchFiles
 import dev.reixaforge.cardsnx.data.IconLoader
 import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.pairing.Discovery
 import dev.reixaforge.cardsnx.pairing.PairingStore
 import dev.reixaforge.cardsnx.update.UpdateChecker
 import dev.reixaforge.cardsnx.update.UpdateInstaller
+import dev.reixaforge.cardsnx.ui.files.DownloadsFolder
 import dev.reixaforge.cardsnx.update.UpdateModel
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +80,16 @@ class AppGraph(context: Context) {
     )
 
     val icons: ImageLoader = IconLoader.create(app, lan::client, app.cacheDir)
+
+    /** The Files screen: the Switch's SD card (read-only); downloads go on while the app lives. */
+    val files = FilesModel(
+        SwitchFiles(lan::client),
+        address = {
+            pairing.paired.first()?.let { p -> ((connection.state.value as? LinkState.Online)?.ip ?: p.ip)?.let { it to p.key } }
+        },
+        scope = scope,
+        target = DownloadsFolder(app),
+    )
 
     /**
      * "Check for updates" (Settings, only on the user's tap): GitHub is on the internet, so this

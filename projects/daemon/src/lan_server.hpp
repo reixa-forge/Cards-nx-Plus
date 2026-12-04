@@ -4,15 +4,18 @@
 // ServerConfig::nowMs so tests can drive it with a fake clock.
 //
 // Budgets (the daemon's socket pool and global heap are small and shared):
-// - Sockets: never more than 1 listener + maxPhones + 1 plain-HTTP connection. A closing phone
-//   keeps its phone place until its socket is closed; HTTP is served one connection at a time
-//   and the slot stays taken until that socket is closed (including its drain).
+// - Sockets: never more than 1 listener + maxPhones + 1 plain-HTTP connection + 1 download. A
+//   closing phone keeps its phone place until its socket is closed; HTTP is served one connection
+//   at a time and the slot stays taken until that socket is closed (including its drain). A file
+//   download (/fs/file, read-only SD browsing: lan_fs.hpp) moves to its own slot once its request
+//   is read, so the page and icons keep loading while it streams.
 // - Memory: every buffer the server owns goes through the byte heap (setByteHeap); the
 //   daemon points it at newlib's heap so nothing large lands in HOME's 2 MB global heap.
 //   Only the text messages handed to the caller (`in`) and short-lived small values are
 //   std::string.
 #pragma once
 
+#include "lan_fs.hpp"
 #include "lan_http.hpp"
 
 #include <arpa/inet.h>
@@ -24,6 +27,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
 #include <functional>
@@ -35,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -90,6 +95,9 @@ struct ServerConfig
     // Optional: one line per phone that leaves (and why), and per server start/stop. For the
     // daemon's companion.log; empty in tests.
     std::function<void(const char*)> log;
+    // Optional: the folder the phone may browse and download from, read-only (/fs/list,
+    // /fs/file; "sdmc:" on the Switch, no trailing slash). Empty: those answer 404.
+    std::string fsRoot;
 };
 
 inline constexpr int kListenBacklog = 2;
@@ -105,6 +113,9 @@ inline constexpr uint64_t kPhonePingMs = 25000; // ping a phone quiet for this l
 inline constexpr uint64_t kPhoneDeadMs = 60000; // drop a phone quiet for this long
 inline constexpr size_t kMaxCooldownIps = 64;
 inline constexpr size_t kReadChunk = 16384;
+inline constexpr size_t kListPage = 256;           // /fs/list: entries per answer (each one a stat on the SD)
+inline constexpr size_t kStreamChunk = 64 * 1024;  // /fs/file: read from the SD this much at a time
+inline constexpr int kStreamChunksPerFlush = 8;    // at most this much of a download per pump
 
 class LanServer
 {
@@ -144,7 +155,10 @@ public:
     void stop()
     {
         for (Conn& c : conns_)
+        {
             if (c.fd >= 0) ::close(c.fd);
+            closeSrc(c);
+        }
         decltype(conns_)().swap(conns_);
         decltype(pfds_)().swap(pfds_);
         Bytes().swap(rbuf_);
@@ -211,6 +225,7 @@ public:
             if (c.dead) continue;
             if (c.state == State::Http && now - c.since >= kHttpRequestMs) hardClose(c, "no request");
             else if (c.pending() > 0 && now - c.lastProgress >= kStallMs) hardClose(c, "send stalled 30 s");
+            else if (c.state == State::Upload && now - c.lastInbound >= kStallMs) hardClose(c, "upload stalled 30 s");
             else if (c.state == State::Closing && c.deadline && now >= c.deadline) hardClose(c, "close timed out");
         }
         std::erase_if(conns_, [](const Conn& c) { return c.dead; });
@@ -257,6 +272,15 @@ public:
         }
     }
 
+    // A file download is being sent (the owner may pump more often meanwhile). Its socket can
+    // still hold the download slot for a moment after (the drain).
+    bool streaming() const
+    {
+        for (const Conn& c : conns_)
+            if (!c.dead && c.isStream && (c.srcLeft > 0 || c.pending() > 0 || c.state == State::Upload)) return true;
+        return false;
+    }
+
     size_t pendingBytes(int phoneId) const
     {
         for (const Conn& c : conns_)
@@ -265,13 +289,19 @@ public:
     }
 
 private:
-    enum class State { Http, Phone, Closing };
+    enum class State { Http, Phone, Closing, Upload };
 
     struct Conn
     {
         int fd = -1;
         State state = State::Http;
         bool isPhone = false; // upgraded (also while closing): holds a phone place, not the HTTP slot
+        bool isStream = false; // a file download: holds the download slot, not the HTTP slot
+        int src = -1;          // download: the file, until its last byte is read
+        uint64_t srcLeft = 0;  // download: bytes still to read from src
+        int dst = -1;          // upload: the part file being written
+        uint64_t dstLeft = 0;  // upload: body bytes still to come
+        Bytes part, target;    // upload: the part file's path and the file's own
         int id = 0;
         uint32_t ip = 0;
         bool dead = false;
@@ -353,7 +383,7 @@ private:
                               std::string_view extra = {}, std::string_view cache = "no-cache")
     {
         Bytes r;
-        r.reserve(160 + extra.size() + bodyLen);
+        r.reserve(160 + extra.size() + (bodyLen <= kMaxFileBytes ? bodyLen : 0)); // (a download's body is streamed)
         r += "HTTP/1.1 ";
         r += std::to_string(status).c_str();
         r += ' ';
@@ -380,7 +410,7 @@ private:
     bool slotBusy() const
     {
         for (const Conn& c : conns_)
-            if (!c.dead && !c.isPhone) return true;
+            if (!c.dead && !c.isPhone && !c.isStream) return true;
         return false;
     }
 
@@ -468,6 +498,10 @@ private:
     void hardClose(Conn& c, const char* why)
     {
         if (c.isPhone && !c.dead) note("phone %d dropped: %s (errno %d, pending %zu)", c.id, why, errno, c.pending());
+        if (c.isStream && !c.dead && c.srcLeft > 0) note("download cut: %s (%llu bytes not sent)", why, (unsigned long long)c.srcLeft);
+        if (c.isStream && !c.dead && c.state == State::Upload)
+            note("upload cut: %s (%llu bytes not received)", why, (unsigned long long)c.dstLeft);
+        closeSrc(c);
         if (c.fd >= 0) ::close(c.fd);
         c.fd = -1;
         c.dead = true;
@@ -487,18 +521,71 @@ private:
         else flush(c, now);
     }
 
+    static void closeSrc(Conn& c)
+    {
+        if (c.src >= 0) ::close(c.src);
+        c.src = -1;
+        if (c.dst >= 0) // an upload that didn't finish: its part file goes
+        {
+            ::close(c.dst);
+            c.dst = -1;
+            if (!c.part.empty()) ::unlink(c.part.c_str());
+        }
+    }
+
+    // The next piece of a download into c.cur (whose buffer is reused). False if the file
+    // ended early or failed: the response's length can't be kept, so the caller drops it.
+    bool refill(Conn& c)
+    {
+        const size_t want = c.srcLeft < kStreamChunk ? (size_t)c.srcLeft : kStreamChunk;
+        c.cur.resize(want);
+        size_t got = 0;
+        while (got < want)
+        {
+            const ssize_t n = ::read(c.src, c.cur.data() + got, want - got);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return false;
+            got += (size_t)n;
+        }
+        c.srcLeft -= want;
+        if (c.srcLeft == 0)
+        {
+            closeSrc(c);
+            note("download sent");
+        }
+        return true;
+    }
+
     void flush(Conn& c, uint64_t now)
     {
+        int chunks = 0;
         while (true)
         {
             if (c.curOff == c.cur.size())
             {
-                Bytes().swap(c.cur);
                 c.curOff = 0;
-                if (c.queue.empty()) break;
-                c.cur = std::move(c.queue.front());
-                c.queue.pop_front();
-                c.queued -= c.cur.size();
+                if (!c.queue.empty())
+                {
+                    c.cur = std::move(c.queue.front());
+                    c.queue.pop_front();
+                    c.queued -= c.cur.size();
+                }
+                else if (c.srcLeft > 0 && chunks < kStreamChunksPerFlush)
+                {
+                    chunks++;
+                    if (!refill(c))
+                    {
+                        hardClose(c, "file read failed");
+                        return;
+                    }
+                }
+                else
+                {
+                    // Nothing to send now. A download keeps its buffer for the next piece.
+                    if (c.srcLeft > 0) c.cur.clear();
+                    else Bytes().swap(c.cur);
+                    break;
+                }
             }
             ssize_t n = ::send(c.fd, c.cur.data() + c.curOff, c.cur.size() - c.curOff, kSendFlags);
             if (n > 0)
@@ -511,7 +598,7 @@ private:
             hardClose(c, "send failed");
             return;
         }
-        if (c.state == State::Closing && c.pending() == 0 && !c.shut)
+        if (c.state == State::Closing && c.pending() == 0 && c.srcLeft == 0 && !c.shut)
         {
             // Everything sent: half-close and drain the peer, so close() does not reset the
             // connection (which can discard our response) while request bytes are unread.
@@ -578,6 +665,13 @@ private:
                 return;
             }
             if (c.state == State::Closing) continue; // drained and discarded
+            if (c.state == State::Upload)
+            {
+                c.lastInbound = now;
+                uploadBytes(c, rbuf_.data(), (size_t)n, now);
+                if ((size_t)n < rbuf_.size()) return;
+                continue;
+            }
             c.in.append(rbuf_.data(), (size_t)n);
             if (c.state == State::Http) handleHttp(c, in, joined, now);
             else
@@ -605,12 +699,20 @@ private:
         // (the path only: the query carries the pairing key)
         note("http %.8s %.80s from %u.%u.%u.%u", r.method.c_str(), r.path.c_str(), c.ip & 0xFF, (c.ip >> 8) & 0xFF,
              (c.ip >> 16) & 0xFF, c.ip >> 24);
-        if (r.method != "GET")
+        if (r.method == "PUT" && r.path == "/fs/file")
+            handleFsUpload(c, r, now);
+        else if (r.method == "POST" && (r.path == "/fs/mkdir" || r.path == "/fs/rename" || r.path == "/fs/delete"))
+            handleFsChange(c, r, now);
+        else if (r.method != "GET")
             replyStatus(c, 405, "Method Not Allowed", now, "Allow: GET\r\n");
         else if (r.path == "/ws")
             handleUpgrade(c, r, in, joined, now);
         else if (r.path.rfind("/icon/", 0) == 0)
             handleIcon(c, r, now);
+        else if (r.path == "/fs/list")
+            handleFsList(c, r, now);
+        else if (r.path == "/fs/file")
+            handleFsFile(c, r, now);
         else
             handleFile(c, r, now);
     }
@@ -732,6 +834,380 @@ private:
             else replyStatus(c, 404, "Not Found", now);
             return;
         }
+    }
+
+    // ---- /fs: read-only browsing of cfg_.fsRoot (lan_fs.hpp checks the paths) ----
+
+    // The checked path of an /fs request, or nullopt after answering it (403/404/400).
+    std::optional<std::string> fsRequest(Conn& c, const Request& r, uint64_t now)
+    {
+        if (cfg_.fsRoot.empty())
+        {
+            replyStatus(c, 404, "Not Found", now);
+            return std::nullopt;
+        }
+        if (!keyOk(r))
+        {
+            keyFailed(c.ip, now);
+            replyStatus(c, 403, "Forbidden", now);
+            return std::nullopt;
+        }
+        auto path = fsPath(queryParam(r.query, "path"));
+        if (!path) replyStatus(c, 400, "Bad Path", now);
+        return path;
+    }
+
+    std::string fsFull(const std::string& path) const { return path == "/" ? cfg_.fsRoot + "/" : cfg_.fsRoot + path; }
+
+    // {"path":"/a","entries":[{"name":"x","dir":false,"size":1,"mtime":2},...],"next":256}: up to
+    // kListPage entries from the `from`-th on (readdir order; the phone sorts), "next" null at the end.
+    void handleFsList(Conn& c, const Request& r, uint64_t now)
+    {
+        auto path = fsRequest(c, r, now);
+        if (!path) return;
+        size_t from = 0;
+        {
+            const std::string f = queryParam(r.query, "from");
+            if (f.size() > 9 || f.find_first_not_of("0123456789") != std::string::npos)
+            {
+                replyStatus(c, 400, "Bad Request", now);
+                return;
+            }
+            if (!f.empty()) from = (size_t)std::strtoul(f.c_str(), nullptr, 10);
+        }
+        const std::string full = fsFull(*path);
+        DIR* d = ::opendir(full.c_str());
+        if (!d)
+        {
+            struct stat st{};
+            const bool file = ::stat(full.c_str(), &st) == 0 && !S_ISDIR(st.st_mode);
+            replyStatus(c, file ? 400 : 404, file ? "Not A Folder" : "Not Found", now);
+            return;
+        }
+        Bytes body;
+        body.reserve(4096);
+        body += "{\"path\":";
+        appendJsonString(body, toValidUtf8(*path));
+        body += ",\"entries\":[";
+        size_t index = 0, listed = 0;
+        bool more = false;
+        std::string child;
+        while (const dirent* e = ::readdir(d))
+        {
+            const std::string_view name = e->d_name;
+            if (name == "." || name == "..") continue;
+            if (index++ < from) continue;
+            if (listed == kListPage)
+            {
+                more = true;
+                break;
+            }
+            child = full;
+            if (child.back() != '/') child += '/';
+            child += name;
+            struct stat st{};
+            const bool known = ::stat(child.c_str(), &st) == 0;
+            bool dir = known ? S_ISDIR(st.st_mode) : false;
+#ifdef DT_DIR
+            if (!known) dir = e->d_type == DT_DIR;
+#endif
+            if (listed++) body += ',';
+            body += "{\"name\":";
+            appendJsonString(body, toValidUtf8(name));
+            body += dir ? ",\"dir\":true" : ",\"dir\":false";
+            body += ",\"size\":";
+            body += std::to_string(known && !dir ? (unsigned long long)st.st_size : 0ULL).c_str();
+            body += ",\"mtime\":";
+            body += std::to_string(known && st.st_mtime > 0 ? (long long)st.st_mtime : 0LL).c_str();
+            body += '}';
+        }
+        ::closedir(d);
+        body += "],\"next\":";
+        body += more ? std::to_string(from + kListPage).c_str() : "null";
+        body += '}';
+        reply(c, 200, "OK", "application/json", body.data(), body.size(), now);
+    }
+
+    // The file at `path`, streamed from its own slot (one download at a time). Supports one
+    // Range (resuming), answers 206/416 for it.
+    void handleFsFile(Conn& c, const Request& r, uint64_t now)
+    {
+        auto path = fsRequest(c, r, now);
+        if (!path) return;
+        for (const Conn& o : conns_)
+            if (!o.dead && o.isStream)
+            {
+                replyStatus(c, 503, "One Download At A Time", now, "Retry-After: 2\r\n");
+                return;
+            }
+        const std::string full = fsFull(*path);
+        const int fd = ::open(full.c_str(), O_RDONLY);
+        struct stat st{};
+        if (fd < 0 || ::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+        {
+            if (fd >= 0) ::close(fd);
+            replyStatus(c, 404, "Not Found", now);
+            return;
+        }
+        const uint64_t size = (uint64_t)st.st_size;
+        const ByteRange range = parseRange(header(r, "range"), size);
+        if (range.kind == ByteRange::Unsatisfiable)
+        {
+            ::close(fd);
+            replyStatus(c, 416, "Range Not Satisfiable", now, "Content-Range: bytes */" + std::to_string(size) + "\r\n");
+            return;
+        }
+        uint64_t first = 0, length = size;
+        if (range.kind == ByteRange::Part)
+        {
+            first = range.first;
+            length = range.last - range.first + 1;
+            if (::lseek(fd, (off_t)first, SEEK_SET) != (off_t)first)
+            {
+                ::close(fd);
+                replyStatus(c, 500, "Seek Failed", now);
+                return;
+            }
+        }
+        std::string extra = "Accept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\nContent-Disposition: ";
+        extra += contentDisposition(toValidUtf8(baseName(*path)));
+        extra += "\r\n";
+        if (range.kind == ByteRange::Part)
+            extra += "Content-Range: bytes " + std::to_string(first) + "-" + std::to_string(range.last) + "/" +
+                     std::to_string(size) + "\r\n";
+        const bool part = range.kind == ByteRange::Part;
+        Bytes head = responseHead(part ? 206 : 200, part ? "Partial Content" : "OK", "application/octet-stream",
+                                  (size_t)length, extra, "no-store");
+        note("download %llu bytes from %llu", (unsigned long long)length, (unsigned long long)first);
+        c.isStream = true; // the HTTP slot is free again: the next request is taken at once
+        c.src = fd;
+        c.srcLeft = length;
+        if (length == 0) closeSrc(c);
+        reply(c, std::move(head), now);
+    }
+
+    // ---- /fs changes: upload, new folder, rename, delete (never under fsProtected paths) ----
+
+    bool transferBusy() const
+    {
+        for (const Conn& o : conns_)
+            if (!o.dead && o.isStream) return true;
+        return false;
+    }
+
+    static bool exists(const std::string& p)
+    {
+        struct stat st{};
+        return ::stat(p.c_str(), &st) == 0;
+    }
+
+    static bool isDir(const std::string& p)
+    {
+        struct stat st{};
+        return ::stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    }
+
+    // PUT /fs/file?path=: the body (Content-Length, at most kMaxUpload) becomes a new file. It is
+    // written to ".<name>.cardsnx-part" beside it and renamed when complete, so a cut upload leaves
+    // nothing; an existing file is never replaced (409). Shares the download slot (one transfer).
+    void handleFsUpload(Conn& c, const Request& r, uint64_t now)
+    {
+        auto path = fsRequest(c, r, now);
+        if (!path) return;
+        if (fsProtected(*path))
+        {
+            replyStatus(c, 403, "Protected Folder", now);
+            return;
+        }
+        const std::string_view len = header(r, "content-length");
+        uint64_t size = 0;
+        bool ok = !len.empty() && len.size() <= 12 && header(r, "transfer-encoding").empty();
+        for (char ch : len)
+        {
+            if (ch < '0' || ch > '9') ok = false;
+            else size = size * 10 + (uint64_t)(ch - '0');
+        }
+        if (!ok)
+        {
+            replyStatus(c, 411, "Length Required", now);
+            return;
+        }
+        if (size > kMaxUpload)
+        {
+            replyStatus(c, 413, "File Too Large", now);
+            return;
+        }
+        if (transferBusy())
+        {
+            replyStatus(c, 503, "One Transfer At A Time", now, "Retry-After: 2\r\n");
+            return;
+        }
+        const std::string full = fsFull(*path);
+        const std::string parent = full.substr(0, full.rfind('/') + 1);
+        if (!isDir(parent))
+        {
+            replyStatus(c, 404, "Not Found", now);
+            return;
+        }
+        if (exists(full))
+        {
+            replyStatus(c, 409, "Already There", now);
+            return;
+        }
+        const std::string part = parent + "." + std::string(baseName(*path)) + ".cardsnx-part";
+        const int fd = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0)
+        {
+            replyStatus(c, 500, "Can't Write", now);
+            return;
+        }
+        note("upload %llu bytes", (unsigned long long)size);
+        c.isStream = true; // the HTTP slot is free again
+        c.state = State::Upload;
+        c.dst = fd;
+        c.dstLeft = size;
+        c.part.assign(part.data(), part.size());
+        c.target.assign(full.data(), full.size());
+        c.lastInbound = now;
+        Bytes early;
+        early.swap(c.in); // body bytes that came with the head
+        uploadBytes(c, early.data(), early.size(), now);
+    }
+
+    void uploadBytes(Conn& c, const char* data, size_t n, uint64_t now)
+    {
+        const size_t take = (uint64_t)n < c.dstLeft ? n : (size_t)c.dstLeft; // (anything after the body is ignored)
+        size_t off = 0;
+        while (off < take)
+        {
+            const ssize_t w = ::write(c.dst, data + off, take - off);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0)
+            {
+                closeSrc(c); // (removes the part file)
+                note("upload write failed (errno %d)", errno);
+                replyStatus(c, 507, "Can't Write (Card Full?)", now);
+                return;
+            }
+            off += (size_t)w;
+        }
+        c.dstLeft -= take;
+        if (c.dstLeft > 0) return;
+        const bool closed = ::close(c.dst) == 0;
+        c.dst = -1;
+        const std::string part(c.part.data(), c.part.size()), target(c.target.data(), c.target.size());
+        if (!closed || exists(target) || ::rename(part.c_str(), target.c_str()) != 0)
+        {
+            ::unlink(part.c_str());
+            const bool there = closed && exists(target);
+            note("upload not saved (errno %d)", errno);
+            replyStatus(c, there ? 409 : 500, there ? "Already There" : "Can't Write", now);
+            return;
+        }
+        note("upload saved");
+        reply(c, 201, "Created", "text/plain; charset=utf-8", "Created", 7, now);
+    }
+
+    // Removes `full` (a file, or a folder with everything in it), at most kMaxDeleteDepth deep.
+    // False on the first failure (what was removed before it stays removed).
+    static bool removeTree(const std::string& full, int depth, size_t& count)
+    {
+        struct stat st{};
+        if (::stat(full.c_str(), &st) != 0) return false;
+        if (!S_ISDIR(st.st_mode))
+        {
+            if (::unlink(full.c_str()) != 0) return false;
+            count++;
+            return true;
+        }
+        if (depth >= 24) return false;
+        // A few names at a time (memory stays small however big the folder), each removed with
+        // the folder closed (removing while iterating is not safe everywhere); then look again.
+        std::vector<std::string> names;
+        while (true)
+        {
+            names.clear();
+            DIR* d = ::opendir(full.c_str());
+            if (!d) return false;
+            while (const dirent* e = ::readdir(d))
+            {
+                const std::string_view n = e->d_name;
+                if (n != "." && n != "..") names.emplace_back(n);
+                if (names.size() == 64) break;
+            }
+            ::closedir(d);
+            if (names.empty()) break;
+            for (const std::string& n : names)
+                if (!removeTree(full + (full.back() == '/' ? "" : "/") + n, depth + 1, count)) return false;
+        }
+        if (::rmdir(full.c_str()) != 0) return false;
+        count++;
+        return true;
+    }
+
+    // POST /fs/mkdir?path= (201), /fs/rename?path=&to=<new name> (same folder, 200),
+    // /fs/delete?path= (a file or a whole folder, 200). 409 when the name is taken.
+    void handleFsChange(Conn& c, const Request& r, uint64_t now)
+    {
+        auto path = fsRequest(c, r, now);
+        if (!path) return;
+        if (fsProtected(*path))
+        {
+            replyStatus(c, 403, "Protected Folder", now);
+            return;
+        }
+        if (transferBusy() && r.path == "/fs/delete")
+        {
+            // (it could be the file being sent or written)
+            replyStatus(c, 503, "Wait For The Transfer", now, "Retry-After: 2\r\n");
+            return;
+        }
+        const std::string full = fsFull(*path);
+        const std::string parent = full.substr(0, full.rfind('/') + 1);
+        if (r.path == "/fs/mkdir")
+        {
+            if (!isDir(parent)) replyStatus(c, 404, "Not Found", now);
+            else if (exists(full)) replyStatus(c, 409, "Already There", now);
+            else if (::mkdir(full.c_str(), 0777) != 0) replyStatus(c, 500, "Can't Write", now);
+            else
+            {
+                note("folder made");
+                reply(c, 201, "Created", "text/plain; charset=utf-8", "Created", 7, now);
+            }
+            return;
+        }
+        if (!exists(full))
+        {
+            replyStatus(c, 404, "Not Found", now);
+            return;
+        }
+        if (r.path == "/fs/rename")
+        {
+            auto to = fsName(queryParam(r.query, "to"));
+            if (!to)
+            {
+                replyStatus(c, 400, "Bad Name", now);
+                return;
+            }
+            const std::string dest = parent + *to;
+            const std::string destPath = path->substr(0, path->rfind('/') + 1) + *to;
+            if (fsProtected(destPath)) replyStatus(c, 403, "Protected Folder", now);
+            else if (dest == full) reply(c, 200, "OK", "text/plain; charset=utf-8", "OK", 2, now);
+            else if (exists(dest)) replyStatus(c, 409, "Already There", now);
+            else if (::rename(full.c_str(), dest.c_str()) != 0) replyStatus(c, 500, "Can't Rename", now);
+            else
+            {
+                note("renamed");
+                reply(c, 200, "OK", "text/plain; charset=utf-8", "OK", 2, now);
+            }
+            return;
+        }
+        size_t count = 0;
+        const bool ok = removeTree(full, 0, count);
+        note("deleted %zu items%s", count, ok ? "" : " (then failed)");
+        const std::string body = "{\"deleted\":" + std::to_string(count) + "}";
+        if (ok) reply(c, 200, "OK", "application/json", body.data(), body.size(), now);
+        else replyStatus(c, 500, "Delete Failed Part Way", now);
     }
 
     // Header of a client frame; same rules as lan_http's decodeFrame, without copying the payload.

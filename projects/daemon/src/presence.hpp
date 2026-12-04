@@ -560,9 +560,9 @@ inline bool ensureNet() {
     net.tcp_rx_buf_max_size = 0x8000;
     net.udp_tx_buf_size = 0x800;
     net.udp_rx_buf_size = 0x800;
-    // Room for 7 sockets at once: the companion's LAN server (its listener, 2 phones and 1 HTTP
-    // request) and the Discord status's gateway and an API call beside it (with room for 1, its
-    // sockets couldn't open: curl 7), and 1 spare. About 480 KB more of the daemon's 8 MB heap than 4.
+    // Room for 7 sockets at once: the companion's LAN server (its listener, 2 phones, 1 HTTP
+    // request and 1 file download) and the Discord status's gateway and an API call beside it
+    // (with room for 1, its sockets couldn't open: curl 7). About 480 KB more of the daemon's 8 MB heap than 4.
     net.sb_efficiency = 7;
     net.num_bsd_sessions = 2; // (two threads)
     up = R_SUCCEEDED(socketInitialize(&net));
