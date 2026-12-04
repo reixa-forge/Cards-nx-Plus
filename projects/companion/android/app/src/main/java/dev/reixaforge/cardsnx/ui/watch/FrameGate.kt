@@ -167,6 +167,17 @@ object AnnexB {
         }.filter { !it.isEmpty() }
     }
 
+    /**
+     * The SPS and PPS of the Switch's recorder (1280x720, High profile, level 3.2), each with a
+     * 4-byte start code. It sends its own only when a game starts, so a keyframe from a Switch build
+     * that doesn't add them (see the daemon's screen_nal.hpp) has none: these stand in.
+     */
+    val SWITCH_SETS: Pair<ByteArray, ByteArray>
+        get() = Pair(
+            START + byteArrayOf(0x67, 0x64, 0x0C, 0x20, 0xAC.toByte(), 0x2B, 0x40, 0x28, 0x02, 0xDD.toByte(), 0x35, 0x01, 0x0D, 0x01, 0xE0.toByte(), 0x80.toByte()),
+            START + byteArrayOf(0x68, 0xEE.toByte(), 0x3C, 0xB0.toByte()),
+        )
+
     /** The SPS and PPS in [au], each with a 4-byte start code (as a decoder's csd-0 and csd-1). */
     fun parameterSets(au: ByteArray): Pair<ByteArray, ByteArray>? {
         var sps: ByteArray? = null

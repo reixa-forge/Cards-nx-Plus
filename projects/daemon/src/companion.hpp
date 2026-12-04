@@ -13,6 +13,7 @@
 #include "lan_server.hpp"
 #include "presence.hpp"
 #include "remote.hpp"
+#include "screen_nal.hpp"
 #include <switube/ipc_protocol.h>
 
 #include <switchu/achievements.hpp>
@@ -169,14 +170,83 @@ inline int today() {
     return t.year * 10000 + t.month * 100 + t.day;
 }
 
-// Who's playing: the last user, else the first.
+// Who's using the Switch, for the profile, friends and the state's "user": the account the running
+// game opened (ListOpenUsers, acc cmd 3: libnx has no wrapper), else the one the last game was
+// started with (main.cpp: noteLaunchUser), else the menu's locked launch profile (home.json), else
+// the account last opened, else the first. The launch user is written by the main thread.
+inline std::mutex g_userMu;
+inline AccountUid g_launchUser{};
+
+inline bool openUser(AccountUid& out) {
+    AccountUid list[ACC_USER_LIST_SIZE]{};
+    if (R_FAILED(serviceDispatch(accountGetServiceSession(), 3, .buffer_attrs = {SfBufferAttr_HipcPointer | SfBufferAttr_Out},
+                                 .buffers = {{list, sizeof(list)}})))
+        return false;
+    for (const AccountUid& u : list) {
+        if (accountUidIsValid(&u)) {
+            out = u;
+            return true;
+        }
+    }
+    return false;
+}
+
+// "0123...": 32 hex digits, uid[0] first (the menu's accountUidToHex).
+inline bool uidFromHex(const std::string& s, AccountUid& out) {
+    if (s.size() != 32) return false;
+    for (const char c : s)
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    AccountUid u{};
+    u.uid[0] = std::strtoull(s.substr(0, 16).c_str(), nullptr, 16);
+    u.uid[1] = std::strtoull(s.substr(16).c_str(), nullptr, 16);
+    if (!accountUidIsValid(&u)) return false;
+    out = u;
+    return true;
+}
+
+// The menu's locked launch profile, read again at most every 15 s.
+inline bool lockedUser(AccountUid& out) {
+    static u64 readAt = 0;
+    static bool have = false;
+    static AccountUid locked{};
+    const u64 t = armTicksToNs(armGetSystemTick()) / 1'000'000ULL;
+    if (!readAt || t - readAt > 15000) {
+        readAt = t ? t : 1;
+        have = false;
+        try {
+            std::ifstream f("sdmc:/config/CardsNX/home.json");
+            const auto j = f ? nlohmann::json::parse(f, nullptr, false) : nlohmann::json();
+            if (j.is_object() && j.value("defaultProfileEnabled", false) && j.contains("defaultProfileUid")
+                && j["defaultProfileUid"].is_string())
+                have = uidFromHex(j["defaultProfileUid"].get<std::string>(), locked);
+        } catch (...) {
+            have = false;
+        }
+    }
+    if (have) out = locked;
+    return have;
+}
+
 inline AccountUid user() {
     AccountUid uid{};
+    if (openUser(uid)) return uid;
+    {
+        std::lock_guard<std::mutex> lk(g_userMu);
+        if (accountUidIsValid(&g_launchUser)) return g_launchUser;
+    }
+    if (lockedUser(uid)) return uid;
     if (R_SUCCEEDED(accountGetLastOpenedUser(&uid)) && accountUidIsValid(&uid)) return uid;
     AccountUid all[ACC_USER_LIST_SIZE]{};
     s32 n = 0;
     if (R_SUCCEEDED(accountListAllUsers(all, ACC_USER_LIST_SIZE, &n)) && n > 0) return all[0];
     return AccountUid{};
+}
+
+inline std::string uidHex(const AccountUid& u) {
+    char buf[33];
+    std::snprintf(buf, sizeof(buf), "%016llX%016llX", static_cast<unsigned long long>(u.uid[0]),
+                  static_cast<unsigned long long>(u.uid[1]));
+    return buf;
 }
 
 inline size_t base64(const u8* in, size_t n, char* out) {
@@ -630,6 +700,9 @@ inline void dropFrames() {
 // (homenx: libnx has grcdInitialize/grcdBegin/grcdTransfer; there is no
 // GrcdService/grcdService* API, so the first version didn't build.)
 inline bool g_grcdBegun = false;
+// The stream's last SPS and PPS (the recorder's own until it sends them): only the screen thread
+// touches it, and one screen thread runs at a time (wantScreen waits for the last one).
+inline screen::ParamSets g_paramSets;
 
 inline void screenFunc(void*) {
     u8* buf = static_cast<u8*>(nlMalloc(kFrameMax));
@@ -643,7 +716,6 @@ inline void screenFunc(void*) {
         }
     }
     if (R_FAILED(rc)) g_screenError.store(rc);
-    std::vector<u8> sps, pps; // (the last ones: a keyframe without them gets them, so the phone can start there)
     bool waitKey = true;
     while (R_SUCCEEDED(rc) && g_screenWanted.load() && g_run.load()) {
         u32 size = 0, frames = 0;
@@ -652,35 +724,17 @@ inline void screenFunc(void*) {
             svcSleepThread(50'000'000ULL);
             continue;
         }
-        // Its NAL units (00 00 01 starts): keyframe? parameter sets?
-        bool key = false, hasSps = false;
-        for (size_t i = 0; i + 3 < size; ++i) {
-            if (buf[i] || buf[i + 1] || buf[i + 2] != 1) continue;
-            const size_t from = i + 3;
-            size_t to = from;
-            while (to + 2 < size && (buf[to] || buf[to + 1] || buf[to + 2] != 1)) ++to;
-            if (to + 2 >= size) to = size;
-            while (to > from && !buf[to - 1]) --to; // (a 4-byte start's leading zero)
-            const int type = buf[from] & 0x1F;
-            if (type == 5) key = true;
-            if (type == 7) { sps.assign(buf + from, buf + to); hasSps = true; }
-            if (type == 8) pps.assign(buf + from, buf + to);
-            i = to > i ? to - 1 : i;
-        }
+        // A keyframe without the SPS and PPS (the recorder sends them once, at the game's start)
+        // gets them, so a phone can start at any keyframe: see screen_nal.hpp.
+        const screen::ParamSets::Scan scan = g_paramSets.scan(buf, size);
+        const bool key = scan.key;
         if (waitKey && !key) continue;
-        const bool addSets = key && !hasSps && !sps.empty() && !pps.empty();
-        const size_t extra = addSets ? 8 + sps.size() + pps.size() : 0;
+        const size_t extra = g_paramSets.prefixSize(scan);
         u8* out = static_cast<u8*>(nlMalloc(1 + extra + size));
         if (!out) continue;
         size_t n = 0;
         out[n++] = key ? 1 : 0;
-        if (addSets) {
-            static constexpr u8 kStart[4] = {0, 0, 0, 1};
-            std::memcpy(out + n, kStart, 4), n += 4;
-            std::memcpy(out + n, sps.data(), sps.size()), n += sps.size();
-            std::memcpy(out + n, kStart, 4), n += 4;
-            std::memcpy(out + n, pps.data(), pps.size()), n += pps.size();
-        }
+        n += g_paramSets.writePrefix(scan, out + n);
         std::memcpy(out + n, buf, size), n += size;
         std::lock_guard<std::mutex> lk(g_screenMu);
         if (g_frames.size() >= 6) { // (the network's behind: start again at the next keyframe)
@@ -915,6 +969,7 @@ inline void threadFunc(void*) {
                 PsmChargerType charger = PsmChargerType_Unconnected;
                 psmGetBatteryChargePercentage(&battery);
                 psmGetChargerType(&charger);
+                const AccountUid who = user(); // (the phone asks for the profile again when it changes)
                 std::string playing = "null";
                 if (tid)
                     playing = "{\"name\":" + jsonText(name.empty() ? std::string("a game") : name)
@@ -922,7 +977,8 @@ inline void threadFunc(void*) {
                             + ",\"since\":" + std::to_string(sinceMs) + "}";
                 const std::string state = "{\"type\":\"state\",\"playing\":" + playing + ",\"battery\":" + std::to_string(battery)
                                         + ",\"charging\":" + (charger != PsmChargerType_Unconnected ? "true" : "false")
-                                        + ",\"todayMinutes\":" + std::to_string(playedMs / 60000) + "}";
+                                        + ",\"todayMinutes\":" + std::to_string(playedMs / 60000)
+                                        + (accountUidIsValid(&who) ? ",\"user\":\"" + uidHex(who) + "\"" : std::string()) + "}";
                 // Sent when it changes, and every 25 s anyway. With no phone it's only kept (for
                 // the next one's hello).
                 if (!phones) {
@@ -1011,6 +1067,12 @@ inline void threadFunc(void*) {
 } // namespace detail
 
 inline u64 takeLaunch() { return detail::g_launch.exchange(0); }
+// main.cpp: a game was started for [uid] (its profile is the phone's "Me" until another one is).
+inline void noteLaunchUser(AccountUid uid) {
+    if (!accountUidIsValid(&uid)) return;
+    std::lock_guard<std::mutex> lk(detail::g_userMu);
+    detail::g_launchUser = uid;
+}
 inline bool takeSettingsNews() { return detail::g_settingsNew.exchange(false); }
 inline int takePower() { return detail::g_power.exchange(0); }
 // main.cpp's wake handler: the server is restarted (sleep leaves its socket dead).

@@ -221,7 +221,7 @@ class H264Player(
 
     /** A started decoder for the stream [keyframe] begins, or null (tried again at the next one). Not under [lock]. */
     private fun open(keyframe: ByteArray): MediaCodec? {
-        val sets = AnnexB.parameterSets(keyframe)
+        val sets = AnnexB.parameterSets(keyframe) ?: AnnexB.SWITCH_SETS // (a keyframe without them: the recorder's own)
         val c = (newDecoder?.invoke() ?: createDecoder()) ?: return null
         // From here its callbacks count (input buffers it offers while it starts are kept).
         synchronized(lock) { opening = c }

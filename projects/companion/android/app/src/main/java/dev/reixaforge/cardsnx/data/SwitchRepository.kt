@@ -124,6 +124,9 @@ class SwitchRepository(
     private val turns = Mutex()
     @Volatile private var tab = Tab.Home
 
+    /** The account in use on the Switch, as the last state said (null until one says). */
+    private var user: String? = null
+
     /** Reading the cache and the album from disk; flows start empty and fill when it is done. */
     private val loading = scope.launch {
         val cached = withContext(io) { cache.load() }
@@ -159,6 +162,7 @@ class SwitchRepository(
         turns.withLock {
             assembler.clear()
             _state.value = null
+            user = null
             _games.value = emptyList()
             _homebrew.value = emptyList()
             _profile.value = null
@@ -209,21 +213,47 @@ class SwitchRepository(
         }
     }
 
-    /** Every hello follows the link coming Online, so [SwitchLink.send] works here. */
-    private fun cameOnline() {
+    /**
+     * Every hello follows the link coming Online, so [SwitchLink.send] works here. [userChanged]:
+     * the hello named another account than before, whose profile, friends and awards are asked for.
+     */
+    private fun cameOnline(userChanged: Boolean) {
         connection.send(GamesCmd)
         connection.send(HomebrewCmd)
         connection.send(AlbumAfter(album.photos.value.firstOrNull()?.key ?: ""))
-        ask(tab)
+        if (userChanged) askUserData()
+        if (!userChanged || tab !in USER_TABS) ask(tab)
+    }
+
+    /** The profile, friends and awards: all of them are the account's in use. */
+    private fun askUserData() {
+        ask(Tab.Me)
+        ask(Tab.Awards)
+    }
+
+    /**
+     * Remembers the account [state] names; true when it is another one than the last state's (the
+     * Switch's user changed, and what was shown is someone else's). A state without one (an older
+     * Switch build) changes nothing.
+     */
+    private fun noteUser(state: SwitchState?): Boolean {
+        val now = state?.user ?: return false
+        val before = user
+        user = now
+        return before != null && before != now
     }
 
     private suspend fun handle(m: SwitchMessage) {
         when (m) {
             is Hello -> {
+                val changed = noteUser(m.state)
                 m.state?.let { _state.value = it }
-                cameOnline()
+                cameOnline(changed)
             }
-            is SwitchState -> _state.value = m
+            is SwitchState -> {
+                _state.value = m
+                if (noteUser(m)) askUserData()
+            }
             is Games -> {
                 _games.value = sorted(m.games)
                 cache.save(m)
@@ -268,6 +298,11 @@ class SwitchRepository(
                 }
             }
         }
+    }
+
+    private companion object {
+        /** The tabs that show the account's own data (asked for again when the account changes). */
+        val USER_TABS = setOf(Tab.Me, Tab.Awards)
     }
 
     private fun sorted(games: List<Game>): List<Game> = games.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
