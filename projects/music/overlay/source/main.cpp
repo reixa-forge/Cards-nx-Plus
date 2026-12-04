@@ -320,12 +320,17 @@ class Player : public tsl::Gui {
                 return;
             }
         }
-        rc = enableMusicAtBoot();
-        if (R_FAILED(rc)) showError(connection, "Enable music at boot", rc);
+        rc = pmshellInitialize();
+        if (R_SUCCEEDED(rc)) {
+            u64 pid = 0;
+            const NcmProgramLocation location{HOMENX_MUSIC_PROGRAM_ID, NcmStorageId_None, {}};
+            rc = pmshellLaunchProgram(0, &location, &pid);
+            pmshellExit();
+        }
+        if (R_FAILED(rc)) showError(connection, "Start YouTube Music", rc);
         else {
-            connection = "Enabled for next boot. Rebooting…";
-            rc = appletRequestToReboot();
-            if (R_FAILED(rc)) showError(connection, "Request reboot", rc);
+            connection = "Starting YouTube Music…";
+            launchTick = armGetSystemTick();
         }
     }
 
@@ -426,7 +431,7 @@ class Player : public tsl::Gui {
             list->addItem(item);
             return item;
         };
-        enableReboot = row("Enable YouTube Music & reboot", [this] { startInstalledModule(); });
+        enableReboot = row("Start YouTube Music", [this] { startInstalledModule(); });
         enableReboot->setValue("A");
         play = row("Play / pause", [this] { control(SwitubeIpcCommand_PlayPause); });
         play->setValue("Y");
@@ -479,7 +484,10 @@ class Player : public tsl::Gui {
                 return;
             }
             if (!registered) {
-                if (!checkedInstall) checkInstall();
+                if (!checkedInstall) {
+                    checkInstall();
+                    if (installed) startInstalledModule(); // (started for you: nothing to turn on)
+                }
                 if (launchTick && armTicksToNs(now-launchTick) > 8000000000ULL) {
                     launchTick = 0;
                     u64 pid;

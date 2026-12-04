@@ -26,6 +26,13 @@ struct CustomPage {
     bool genre = false;
 };
 
+// A folder in the grid view: some of a page's cards together (their ids, 16 hex digits).
+struct GridFolder {
+    std::string name;
+    int page = 0;
+    std::vector<std::string> titles;
+};
+
 // Writes `data` to `path` on CardsNX's writer thread (Library.cpp): the
 // screen's thread never waits on the SD card, which an install or the
 // pictures can keep busy for seconds. The newest data for a path wins.
@@ -39,6 +46,8 @@ struct Settings {
     static constexpr int kMaxCustomPages = 20; // (8 before the genre pages: every genre gets one)
     static constexpr int kMaxPages = kBuiltinPages + kMaxCustomPages;
     std::vector<CustomPage> customPages;
+    std::vector<GridFolder> folders; // the grid view's folders
+    int gridCard = 0; // a card that opens the grid view: 0 none, 1 at the front, 2 at the back
     bool notificationCards = true;
     bool lockGameBanner = true; // the playing game's background behind the lock screen's clock
     bool lockGameTitle = true;  // its title picture (or name) on the lock screen
@@ -262,6 +271,19 @@ struct Settings {
                     customPages.push_back(std::move(custom));
                     if (customPages.size() == kMaxCustomPages) break;
                 }
+            gridCard = j.value("gridCard", gridCard);
+            folders.clear();
+            if (j.contains("folders") && j["folders"].is_array())
+                for (const auto& f : j["folders"]) {
+                    if (!f.is_object() || !f.contains("name") || !f["name"].is_string()) continue;
+                    GridFolder folder;
+                    folder.name = f["name"].get<std::string>();
+                    folder.page = f.value("page", 0);
+                    if (f.contains("titles") && f["titles"].is_array())
+                        for (const auto& id : f["titles"])
+                            if (id.is_string()) folder.titles.push_back(id.get<std::string>());
+                    if (!folder.name.empty() && folders.size() < 64) folders.push_back(std::move(folder));
+                }
             notificationCards = j.value("notificationCards", notificationCards);
             lastPage = j.value("lastPage", lastPage);
             lockGameBanner = j.value("lockGameBanner", lockGameBanner);
@@ -383,6 +405,9 @@ struct Settings {
             if (page.genre) p["genre"] = true;
             j["customPages"].push_back(std::move(p));
         }
+        j["gridCard"] = gridCard;
+        j["folders"] = nlohmann::json::array();
+        for (const auto& f : folders) j["folders"].push_back({{"name", f.name}, {"page", f.page}, {"titles", f.titles}});
         j["notificationCards"] = notificationCards;
         j["favourites"] = favourites;
         j["nextendoAlerts"] = nextendoAlerts;
