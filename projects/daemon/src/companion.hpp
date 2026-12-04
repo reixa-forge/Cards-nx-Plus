@@ -171,10 +171,11 @@ inline int today() {
     return t.year * 10000 + t.month * 100 + t.day;
 }
 
-// Who's using the Switch, for the profile, friends and the state's "user": the account the running
-// game opened (ListOpenUsers, acc cmd 3: libnx has no wrapper), else the one the last game was
-// started with (main.cpp: noteLaunchUser), else the menu's locked launch profile (home.json), else
-// the account last opened, else the first. The launch user is written by the main thread.
+// Who's using the Switch, for the profile, friends and the state's "user": the account selected in
+// the menu (its locked launch profile in home.json: the menu always keeps one, and games start as
+// it), else the account the running game opened (ListOpenUsers, acc cmd 3: libnx has no wrapper),
+// else the one the last game was started with (main.cpp: noteLaunchUser), else the account last
+// opened, else the first. The launch user is written by the main thread.
 inline std::mutex g_userMu;
 inline AccountUid g_launchUser{};
 
@@ -205,42 +206,68 @@ inline bool uidFromHex(const std::string& s, AccountUid& out) {
     return true;
 }
 
-// The menu's locked launch profile, read again at most every 15 s.
+// The menu's selected (locked) profile: home.json is read again whenever it changes (its time or
+// size), so a new pick shows on the phone within a state tick. Companion thread only.
 inline bool lockedUser(AccountUid& out) {
-    static u64 readAt = 0;
-    static bool have = false;
+    constexpr const char* kHome = "sdmc:/config/CardsNX/home.json";
+    static bool known = false, have = false;
+    static time_t mtime = 0;
+    static off_t size = 0;
     static AccountUid locked{};
-    const u64 t = armTicksToNs(armGetSystemTick()) / 1'000'000ULL;
-    if (!readAt || t - readAt > 15000) {
-        readAt = t ? t : 1;
+    struct stat st{};
+    if (stat(kHome, &st) != 0) {
+        known = have = false;
+        return false;
+    }
+    if (!known || st.st_mtime != mtime || st.st_size != size) {
+        known = true;
+        mtime = st.st_mtime;
+        size = st.st_size;
         have = false;
         try {
-            std::ifstream f("sdmc:/config/CardsNX/home.json");
+            std::ifstream f(kHome);
             const auto j = f ? nlohmann::json::parse(f, nullptr, false) : nlohmann::json();
-            if (j.is_object() && j.value("defaultProfileEnabled", false) && j.contains("defaultProfileUid")
-                && j["defaultProfileUid"].is_string())
+            if (j.is_object() && j.contains("defaultProfileEnabled") && j["defaultProfileEnabled"].is_boolean()
+                && j["defaultProfileEnabled"].get<bool>() && j.contains("defaultProfileUid") && j["defaultProfileUid"].is_string())
                 have = uidFromHex(j["defaultProfileUid"].get<std::string>(), locked);
         } catch (...) {
             have = false;
         }
+        if (!have) known = false; // (half-written by the menu, or no pick: read again next time)
     }
     if (have) out = locked;
     return have;
 }
 
-inline AccountUid user() {
+inline const char* userSource(int i) {
+    static constexpr const char* kNames[] = {"none", "menu", "game", "launch", "last opened", "first"};
+    return kNames[i];
+}
+
+inline AccountUid user(int* source = nullptr) {
     AccountUid uid{};
-    if (openUser(uid)) return uid;
+    auto from = [&](int s) {
+        if (source) *source = s;
+        return uid;
+    };
+    if (lockedUser(uid)) return from(1);
+    if (openUser(uid)) return from(2);
     {
         std::lock_guard<std::mutex> lk(g_userMu);
-        if (accountUidIsValid(&g_launchUser)) return g_launchUser;
+        if (accountUidIsValid(&g_launchUser)) {
+            uid = g_launchUser;
+            return from(3);
+        }
     }
-    if (lockedUser(uid)) return uid;
-    if (R_SUCCEEDED(accountGetLastOpenedUser(&uid)) && accountUidIsValid(&uid)) return uid;
+    if (R_SUCCEEDED(accountGetLastOpenedUser(&uid)) && accountUidIsValid(&uid)) return from(4);
     AccountUid all[ACC_USER_LIST_SIZE]{};
     s32 n = 0;
-    if (R_SUCCEEDED(accountListAllUsers(all, ACC_USER_LIST_SIZE, &n)) && n > 0) return all[0];
-    return AccountUid{};
+    if (R_SUCCEEDED(accountListAllUsers(all, ACC_USER_LIST_SIZE, &n)) && n > 0) {
+        uid = all[0];
+        return from(5);
+    }
+    uid = AccountUid{};
+    return from(0);
 }
 
 inline std::string uidHex(const AccountUid& u) {
@@ -872,6 +899,7 @@ inline void threadFunc(void*) {
     bool pmUp = false, albumKnown = false;
     u64 cfgAt = 0, startAt = 0, stateAt = 0, sentAt = 0, lastTick = 0, playedMs = 0, albumAt = 0, albumCount = 0;
     u64 seenTid = 0, hbAt = 0;
+    AccountUid loggedUser{}; // (the last account written to companion.log)
     long long sinceMs = 0;
     int day = 0;
     std::string name, hbPath, albumNewest, serverKey;
@@ -975,7 +1003,12 @@ inline void threadFunc(void*) {
                 PsmChargerType charger = PsmChargerType_Unconnected;
                 psmGetBatteryChargePercentage(&battery);
                 psmGetChargerType(&charger);
-                const AccountUid who = user(); // (the phone asks for the profile again when it changes)
+                int whoFrom = 0;
+                const AccountUid who = user(&whoFrom); // (the phone asks for the profile again when it changes)
+                if (who.uid[0] != loggedUser.uid[0] || who.uid[1] != loggedUser.uid[1]) {
+                    loggedUser = who;
+                    clog("user %s (%s)", uidHex(who).c_str(), userSource(whoFrom));
+                }
                 std::string playing = "null";
                 if (tid)
                     playing = "{\"name\":" + jsonText(name.empty() ? std::string("a game") : name)
