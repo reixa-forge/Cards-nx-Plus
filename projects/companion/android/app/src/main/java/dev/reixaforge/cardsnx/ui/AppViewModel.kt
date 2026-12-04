@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.SwitchLink
+import dev.reixaforge.cardsnx.data.FilesModel
 import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
@@ -37,6 +38,8 @@ class AppViewModel(
     private val repaired: (PairedSwitch) -> Unit = {},
     /** "Check for updates" in Settings (null: no update row actions, as in tests). */
     val updates: UpdateModel? = null,
+    /** The Files screen, the Switch's SD card (null: no Files row, as in tests). */
+    val files: FilesModel? = null,
 ) : ViewModel() {
 
     val pairState: StateFlow<PairState> = store.paired

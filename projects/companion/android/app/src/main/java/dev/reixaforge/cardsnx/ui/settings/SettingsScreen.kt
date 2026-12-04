@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -176,6 +177,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     updates: UpdateModel? = null,
+    onFiles: (() -> Unit)? = null,
 ) {
     val linkState by link.state.collectAsStateWithLifecycle()
     val values by repository.settings.collectAsStateWithLifecycle()
@@ -197,6 +199,7 @@ fun SettingsRoute(
         onForget = onForget,
         modifier = modifier,
         contentPadding = contentPadding,
+        onFiles = onFiles,
         update = update,
         onCheckUpdate = { updates?.check() },
         onUpdate = {
@@ -253,6 +256,8 @@ fun SettingsScreen(
     onForget: () -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    /** Opens the Files screen (the Switch's SD card); null: no such row. */
+    onFiles: (() -> Unit)? = null,
     version: String = BuildConfig.VERSION_NAME,
     update: UpdateUi = UpdateUi.Idle,
     onCheckUpdate: () -> Unit = {},
@@ -313,6 +318,15 @@ fun SettingsScreen(
             }
         }
 
+        if (onFiles != null) {
+            item(key = "title-sd", contentType = "title") { SectionTitle("Switch") }
+            item(key = "files") {
+                ActionRow(Icons.Rounded.Folder, "Files on the SD card", first = true, last = true) {
+                    haptics.tick()
+                    onFiles()
+                }
+            }
+        }
         // The app itself: pairing, version and updates, licences.
         item(key = "title-app", contentType = "title") { SectionTitle("App") }
         item(key = "pair") {
