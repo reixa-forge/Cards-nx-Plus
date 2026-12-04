@@ -6,7 +6,8 @@
 // ?key=. Up to 2 phones at once. Each gets a hello with the last state, then what's playing, the
 // battery and today's play time, and each new screenshot. The web app asks for the rest
 // ({"cmd":...}): games, launch (main.cpp hands it to the menu), album, profile, friends,
-// achievements, settings and set (CardsNX takes config/CardsNX/companion_set.json). Pictures go as
+// achievements, settings and set (CardsNX takes config/CardsNX/companion_set.json). The Files tab
+// browses and downloads from the SD over plain HTTP (/fs/list, /fs/file, read-only). Pictures go as
 // base64 parts ({"type":"pic"}). It uses the Discord status's network pieces (presence.hpp): the
 // newlib heap (the server's buffers too) and the shared network start.
 #include "achievements_watch.hpp"
@@ -808,6 +809,7 @@ inline void threadFunc(void*) {
     scfg.icon = [](uint64_t tid) { return switchu::control_cache::readIcon(tid); };
     scfg.nowMs = msNow;
     scfg.log = [](const char* line) { clog("%s", line); };
+    scfg.fsRoot = "sdmc:"; // the Files tab: the SD, read-only (/fs/list, /fs/file: lan_fs.hpp)
     Cfg cfg;
     bool pmUp = false, albumKnown = false;
     u64 cfgAt = 0, startAt = 0, stateAt = 0, sentAt = 0, lastTick = 0, playedMs = 0, albumAt = 0, albumCount = 0;
@@ -978,6 +980,13 @@ inline void threadFunc(void*) {
                 if (gw.phones()) gw.sendBinary(f.data, f.size); // (it copies; a phone still taking the last one skips it)
                 nlFree(f.data);
                 f.data = nullptr; // (sent: not freed again by FrameBatch)
+            }
+            if (gw.streaming()) { // a file download goes out a few pieces per pump: pump it often meanwhile
+                for (int i = 0; i < 20 && gw.streaming() && g_run.load(); i++) {
+                    svcSleepThread(1'000'000ULL);
+                    gw.pump(g_inbox, g_joined); // (what the phones send waits for the next round)
+                }
+                continue;
             }
             svcSleepThread(g_screenWanted.load() ? 8'000'000ULL : 50'000'000ULL);
         } catch (const std::exception& e) {
