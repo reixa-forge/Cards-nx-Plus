@@ -219,6 +219,35 @@ class SwitchRepositoryTest {
     }
 
     @Test
+    fun another_switch_user_asks_for_their_profile_friends_and_awards() = runTest {
+        val link = FakeLink()
+        val r = repo(link)
+        val a = "0123456789ABCDEF0123456789ABCDEF"
+        val b = "FEDCBA9876543210FEDCBA9876543210"
+        link.comesOnline(Hello(true, SwitchState(null, 80, false, 12, a)))
+        assertEquals(listOf(GamesCmd, HomebrewCmd, AlbumAfter("")), link.sent) // (the first account: nothing extra)
+
+        link.sent.clear()
+        link.emit(SwitchState(null, 79, false, 12, a)) // (same account: nothing asked)
+        link.emit(SwitchState(null, 79, false, 12, null)) // (an older Switch build: says nothing)
+        assertTrue(link.sent.isEmpty())
+
+        link.emit(SwitchState(null, 79, false, 12, b))
+        assertEquals(listOf(ProfileCmd, FriendsCmd(emptyList()), AchievementsCmd), link.sent)
+        assertEquals(b, r.state.value?.user)
+
+        // Changed while away, on the Me tab: asked once, not twice.
+        r.refresh(Tab.Me)
+        link.state.value = LinkState.Offline
+        link.sent.clear()
+        link.comesOnline(Hello(true, SwitchState(null, 70, false, 12, a)))
+        assertEquals(
+            listOf(GamesCmd, HomebrewCmd, AlbumAfter(""), ProfileCmd, FriendsCmd(emptyList()), AchievementsCmd),
+            link.sent,
+        )
+    }
+
+    @Test
     fun toast_and_alert_become_notices() = runTest {
         val link = FakeLink()
         val r = repo(link)

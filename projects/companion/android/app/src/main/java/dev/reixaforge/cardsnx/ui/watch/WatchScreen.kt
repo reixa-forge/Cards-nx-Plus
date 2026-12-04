@@ -1,8 +1,11 @@
 package dev.reixaforge.cardsnx.ui.watch
 
+import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,11 +13,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
@@ -22,11 +27,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,21 +51,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,6 +75,7 @@ import dev.reixaforge.cardsnx.connection.SwitchLink
 import dev.reixaforge.cardsnx.protocol.Command
 import dev.reixaforge.cardsnx.protocol.Screen
 import dev.reixaforge.cardsnx.protocol.ScreenOff
+import dev.reixaforge.cardsnx.ui.components.FullScreenDialogWindow
 import dev.reixaforge.cardsnx.ui.components.findActivity
 import dev.reixaforge.cardsnx.ui.theme.Cards
 import kotlin.coroutines.CoroutineContext
@@ -91,6 +100,11 @@ const val MAX_OPEN_FAILURES = 3
 
 /** Once the picture is live, the close button and label hide after this long (a tap shows them). */
 private const val CHROME_MS = 3_000L
+
+/** The longest the screen waits for the phone to turn to landscape before showing anyway. */
+private const val TURN_WAIT_MS = 700L
+
+private const val VIDEO_RATIO = VIDEO_WIDTH.toFloat() / VIDEO_HEIGHT
 
 object WatchTags {
     const val SCREEN = "watchScreen"
@@ -276,20 +290,31 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
         onDispose { if (activity != null && before != null) activity.requestedOrientation = before }
     }
 
+    // Shown once the turn to landscape has happened, so nothing is laid out upright first and then
+    // turned while the picture loads; black over the app meanwhile. Where the system doesn't turn
+    // the app (some tablets, a window in multi-window), it is shown after [TURN_WAIT_MS] anyway.
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(TURN_WAIT_MS)
+        waited = true
+    }
+    if (!landscape && !waited) {
+        BackHandler(onBack = onClose)
+        Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { } })
+        return
+    }
+
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                WindowCompat.getInsetsController(window, view).apply {
-                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    hide(WindowInsetsCompat.Type.systemBars())
-                }
-            }
-            onDispose { }
+        FullScreenDialogWindow()
+        val context = LocalContext.current
+        var fill by remember { mutableStateOf(WatchPrefs.fill(context)) }
+        val toggleFill = {
+            fill = !fill
+            WatchPrefs.setFill(context, fill)
         }
         var chrome by remember { mutableStateOf(true) }
         LaunchedEffect(chrome, showing) {
@@ -303,7 +328,7 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                 .fillMaxSize()
                 .background(Color.Black)
                 .testTag(WatchTags.SCREEN)
-                .clickable(remember { MutableInteractionSource() }, indication = null) { chrome = !chrome },
+                .pointerInput(Unit) { detectTapGestures(onTap = { chrome = !chrome }, onDoubleTap = { toggleFill() }) },
         ) {
             AndroidView(
                 factory = { context ->
@@ -321,7 +346,11 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                         })
                     }
                 },
-                modifier = Modifier.align(Alignment.Center).aspectRatio(VIDEO_WIDTH.toFloat() / VIDEO_HEIGHT),
+                modifier = if (fill) {
+                    Modifier.fillMaxSize().cover(VIDEO_RATIO)
+                } else {
+                    Modifier.align(Alignment.Center).aspectRatio(VIDEO_RATIO)
+                },
             )
 
             val online = linkState is LinkState.Online
@@ -350,7 +379,15 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f)) { if (showing && online) Badge("Live from your Switch", Cards.Red) }
-                    CloseButton(onClose)
+                    if (showing) {
+                        RoundButton(
+                            if (fill) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            if (fill) "Fit to screen" else "Fill screen",
+                            toggleFill,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    RoundButton(Icons.Rounded.Close, "Close", onClose)
                 }
             }
         }
@@ -404,16 +441,41 @@ private fun Badge(text: String, dot: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/** A round button over the picture: close, fill or fit. */
 @Composable
-private fun CloseButton(onClose: () -> Unit) {
+private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(44.dp)
             .background(Color(0xB3070B1D), CircleShape)
             .border(1.dp, Cards.Line, CircleShape)
-            .clickable(source, ripple(bounded = false), role = Role.Button, onClickLabel = "Close", onClick = onClose)
-            .semantics { contentDescription = "Close" },
+            .clickable(source, ripple(bounded = false), role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.Close, contentDescription = null, tint = Cards.Ink) }
+    ) { Icon(icon, contentDescription = null, tint = Cards.Ink) }
+}
+
+/**
+ * Sizes the content to cover the whole space at [ratio] (width / height), centred: what sticks out
+ * on two sides is cut off by the screen's edges (filling the screen without stretching the picture).
+ */
+internal fun Modifier.cover(ratio: Float): Modifier = layout { measurable, constraints ->
+    val w = constraints.maxWidth
+    val h = constraints.maxHeight
+    val (cw, ch) = coverSize(w, h, ratio)
+    val placeable = measurable.measure(Constraints.fixed(cw, ch))
+    layout(w, h) { placeable.place((w - cw) / 2, (h - ch) / 2) }
+}
+
+/** Whether the picture fills the screen (cut at two sides) or fits in it, kept on the phone. */
+object WatchPrefs {
+    private const val FILE = "watch"
+    private const val FILL = "fill"
+
+    fun fill(context: Context): Boolean = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(FILL, false)
+
+    fun setFill(context: Context, fill: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(FILL, fill).apply()
+    }
 }

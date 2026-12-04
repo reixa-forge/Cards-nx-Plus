@@ -21,6 +21,14 @@ class CodecTest {
     private fun json(cmd: Command): JsonObject = Json.parseToJsonElement(Codec.encode(cmd)).jsonObject
 
     @Test
+    fun state_carries_the_switch_user() {
+        val text = """{"type":"state","playing":null,"battery":50,"charging":false,"todayMinutes":3,"user":"0123456789ABCDEF0123456789ABCDEF"}"""
+        assertEquals(SwitchState(null, 50, false, 3, "0123456789ABCDEF0123456789ABCDEF"), Codec.decode(text))
+        val empty = """{"type":"state","playing":null,"battery":50,"charging":false,"todayMinutes":3,"user":""}"""
+        assertEquals(SwitchState(null, 50, false, 3, null), Codec.decode(empty))
+    }
+
+    @Test
     fun decode_every_fixture() {
         val state = SwitchState(Playing("Super Mario Odyssey", "0100000000010000", 1764691234567L), 64, true, 42)
         assertEquals(state, decodeFixture("state"))

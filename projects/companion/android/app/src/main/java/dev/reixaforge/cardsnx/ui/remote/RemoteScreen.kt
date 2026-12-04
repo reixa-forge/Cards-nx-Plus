@@ -81,7 +81,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -99,10 +98,6 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -123,6 +118,7 @@ import dev.reixaforge.cardsnx.protocol.Type
 import dev.reixaforge.cardsnx.ui.components.AccentButton
 import dev.reixaforge.cardsnx.ui.components.CardsSlider
 import dev.reixaforge.cardsnx.ui.components.Eyebrow
+import dev.reixaforge.cardsnx.ui.components.FullScreenDialogWindow
 import dev.reixaforge.cardsnx.ui.components.Haptics
 import dev.reixaforge.cardsnx.ui.components.MutedText
 import dev.reixaforge.cardsnx.ui.components.Panel
@@ -574,17 +570,7 @@ private fun FullPad(pad: PadController, haptics: Haptics, onClose: () -> Unit) {
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                WindowCompat.getInsetsController(window, view).apply {
-                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    hide(WindowInsetsCompat.Type.systemBars())
-                }
-            }
-            onDispose { pad.releaseAll() }
-        }
+        FullScreenDialogWindow(onDispose = pad::releaseAll)
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()

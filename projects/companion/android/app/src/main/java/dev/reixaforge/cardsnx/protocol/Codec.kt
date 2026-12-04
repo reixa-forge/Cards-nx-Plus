@@ -65,7 +65,7 @@ object Codec {
             is JsonObject -> Playing(p.str("name") ?: return null, p.str("tid"), p.long("since") ?: return null)
             else -> return null
         }
-        return SwitchState(playing, battery, charging, today)
+        return SwitchState(playing, battery, charging, today, o.str("user")?.takeIf { it.isNotEmpty() })
     }
 
     private fun game(e: JsonElement): Game? {

@@ -7,8 +7,17 @@ sealed interface SwitchMessage
 
 data class Hello(val online: Boolean, val state: SwitchState?) : SwitchMessage
 
-/** The `state` message; `hello` carries the same fields. */
-data class SwitchState(val playing: Playing?, val battery: Int, val charging: Boolean, val todayMinutes: Int) : SwitchMessage
+/**
+ * The `state` message; `hello` carries the same fields. [user] is the account in use on the Switch
+ * (32 hex digits; missing from older Switch builds): the profile, friends and awards are that one's.
+ */
+data class SwitchState(
+    val playing: Playing?,
+    val battery: Int,
+    val charging: Boolean,
+    val todayMinutes: Int,
+    val user: String? = null,
+) : SwitchMessage
 
 /** `tid` is missing while a homebrew app runs; `since` is in milliseconds. */
 data class Playing(val name: String, val tid: String?, val since: Long)

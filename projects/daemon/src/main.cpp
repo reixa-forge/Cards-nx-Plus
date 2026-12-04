@@ -2581,6 +2581,7 @@ static bool handleAction(daemon::SystemAction& action) {
                     g_homebrewHostTitleId = host;
                     g_homebrewLaunchedAt = armGetSystemTick();
                     rc = daemon::app::launch(host, action.uid);
+                    if (R_SUCCEEDED(rc)) switchu::daemon::companion::noteLaunchUser(action.uid);
                 }
                 if (R_SUCCEEDED(rc)) {
                     g_systemHasForeground = false;
@@ -2614,7 +2615,10 @@ static bool handleAction(daemon::SystemAction& action) {
             diag::begin("APP", "Game launch BEGIN");
             Result rc = diag::end("APP", "Game launch END", daemon::app::launch(action.titleId, action.uid));
             diag::stage.store("daemon main loop");
-            if (R_SUCCEEDED(rc)) g_systemHasForeground = false;
+            if (R_SUCCEEDED(rc)) {
+                g_systemHasForeground = false;
+                switchu::daemon::companion::noteLaunchUser(action.uid); // (the phone's profile follows it)
+            }
             recordOperationResult(action.requestId, smi::SystemMessage::LaunchApplication,
                                   rc, action.titleId);
             if (R_FAILED(rc)) {

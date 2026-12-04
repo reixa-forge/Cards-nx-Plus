@@ -33,7 +33,7 @@ the user's Switch on the home network and to nothing else.
   `projects/companion/web/index.html` `connect()`):**
   - WebSocket `ws://<ip>:8765/ws?key=<key>`; wrong key → HTTP 403 (and a 2 s per-IP cooldown on the Switch).
   - Switch → phone text JSON `type`s: `hello` (`online`, `state`), `state` (`playing{name,tid?,since}|null`,
-    `battery`, `charging`, `todayMinutes`; at least every ~27 s), `games` (`[{tid,name}]`), `homebrew`
+    `battery`, `charging`, `todayMinutes`, `user` (the account in use, 32 hex digits; the app asks for the profile, friends and awards again when it changes); at least every ~27 s), `games` (`[{tid,name}]`), `homebrew`
     (`list[{name,path}]`), `pic` (base64 JPEG in parts: `kind` photo|avatar|friend, `key`, `part`, `parts`, `data`,
     photo extras `game`, `video`), `profile`, `friends` (`[{id,name,status,last,fav}]`), `achievements`
     (`watching,hours,played,earned[],left[]`), `settings` (`values{...}`), `music`, `sys` (`brightness`),

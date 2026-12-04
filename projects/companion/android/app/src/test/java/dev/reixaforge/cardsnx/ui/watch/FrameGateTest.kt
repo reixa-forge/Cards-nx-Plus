@@ -86,6 +86,20 @@ class FrameGateTest {
         assertNull(AnnexB.parameterSets(slice))
     }
 
+    @Test
+    fun switch_sets_are_the_recorders_720p_high_profile() {
+        val (sps, pps) = AnnexB.SWITCH_SETS
+        val au = sps + pps
+        val nals = AnnexB.nalUnits(au)
+        assertEquals(2, nals.size)
+        assertEquals(AnnexB.NAL_SPS, au[nals[0].first].toInt() and 0x1F)
+        assertEquals(AnnexB.NAL_PPS, au[nals[1].first].toInt() and 0x1F)
+        assertEquals(100, au[nals[0].first + 1].toInt()) // (High)
+        assertEquals(AnnexB.Sps(8, false), AnnexB.parseSps(au, nals[0]))
+        // The same bytes the daemon puts in front of a keyframe (screen_nal.hpp).
+        assertArrayEquals(sps, AnnexB.parameterSets(au)!!.first)
+    }
+
     private fun key(log2: Int = 4) = byteArrayOf(1) + sps(log2) + slice(5, true, 0, log2)
     private fun p(frameNum: Int, ref: Boolean = true, log2: Int = 4) = byteArrayOf(0) + slice(1, ref, frameNum, log2)
 
