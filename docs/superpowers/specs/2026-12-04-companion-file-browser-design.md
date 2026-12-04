@@ -1,4 +1,4 @@
-# Companion app: browse the Switch's SD card (read-only)
+# Companion app: the Switch's SD card (browse, download, upload, rename, delete)
 
 ## Why
 The user wants to see what is on the Switch's SD card from the phone and pull files off it
@@ -7,10 +7,22 @@ The user wants to see what is on the Switch's SD card from the phone and pull fi
 ## Scope
 - Goals: list any folder of `sdmc:/`, download any file to the phone (`Download/CardsNX`),
   resume after a Wi-Fi drop, keep the rest of the companion responsive while a file streams.
-- Non-goals (this change): upload, rename, delete, move. They change the SD over Wi-Fi and
-  need their own design (confirmations, protected folders such as `atmosphere/`).
+- Also (the user chose the full file manager on 2026-12-04): upload a file from the phone,
+  make a folder, rename, delete (files and whole folders). Not: move between folders,
+  overwrite, edit in place.
 - Anti-goals: anything that can reach outside `sdmc:/`; anything that grows the daemon's
   memory with the file size; changes to the WebSocket protocol (another thread is changing it).
+
+## Changes (daemon)
+- `PUT /fs/file?path=` (Content-Length, at most 4 GB - 1): written to `.<name>.cardsnx-part`
+  beside the target, renamed when complete; never replaces a file (409); 507 on a write
+  failure; cut or silent for 30 s: the part file is removed. Shares the transfer slot.
+- `POST /fs/mkdir`, `POST /fs/rename?to=<name>` (same folder only), `POST /fs/delete` (whole
+  folders, 64 names at a time so memory stays small; 503 while a transfer runs).
+- Protected (403 "Protected Folder", for every change, either side of a rename): `/`,
+  `atmosphere`, `bootloader`, `Nintendo`, `emummc`, `sept`, `exosphere` (any case) and the
+  top-level `hbmenu.nro`, `payload.bin`, `boot.dat`, `boot.ini`, `exosphere.ini`,
+  `reboot_payload.bin`. Reading them stays allowed.
 
 ## Approaches
 1. **HTTP endpoints next to `/icon` (chosen).** `/fs/list` and `/fs/file`, key-checked like
@@ -34,6 +46,17 @@ The user wants to see what is on the Switch's SD card from the phone and pull fi
   companion loop pumps every 1 ms while a download runs (messages wait up to ~20 ms).
 - A file that shrinks mid-download cuts the connection (never a wrong Content-Length).
 
+## Changes (daemon)
+- `PUT /fs/file?path=` (Content-Length, at most 4 GB - 1): written to `.<name>.cardsnx-part`
+  beside the target, renamed when complete; never replaces a file (409); 507 on a write
+  failure; cut or silent for 30 s: the part file is removed. Shares the transfer slot.
+- `POST /fs/mkdir`, `POST /fs/rename?to=<name>` (same folder only), `POST /fs/delete` (whole
+  folders, 64 names at a time so memory stays small; 503 while a transfer runs).
+- Protected (403 "Protected Folder", for every change, either side of a rename): `/`,
+  `atmosphere`, `bootloader`, `Nintendo`, `emummc`, `sept`, `exosphere` (any case) and the
+  top-level `hbmenu.nro`, `payload.bin`, `boot.dat`, `boot.ini`, `exosphere.ini`,
+  `reboot_payload.bin`. Reading them stays allowed.
+
 ## App
 - `SwitchFiles`: list (all pages, max 10 000 entries), download (resume with Range up to 3
   times, wait up to 10 times on 503), over the Wi-Fi-bound client.
@@ -42,6 +65,8 @@ The user wants to see what is on the Switch's SD card from the phone and pull fi
   to confirm and download; progress bar with Stop. Saved via MediaStore (Android 10+) or the
   public Download folder after the storage permission (8-9); partial files are removed.
 
+- + menu: Upload a file (system picker), New folder. Each row's ⋮: Rename, Delete (asks
+  first; a folder says "and everything in it"). Hidden on protected paths.
+
 ## Left to the builder / later
-- Upload/delete (needs a decision from the user).
 - A foreground service so a multi-GB download survives the app going to the background.

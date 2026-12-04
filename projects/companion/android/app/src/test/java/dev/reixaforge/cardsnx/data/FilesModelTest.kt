@@ -157,6 +157,55 @@ class FilesModelTest {
         assertEquals(1, server.requestCount) // nothing asked of the Switch
     }
 
+    @Test
+    fun uploadsIntoTheFolderAndShowsIt() = runBlocking {
+        server.enqueue(page())
+        model.open("/")
+        settled("/")
+        server.enqueue(MockResponse().setResponseCode(201))
+        server.enqueue(page("""{"name":"new.txt","dir":false,"size":3,"mtime":0}"""))
+        val notice = nextNotice()
+        assertTrue(model.startUpload("new.txt", 3) { "abc".byteInputStream() })
+        assertEquals("Sent new.txt to your Switch", notice.await())
+        server.takeRequest()
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/new.txt", put.requestUrl!!.queryParameter("path"))
+        assertEquals("abc", put.body.readUtf8())
+        assertEquals(listOf("new.txt"), (settled("/") as FolderState.Ready).entries.map { it.name })
+        assertFalse(model.startUpload("a/b", 1) { "x".byteInputStream() })
+    }
+
+    @Test
+    fun uploadThatExistsSaysSo() = runBlocking {
+        server.enqueue(page())
+        model.open("/")
+        settled("/")
+        server.enqueue(MockResponse().setResponseCode(409))
+        val notice = nextNotice()
+        assertTrue(model.startUpload("x", 1) { "x".byteInputStream() })
+        assertEquals("There's already a x there", notice.await())
+    }
+
+    @Test
+    fun changesReloadAndSay() = runBlocking {
+        server.enqueue(page("""{"name":"old","dir":true,"size":0,"mtime":0}"""))
+        model.open("/")
+        val entry = (settled("/") as FolderState.Ready).entries.single()
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(page("""{"name":"new","dir":true,"size":0,"mtime":0}"""))
+        var notice = nextNotice()
+        model.rename(entry, "new")
+        assertEquals("Renamed to new", notice.await())
+        assertEquals("new", (settled("/") as FolderState.Ready).entries.single().name)
+
+        server.enqueue(MockResponse().setResponseCode(403).setStatus("HTTP/1.1 403 Protected Folder"))
+        server.enqueue(page())
+        notice = nextNotice()
+        model.delete(entry)
+        assertEquals("That's protected: it can't be changed from the phone", notice.await())
+    }
+
     private fun <T : Any> kotlinx.coroutines.flow.Flow<T?>.filterIsInstanceNotNull() =
         kotlinx.coroutines.flow.flow { collect { if (it != null) emit(it) } }
 }

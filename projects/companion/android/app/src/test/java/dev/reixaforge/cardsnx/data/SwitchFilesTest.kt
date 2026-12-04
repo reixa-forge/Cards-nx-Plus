@@ -190,6 +190,67 @@ class SwitchFilesTest {
     }
 
     @Test
+    fun uploads() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201))
+        val data = ByteArray(200_000) { (it % 7).toByte() }
+        val seen = mutableListOf<Long>()
+        files.upload(ip, key, "/switch/a b.nro", data.inputStream(), data.size.toLong()) { d, _ -> seen += d }
+        val r = server.takeRequest()
+        assertEquals("PUT", r.method)
+        assertEquals("/switch/a b.nro", r.requestUrl!!.queryParameter("path"))
+        assertEquals(data.size.toString(), r.getHeader("Content-Length"))
+        assertArrayEquals(data, r.body.readByteArray())
+        assertEquals(data.size.toLong(), seen.last())
+
+        for ((code, reason, error) in listOf(
+            Triple(409, "Already There", SdError.Exists),
+            Triple(403, "Protected Folder", SdError.Protected),
+            Triple(403, "Forbidden", SdError.WrongKey),
+            Triple(507, "Can't Write", SdError.CardFull),
+        )) {
+            server.enqueue(MockResponse().setResponseCode(code).setStatus("HTTP/1.1 $code $reason"))
+            try {
+                files.upload(ip, key, "/x", ByteArray(3).inputStream(), 3)
+                fail("no error for $code $reason")
+            } catch (e: SdException) {
+                assertEquals(error, e.error)
+            }
+        }
+        // a source shorter than it said: never sent as if complete
+        server.enqueue(MockResponse().setResponseCode(201))
+        try {
+            files.upload(ip, key, "/x", ByteArray(3).inputStream(), 10)
+            fail()
+        } catch (e: SdException) {
+        }
+    }
+
+    @Test
+    fun changes() = runBlocking {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(if (it == 0) 201 else 200)) }
+        files.mkdir(ip, key, "/switch/new")
+        files.rename(ip, key, "/switch/new", "old & new")
+        files.delete(ip, key, "/switch/old & new")
+        val mk = server.takeRequest()
+        assertEquals("POST", mk.method)
+        assertEquals("/fs/mkdir", mk.requestUrl!!.encodedPath)
+        val rn = server.takeRequest()
+        assertEquals("/fs/rename", rn.requestUrl!!.encodedPath)
+        assertEquals("old & new", rn.requestUrl!!.queryParameter("to"))
+        val del = server.takeRequest()
+        assertEquals("/fs/delete", del.requestUrl!!.encodedPath)
+        assertEquals("/switch/old & new", del.requestUrl!!.queryParameter("path"))
+    }
+
+    @Test
+    fun protectedAndNames() {
+        assertTrue(sdProtected("/") && sdProtected("/atmosphere") && sdProtected("/Atmosphere/x") && sdProtected("/payload.bin"))
+        assertFalse(sdProtected("/switch") || sdProtected("/switch/payload.bin") || sdProtected("/atmosphere2"))
+        assertTrue(sdNameOk("a b.nro"))
+        assertFalse(sdNameOk("") || sdNameOk("..") || sdNameOk("a/b") || sdNameOk("a:b") || sdNameOk("a\\b") || sdNameOk(" "))
+    }
+
+    @Test
     fun parsePage() {
         val (entries, next) = SwitchFiles.parsePage("""{"entries":[{"name":"x","dir":"true"},{"name":"y","dir":false,"size":-4}],"next":512}""")
         assertEquals(listOf(SdEntry("x", true, 0, 0), SdEntry("y", false, 0, 0)), entries)

@@ -1,6 +1,8 @@
 package dev.reixaforge.cardsnx.ui.files
 
 import android.Manifest
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,10 +33,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +74,8 @@ import dev.reixaforge.cardsnx.data.SdEntry
 import dev.reixaforge.cardsnx.data.SwitchFiles
 import dev.reixaforge.cardsnx.data.sdChild
 import dev.reixaforge.cardsnx.data.sdCrumbs
+import dev.reixaforge.cardsnx.data.sdNameOk
+import dev.reixaforge.cardsnx.data.sdProtected
 import dev.reixaforge.cardsnx.data.sizeText
 import dev.reixaforge.cardsnx.ui.album.saveNeedsPermission
 import dev.reixaforge.cardsnx.ui.components.GroupRow
@@ -81,7 +94,11 @@ object FilesTags {
     const val LIST = "files-list"
     const val BACK = "files-back"
     const val DOWNLOAD = "files-download"
+    const val ADD = "files-add"
+    const val CONFIRM = "files-confirm"
+    const val NAME = "files-name"
     fun row(name: String) = "files-row-$name"
+    fun more(name: String) = "files-more-$name"
 }
 
 /**
@@ -95,10 +112,39 @@ fun FilesScreen(model: FilesModel, onClose: () -> Unit) {
     val download by model.download.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
     val context = LocalContext.current
-    var asking by remember { mutableStateOf<SdEntry?>(null) }
     // Android 8–9: the file waiting for the storage answer (by name, in the folder on screen).
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val currentFolder by rememberUpdatedState(folder)
+    var asking by remember { mutableStateOf<SdEntry?>(null) }
+    var adding by remember { mutableStateOf(false) }       // the + menu
+    var naming by remember { mutableStateOf<Naming?>(null) } // new folder / rename
+    var deleting by remember { mutableStateOf<SdEntry?>(null) }
+    val canAdd = !sdProtected(sdChild(folder.path, "x"))
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        var name: String? = null
+        var size = -1L
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    name = c.getString(0)
+                    if (!c.isNull(1)) size = c.getLong(1)
+                }
+            }
+        } catch (e: Exception) {
+            // (unreadable: said below)
+        }
+        val n = name
+        when {
+            n == null || size < 0 -> model.say("Couldn't read that file on this phone")
+            !sdNameOk(n) -> model.say("Your Switch can't take the name $n")
+            (currentFolder.state as? FolderState.Ready)?.entries?.any { it.name.equals(n, ignoreCase = true) } == true ->
+                model.say("There's already a $n here")
+            model.startUpload(n, size) { resolver.openInputStream(uri) } -> haptics.confirm()
+            else -> model.say("Wait for the file transfer to finish first")
+        }
+    }
 
     val start = { e: SdEntry ->
         if (model.startDownload(e)) haptics.confirm() else haptics.reject()
@@ -128,7 +174,36 @@ fun FilesScreen(model: FilesModel, onClose: () -> Unit) {
             IconButton(onClick = onClose, modifier = Modifier.testTag(FilesTags.BACK)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close")
             }
-            Text("Files", style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+            Text("Files", style = MaterialTheme.typography.headlineMedium, maxLines = 1, modifier = Modifier.weight(1f))
+            if (canAdd && folder.state is FolderState.Ready) {
+                Box {
+                    IconButton(onClick = { haptics.tick(); adding = true }, modifier = Modifier.testTag(FilesTags.ADD)) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add")
+                    }
+                    DropdownMenu(expanded = adding, onDismissRequest = { adding = false }, containerColor = Cards.Panel2) {
+                        DropdownMenuItem(
+                            text = { Text("Upload a file") },
+                            leadingIcon = { Icon(Icons.Rounded.Upload, contentDescription = null) },
+                            onClick = {
+                                adding = false
+                                try {
+                                    pick.launch(arrayOf("*/*"))
+                                } catch (e: android.content.ActivityNotFoundException) {
+                                    model.say("No app on this phone can pick a file")
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("New folder") },
+                            leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                            onClick = {
+                                adding = false
+                                naming = Naming(null, "")
+                            },
+                        )
+                    }
+                }
+            }
         }
         Crumbs(folder.path) { haptics.tick(); model.open(it) }
 
@@ -148,6 +223,8 @@ fun FilesScreen(model: FilesModel, onClose: () -> Unit) {
                     bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (download != null) 96.dp else 24.dp,
                     onFolder = { haptics.tick(); model.open(it) },
                     onFile = { haptics.tick(); asking = it },
+                    onRename = { naming = Naming(it, it.name) },
+                    onDelete = { deleting = it },
                 )
             }
             download?.let { d ->
@@ -164,6 +241,47 @@ fun FilesScreen(model: FilesModel, onClose: () -> Unit) {
         }
     }
 
+    naming?.let { n ->
+        val entries = (folder.state as? FolderState.Ready)?.entries.orEmpty()
+        NameDialog(
+            n,
+            taken = { t -> entries.any { it.name.equals(t, ignoreCase = true) } },
+            onDone = { name ->
+                naming = null
+                haptics.tick()
+                if (n.entry == null) model.makeFolder(name) else model.rename(n.entry, name)
+            },
+            onCancel = { naming = null },
+        )
+    }
+
+    deleting?.let { e ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            containerColor = Cards.Panel2,
+            shape = Cards.CardShape,
+            title = { Text("Delete ${e.name}?", style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Text(
+                    if (e.dir) "This folder and everything in it go from your Switch's SD card. This can't be undone."
+                    else "It goes from your Switch's SD card. This can't be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Cards.Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    haptics.tick()
+                    model.delete(e)
+                }, modifier = Modifier.testTag(FilesTags.CONFIRM)) { Text("Delete", color = Cards.Red, style = MaterialTheme.typography.labelLarge) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("Cancel", color = Cards.Muted, style = MaterialTheme.typography.labelLarge) }
+            },
+        )
+    }
+
     asking?.let { e ->
         val busy = download != null
         AlertDialog(
@@ -173,7 +291,7 @@ fun FilesScreen(model: FilesModel, onClose: () -> Unit) {
             title = { Text(e.name, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis) },
             text = {
                 Text(
-                    if (busy) "Another file is downloading. Wait for it to finish, or stop it."
+                    if (busy) "Another file is on its way. Wait for it to finish, or stop it."
                     else "Download ${sizeText(e.size)} to Download/$DOWNLOAD_FOLDER on this phone?",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Cards.Muted,
@@ -201,6 +319,46 @@ fun FilesScreen(model: FilesModel, onClose: () -> Unit) {
             },
         )
     }
+}
+
+/** The name dialog: a new folder ([entry] null) or a new name for [entry]. */
+private data class Naming(val entry: SdEntry?, val start: String)
+
+@Composable
+private fun NameDialog(naming: Naming, taken: (String) -> Boolean, onDone: (String) -> Unit, onCancel: () -> Unit) {
+    var text by remember(naming) { mutableStateOf(naming.start) }
+    val name = text.trim()
+    val problem = when {
+        name.isEmpty() -> null
+        !sdNameOk(name) -> "Not with / \\ : in it"
+        name != naming.entry?.name && taken(name) -> "That name is taken"
+        else -> null
+    }
+    val ok = name.isNotEmpty() && problem == null && name != naming.entry?.name
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = Cards.Panel2,
+        shape = Cards.CardShape,
+        title = { Text(if (naming.entry == null) "New folder" else "Rename", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(255) },
+                singleLine = true,
+                isError = problem != null,
+                supportingText = { if (problem != null) Text(problem) },
+                modifier = Modifier.fillMaxWidth().testTag(FilesTags.NAME),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onDone(name) }, enabled = ok, modifier = Modifier.testTag(FilesTags.CONFIRM)) {
+                Text(if (naming.entry == null) "Make" else "Rename", color = if (ok) Cards.Teal else Cards.Muted, style = MaterialTheme.typography.labelLarge)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("Cancel", color = Cards.Muted, style = MaterialTheme.typography.labelLarge) }
+        },
+    )
 }
 
 /** Where the folder is: "SD card › switch › CardsNX", each one tappable, kept scrolled to the end. */
@@ -240,6 +398,8 @@ private fun FolderList(
     bottom: androidx.compose.ui.unit.Dp,
     onFolder: (String) -> Unit,
     onFile: (SdEntry) -> Unit,
+    onRename: (SdEntry) -> Unit,
+    onDelete: (SdEntry) -> Unit,
 ) {
     val date = rememberLocalDate()
     // A new folder starts at its top.
@@ -289,12 +449,36 @@ private fun FolderList(
                     tint = Cards.Muted,
                     modifier = Modifier.size(20.dp),
                 )
+                if (!sdProtected(sdChild(path, e.name))) RowMenu(e, onRename, onDelete)
             }
         }
         if (truncated) {
             item(key = "truncated") {
                 MutedText("Only the first ${SwitchFiles.MAX_ENTRIES} are shown.", Modifier.padding(top = 12.dp))
             }
+        }
+    }
+}
+
+/** A row's ⋮: Rename, Delete (not on protected ones). */
+@Composable
+private fun RowMenu(e: SdEntry, onRename: (SdEntry) -> Unit, onDelete: (SdEntry) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp).testTag(FilesTags.more(e.name))) {
+            Icon(Icons.Rounded.MoreVert, contentDescription = "More for ${e.name}", tint = Cards.Muted)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Cards.Panel2) {
+            DropdownMenuItem(
+                text = { Text("Rename") },
+                leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                onClick = { open = false; onRename(e) },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete", color = Cards.Red) },
+                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Cards.Red) },
+                onClick = { open = false; onDelete(e) },
+            )
         }
     }
 }
@@ -312,13 +496,13 @@ private fun DownloadBar(d: DownloadUi, modifier: Modifier, onStop: () -> Unit) {
             Text(d.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Text(
-                if (d.total > 0) "${sizeText(d.done)} of ${sizeText(d.total)}" else sizeText(d.done),
+                (if (d.upload) "Sending: " else "") + if (d.total > 0) "${sizeText(d.done)} of ${sizeText(d.total)}" else sizeText(d.done),
                 style = MaterialTheme.typography.bodySmall,
                 color = Cards.Muted,
             )
             Spacer(Modifier.height(8.dp))
             Meter(d.fraction, Modifier.fillMaxWidth().height(6.dp))
         }
-        IconButton(onClick = onStop) { Icon(Icons.Rounded.Close, contentDescription = "Stop download", tint = Cards.Muted) }
+        IconButton(onClick = onStop) { Icon(Icons.Rounded.Close, contentDescription = if (d.upload) "Stop upload" else "Stop download", tint = Cards.Muted) }
     }
 }

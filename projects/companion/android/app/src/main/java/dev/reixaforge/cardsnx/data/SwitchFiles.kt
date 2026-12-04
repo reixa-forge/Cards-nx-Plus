@@ -2,10 +2,12 @@ package dev.reixaforge.cardsnx.data
 
 import dev.reixaforge.cardsnx.connection.DerivedClient
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -18,6 +20,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -29,11 +35,29 @@ data class SdEntry(val name: String, val dir: Boolean, val size: Long, val mtime
 data class SdFolder(val path: String, val entries: List<SdEntry>, val truncated: Boolean = false)
 
 /** Why a request to the Switch's files failed (what the screen says). */
-enum class SdError { WrongKey, NotFound, BadPath, Busy, Network, BadAnswer }
+enum class SdError { WrongKey, NotFound, BadPath, Busy, Network, BadAnswer, Protected, Exists, CardFull, TooLarge }
 
 class SdException(val error: SdError, message: String? = null, cause: Throwable? = null) : IOException(message ?: error.name, cause)
 
 // ---- Paths on the SD: "/" is the card itself, "/switch/x.nro" a file (no trailing slash). ----
+
+/**
+ * What the Switch never lets the phone change (it checks too, see the daemon's lan_fs.hpp): the
+ * card itself, the CFW's and console's folders and the boot files at the top. The app only hides
+ * the actions for them.
+ */
+fun sdProtected(path: String): Boolean {
+    if (path.isEmpty() || path == "/") return true
+    val top = path.removePrefix("/").substringBefore('/').lowercase()
+    if (top in setOf("atmosphere", "bootloader", "nintendo", "emummc", "sept", "exosphere")) return true
+    val atTop = path.indexOf('/', 1) < 0
+    return atTop && top in setOf("hbmenu.nro", "payload.bin", "boot.dat", "boot.ini", "exosphere.ini", "reboot_payload.bin")
+}
+
+/** A name the Switch takes for a new file or folder: no slashes, backslashes, colons or control characters. */
+fun sdNameOk(name: String): Boolean =
+    name.isNotBlank() && name != "." && name != ".." && name.length <= 255 &&
+        name.none { it == '/' || it == '\\' || it == ':' || it < ' ' || it == '\u007f' }
 
 /** [name] inside the folder [parent]. */
 fun sdChild(parent: String, name: String): String = if (parent == "/") "/$name" else "$parent/$name"
@@ -93,6 +117,70 @@ class SwitchFiles(
         .build()
 
     fun fileUrl(ip: String, key: String, path: String): HttpUrl = base(ip, key, "file", path).build()
+
+    /** Makes the folder [path]. */
+    suspend fun mkdir(ip: String, key: String, path: String) = change(base(ip, key, "mkdir", path).build())
+
+    /** Gives [path] the name [to] (in the same folder). */
+    suspend fun rename(ip: String, key: String, path: String, to: String) =
+        change(base(ip, key, "rename", path).addQueryParameter("to", to).build())
+
+    /** Removes [path]: a file, or a folder with everything in it. */
+    suspend fun delete(ip: String, key: String, path: String) = change(base(ip, key, "delete", path).build())
+
+    private suspend fun change(url: HttpUrl) = withContext(io) {
+        execute(Request.Builder().url(url).post(ByteArray(0).toRequestBody(null)).build()) { }
+    }
+
+    /**
+     * Sends [size] bytes from [source] as the new file [path] (the Switch never replaces one:
+     * [SdError.Exists]). Not resumed: a cut upload leaves nothing on the card. [onProgress] gets
+     * (bytes sent, size). Cancelling the coroutine stops it.
+     */
+    suspend fun upload(
+        ip: String,
+        key: String,
+        path: String,
+        source: InputStream,
+        size: Long,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ) = withContext(io) {
+        val job = currentCoroutineContext()[Job]
+        val body = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = size
+            override fun writeTo(sink: BufferedSink) {
+                val buf = ByteArray(64 * 1024)
+                var sent = 0L
+                onProgress(0, size)
+                while (sent < size) {
+                    if (job?.isActive == false) throw IOException("cancelled")
+                    val n = source.read(buf, 0, minOf(buf.size.toLong(), size - sent).toInt())
+                    if (n < 0) throw SdException(SdError.BadAnswer, "the file ended early")
+                    sink.write(buf, 0, n)
+                    sent += n
+                    onProgress(sent, size)
+                }
+            }
+        }
+        // (no retries: the body is a one-time stream)
+        val request = Request.Builder().url(fileUrl(ip, key, path)).put(body).build()
+        val call = client.get().newBuilder().retryOnConnectionFailure(false).build().newCall(request)
+        val cancel = job?.invokeOnCompletion { if (it != null) call.cancel() }
+        try {
+            val response = try {
+                call.execute()
+            } catch (e: SdException) {
+                throw e
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                throw SdException(SdError.Network, cause = e)
+            }
+            response.use { checkStatus(it) }
+        } finally {
+            cancel?.dispose()
+        }
+    }
 
     private fun base(ip: String, key: String, what: String, path: String) = HttpUrl.Builder()
         .scheme("http").host(ip).port(port)
@@ -210,11 +298,15 @@ class SwitchFiles(
 
     private fun checkStatus(r: Response) {
         when (r.code) {
-            200, 206 -> Unit
-            403 -> throw SdException(SdError.WrongKey)
+            200, 201, 206 -> Unit
+            // 403 is a wrong key, or (its reason says) a protected folder
+            403 -> throw SdException(if (r.message.contains("Protected")) SdError.Protected else SdError.WrongKey)
             404 -> throw SdException(SdError.NotFound)
             400 -> throw SdException(SdError.BadPath)
             503 -> throw SdException(SdError.Busy)
+            409 -> throw SdException(SdError.Exists)
+            413 -> throw SdException(SdError.TooLarge)
+            507 -> throw SdException(SdError.CardFull)
             else -> throw SdException(SdError.BadAnswer, "HTTP ${r.code}")
         }
     }
