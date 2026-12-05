@@ -143,7 +143,10 @@ inline s32 g_seen[16] = {};
 inline size_t g_seenNext = 0;
 
 inline void logNewInterfaces(UsbHsInterface* list, size_t max) {
-    UsbHsInterfaceFilter all{}; // (no filtering)
+    // Every device: [7.0.0+] a filter needs a flag, and bcdDevice >= 0 holds for all.
+    UsbHsInterfaceFilter all{};
+    all.Flags = UsbHsInterfaceFilterFlags_bcdDevice_Min;
+    all.bcdDevice_Min = 0;
     s32 total = 0;
     const Result rc = usbHsQueryAllInterfaces(&all, list, max * sizeof(UsbHsInterface), &total);
     static Result lastRc = 0;
