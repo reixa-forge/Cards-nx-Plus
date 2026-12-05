@@ -33,6 +33,7 @@ using switchu::daemon::lan::LanServer;
 inline constexpr uint16_t kPort = 8765;
 inline constexpr const char* kPageDir = "sdmc:/switch/CardsNX/companion"; // (no trailing slash: the server adds it)
 inline constexpr size_t kMaxPhones = 2;
+inline constexpr int kIdleWaitMs = 500; // the loop's longest wait with nobody connected
 inline constexpr const char* kPhoneSettings = "sdmc:/config/CardsNX/companion_set.json";
 inline constexpr const char* kCardsSettings = "sdmc:/config/CardsNX/settings.json";
 inline Thread g_thread;
@@ -939,7 +940,7 @@ inline void threadFunc(void*) {
     scfg.log = [](const char* line) { clog("%s", line); };
     scfg.fsRoot = "sdmc:"; // the Files tab: the SD, read-only (/fs/list, /fs/file: lan_fs.hpp)
     Cfg cfg;
-    bool pmUp = false, albumKnown = false;
+    bool pmUp = false, albumKnown = false, hadPhones = false;
     u64 cfgAt = 0, startAt = 0, stateAt = 0, sentAt = 0, lastTick = 0, playedMs = 0, albumAt = 0, albumCount = 0;
     u64 seenTid = 0, hbAt = 0;
     AccountUid loggedUser{}; // (the last account written to companion.log)
@@ -1022,6 +1023,8 @@ inline void threadFunc(void*) {
             msgs.clear();
             msgs.swap(g_inbox);
             const bool phones = gw.phones() > 0;
+            if (phones && !hadPhones) stateAt = t; // (the first phone: a fresh state now, not in 10 s)
+            hadPhones = phones;
             // Played today: counted here while software runs (since the Switch started).
             const u64 tid = pmUp ? runningGame() : 0;
             if (lastTick && tid) playedMs += std::min<u64>(t - lastTick, 5000);
@@ -1048,7 +1051,9 @@ inline void threadFunc(void*) {
                 }
             }
             if (t >= stateAt) {
-                stateAt = t + 2000;
+                // With no phone the state is only kept for the next one's hello (and it's sent
+                // again as soon as it changes): every 10 s is enough then.
+                stateAt = t + (phones ? 2000 : 10000);
                 u32 battery = 0;
                 PsmChargerType charger = PsmChargerType_Unconnected;
                 psmGetBatteryChargePercentage(&battery);
@@ -1132,7 +1137,12 @@ inline void threadFunc(void*) {
                 }
                 continue;
             }
-            svcSleepThread(g_screenWanted.load() ? 8'000'000ULL : 50'000'000ULL);
+            if (g_screenWanted.load()) svcSleepThread(8'000'000ULL);
+            // Nobody connected (no phone, no request, no cable channel): wait on the listener
+            // instead of the 50 ms step. That step ran this loop (and its pm calls) 20 times a
+            // second for as long as HOME was up with the companion on; a phone that connects
+            // still wakes it at once. What else this loop watches can wait half a second then.
+            else if (!gw.waitIdle(kIdleWaitMs)) svcSleepThread(50'000'000ULL);
         } catch (const std::exception& e) {
             clog("error, restarting in 5 s: %s", e.what());
             gw.stop();

@@ -745,6 +745,35 @@ int main()
         CHECK(!h.s.virtualOpen(many[0]) && h.s.openVirtual() == 0);
     }
 
+    { // wait_idle: nobody connected, it waits on the listener; a connection ends the wait at once
+        H h;
+        CHECK(!h.s.waitIdle(10)); // not listening: no wait
+        CHECK(h.s.start(config(root)));
+        auto t0 = std::chrono::steady_clock::now();
+        CHECK(h.s.waitIdle(150));
+        auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(waited >= 120 && waited < 1000);
+        std::thread late([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            Client c(h.s.port());
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        });
+        t0 = std::chrono::steady_clock::now();
+        CHECK(h.s.waitIdle(2000));
+        waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(waited < 1000); // woken by the connection, not the 2 s timeout
+        h.pump();
+        CHECK(h.s.openSockets() == 2); // accepted: something is open now
+        CHECK(!h.s.waitIdle(2000));    // so no wait
+        late.join();
+        CHECK(pumpUntil(h, [&] { return h.s.openSockets() == 1; }, 3000)); // the client left
+        // An early wake with nobody to show for it is followed by a short step, never a spin.
+        t0 = std::chrono::steady_clock::now();
+        CHECK(h.s.waitIdle(100));
+        waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(waited >= 80);
+    }
+
     removeDir(base);
     removeDir(emptyBase);
     std::puts("LAN server tests passed.");

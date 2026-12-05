@@ -40,6 +40,7 @@
 #include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -176,6 +177,24 @@ public:
 
     bool listening() const { return listenFd_ >= 0; }
     uint16_t port() const { return port_; }
+
+    // Nothing open but the listener (no phone, no HTTP request, no cable channel): no work for
+    // the owner's pump until someone connects. Waits for that, at most [ms], on the listener
+    // itself, so an idle server costs one wake per [ms] instead of one per short pump step.
+    // Returns true when it waited (false at once: something is open, or not listening).
+    bool waitIdle(int ms)
+    {
+        if (listenFd_ < 0 || !conns_.empty() || !vwait_.empty()) return false;
+        // The last wait ended early without a connection to show for it (refused in the
+        // cooldown, or nothing to accept after all): a short step first, so a listener that
+        // keeps reporting itself ready can never turn this into a busy loop.
+        if (idleWokeEmpty_) std::this_thread::sleep_for(std::chrono::milliseconds(kIdleFloorMs));
+        pollfd p{listenFd_, POLLIN, 0};
+        const int r = ::poll(&p, 1, ms);
+        idleWokeEmpty_ = r != 0; // (a connection that follows clears it: see pump)
+        if (r < 0) std::this_thread::sleep_for(std::chrono::milliseconds(kIdleFloorMs));
+        return true;
+    }
     void setKey(std::string key) { cfg_.key = std::move(key); }
 
     // ---- Virtual connections: a peer that isn't a socket (the USB cable link). They are served
@@ -302,6 +321,7 @@ public:
             else if (c.state == State::Closing && c.deadline && now >= c.deadline) hardClose(c, "close timed out");
         }
         std::erase_if(conns_, [](const Conn& c) { return c.dead; });
+        if (!conns_.empty()) idleWokeEmpty_ = false; // (an early wake that brought someone)
 
         // A connection closed above frees the HTTP slot: take the next queued one now and
         // read it at once, so back-to-back requests (page, script, icons) are served one per
@@ -410,6 +430,8 @@ private:
     std::vector<pollfd, HeapAllocator<pollfd>> pfds_;
     Bytes rbuf_;
     CooldownMap cooldown_; // ip (network order) -> failure time
+    bool idleWokeEmpty_ = false; // waitIdle's last wait ended early (see there)
+    static constexpr int kIdleFloorMs = 50;
 
 #ifdef MSG_NOSIGNAL
     static constexpr int kSendFlags = MSG_NOSIGNAL;
