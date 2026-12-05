@@ -138,6 +138,34 @@ inline UsbHsInterfaceFilter deviceFilter(u16 vid, u16 pid) {
 inline s32 g_asked[8] = {};
 inline size_t g_askedNext = 0;
 
+// Interfaces already written to the log (each new one is, once: what the console sees on its USB).
+inline s32 g_seen[16] = {};
+inline size_t g_seenNext = 0;
+
+inline void logNewInterfaces(UsbHsInterface* list, size_t max) {
+    UsbHsInterfaceFilter all{}; // (no filtering)
+    s32 total = 0;
+    const Result rc = usbHsQueryAllInterfaces(&all, list, max * sizeof(UsbHsInterface), &total);
+    static Result lastRc = 0;
+    if (R_FAILED(rc)) {
+        if (rc != lastRc) log("usb: listing interfaces failed (0x%x)", rc);
+        lastRc = rc;
+        return;
+    }
+    lastRc = 0;
+    for (s32 i = 0; i < total; i++) {
+        const auto& it = list[i];
+        bool seen = false;
+        for (s32 id : g_seen) seen = seen || (id == it.inf.ID && id);
+        if (seen) continue;
+        g_seen[g_seenNext] = it.inf.ID;
+        g_seenNext = (g_seenNext + 1) % (sizeof g_seen / sizeof g_seen[0]);
+        log("usb: sees %04x:%04x interface %u class %02x/%02x/%02x", it.device_desc.idVendor, it.device_desc.idProduct,
+            it.inf.interface_desc.bInterfaceNumber, it.inf.interface_desc.bInterfaceClass,
+            it.inf.interface_desc.bInterfaceSubClass, it.inf.interface_desc.bInterfaceProtocol);
+    }
+}
+
 inline bool wasAsked(s32 id) {
     for (s32 a : g_asked)
         if (a == id && id) return true;
@@ -152,11 +180,17 @@ inline void noteAsked(s32 id) {
 // Asks a phone (an MTP/PTP interface of it) to come back as the CardsNX accessory.
 inline bool askForAccessory(UsbHsInterface& itf) {
     UsbHsClientIfSession s{};
-    if (R_FAILED(usbHsAcquireUsbIf(&s, &itf))) return false;
+    if (const Result rc = usbHsAcquireUsbIf(&s, &itf); R_FAILED(rc)) {
+        log("usb: can't open %04x:%04x (0x%x)", itf.device_desc.idVendor, itf.device_desc.idProduct, rc);
+        return false;
+    }
     bool ok = false;
     u32 got = 0;
     std::memset(g_ctrlBuf, 0, 0x1000);
-    if (R_SUCCEEDED(usbHsIfCtrlXfer(&s, kVendorIn, kGetProtocol, 0, 0, 2, g_ctrlBuf, &got)) && got == 2) {
+    const Result prc = usbHsIfCtrlXfer(&s, kVendorIn, kGetProtocol, 0, 0, 2, g_ctrlBuf, &got);
+    if (R_FAILED(prc) || got != 2)
+        log("usb: %04x:%04x doesn't speak AOA (0x%x, %u bytes)", itf.device_desc.idVendor, itf.device_desc.idProduct, prc, got);
+    if (R_SUCCEEDED(prc) && got == 2) {
         const unsigned protocol = g_ctrlBuf[0] | (g_ctrlBuf[1] << 8);
         ok = protocol >= 1;
         for (u16 i = 0; ok && i < sizeof kStrings / sizeof kStrings[0]; i++) {
@@ -478,7 +512,14 @@ inline void relayFunc(void*) {
     adb.Flags = UsbHsInterfaceFilterFlags_bInterfaceClass | UsbHsInterfaceFilterFlags_bInterfaceSubClass;
     adb.bInterfaceClass = 0xFF;
     adb.bInterfaceSubClass = kSubclassAdb;
-    const UsbHsInterfaceFilter phones[] = {classFilter(kClassStillImage), adb};
+    // Older kernels' MTP (and some makers' still) is vendor class 0xFF/0xFF/0.
+    UsbHsInterfaceFilter oldMtp{};
+    oldMtp.Flags = UsbHsInterfaceFilterFlags_bInterfaceClass | UsbHsInterfaceFilterFlags_bInterfaceSubClass |
+                   UsbHsInterfaceFilterFlags_bInterfaceProtocol;
+    oldMtp.bInterfaceClass = 0xFF;
+    oldMtp.bInterfaceSubClass = 0xFF;
+    oldMtp.bInterfaceProtocol = 0x00;
+    const UsbHsInterfaceFilter phones[] = {classFilter(kClassStillImage), adb, oldMtp};
     const UsbHsInterfaceFilter accessories[] = {deviceFilter(kGoogleVid, kAccessoryPid),
                                                 deviceFilter(kGoogleVid, kAccessoryAdbPid)};
     bool up = false;
@@ -488,13 +529,16 @@ inline void relayFunc(void*) {
             continue;
         }
         if (!up) {
-            up = R_SUCCEEDED(usbHsInitialize());
+            const Result rc = usbHsInitialize();
+            up = R_SUCCEEDED(rc);
+            if (up) log("usb: watching the USB ports");
             if (!up) {
-                log("usb: usb:hs unavailable");
+                log("usb: usb:hs unavailable (0x%x)", rc);
                 svcSleepThread(10'000'000'000ULL);
                 continue;
             }
         }
+        logNewInterfaces(found, sizeof found / sizeof found[0]);
         // A phone already in accessory mode (the app's, from the step below or from before).
         bool linked = false;
         for (const auto& f : accessories) {
