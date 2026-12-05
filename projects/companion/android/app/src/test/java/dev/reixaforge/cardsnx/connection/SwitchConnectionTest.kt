@@ -64,7 +64,8 @@ class SwitchConnectionTest {
         client: OkHttpClient,
         network: NetworkInfo = noNetwork,
         prober: Prober = nothingProber,
-    ) = SwitchConnection(client, scope, Discovery(prober), network, { ipChanges += it }, clock)
+        direct: () -> String? = { null },
+    ) = SwitchConnection(client, scope, Discovery(prober), network, { ipChanges += it }, clock, direct)
 
     private fun clientTo(vararg routes: Pair<String, FakeSwitch>): OkHttpClient {
         val map = routes.toMap()
@@ -277,6 +278,44 @@ class SwitchConnectionTest {
             assertEquals(expected, c.state.value)
             c.stop()
         }
+    }
+
+    @Test
+    fun the_usb_cable_is_used_first_and_its_address_is_never_saved_or_scanned() {
+        val cable = fakeSwitch()
+        val wifi = fakeSwitch()
+        val probed = CopyOnWriteArrayList<String>()
+        val prober = Prober { ip, _ ->
+            probed += ip
+            ProbeResult.Nothing
+        }
+        val network = object : NetworkInfo {
+            override fun phoneIpv4() = "192.168.1.5" to 24
+        }
+        val plugged = java.util.concurrent.atomic.AtomicBoolean(true)
+        val c = connection(
+            clientTo("127.0.0.1" to cable, "192.168.1.20" to wifi), network, prober,
+            direct = { if (plugged.get()) "127.0.0.1" else null },
+        )
+        c.start(PairedSwitch(key, "192.168.1.20"))
+        pumpUntil("online by cable") { c.state.value == LinkState.Online("127.0.0.1") }
+        assertEquals(listOf("127.0.0.1"), attempts.map { it.host })
+
+        // The cable refuses: it is retried, never scanned around, never saved as the Switch's IP.
+        cable.open.forEach { it.close(1000, null) }
+        cable.close()
+        pumpUntil("dropped") { c.state.value !is LinkState.Online }
+        advance(1_000)
+        settle()
+        assertTrue(probed.isEmpty())
+        assertTrue(ipChanges.isEmpty())
+
+        // Unplugged: back to the Wi-Fi address.
+        plugged.set(false)
+        c.reroute()
+        pumpUntil("online on Wi-Fi") { c.state.value == LinkState.Online("192.168.1.20") }
+        assertTrue(ipChanges.isEmpty())
+        c.stop()
     }
 
     @Test

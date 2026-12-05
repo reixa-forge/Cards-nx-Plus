@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Switch's daemon (usb_link.hpp) presents itself as this accessory when the phone is plugged
+     into the dock: Android then offers to open CardsNX, and the cable link starts. -->
+<resources>
+    <usb-accessory manufacturer="reixa-forge" model="CardsNX" />
+</resources>

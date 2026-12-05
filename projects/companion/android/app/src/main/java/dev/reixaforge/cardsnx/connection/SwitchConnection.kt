@@ -60,6 +60,9 @@ interface NetworkInfo {
  * and stops retrying until [resume]; it never shows [LinkState.Offline] (the app is out of sight,
  * and on return the user should see Connecting, not "can't find your Switch").
  *
+ * While [direct] gives an address (the USB cable's local end), every attempt goes there instead,
+ * without discovery; [reroute] moves a running link when the cable comes or goes.
+ *
  * Each socket uses the client [clients] gives at that moment (the one bound to the Wi-Fi network).
  * All the logic runs in [scope] (one coroutine per run); socket callbacks only feed it events.
  * Binary frames go straight to [frames] from the socket thread.
@@ -71,6 +74,8 @@ class SwitchConnection(
     private val network: NetworkInfo,
     private val onIpChanged: suspend (String) -> Unit,
     private val clock: Clock = SystemClock,
+    /** Where to reach the Switch instead of its IP (the USB cable's local end), or null. */
+    private val direct: () -> String? = { null },
 ) : SwitchLink {
     /** One fixed client (tests, or no network binding). */
     constructor(
@@ -80,7 +85,8 @@ class SwitchConnection(
         network: NetworkInfo,
         onIpChanged: suspend (String) -> Unit,
         clock: Clock = SystemClock,
-    ) : this({ client }, scope, discovery, network, onIpChanged, clock)
+        direct: () -> String? = { null },
+    ) : this({ client }, scope, discovery, network, onIpChanged, clock, direct)
 
     private val client = DerivedClient(clients) {
         it.connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -137,6 +143,17 @@ class SwitchConnection(
     fun nudge() {
         synchronized(lock) {
             if (job?.isActive == true && _state.value !is LinkState.Online) nudges?.trySend(Unit)
+        }
+    }
+
+    /**
+     * Starts the current run over (the USB cable came or went: the link moves to it or back to
+     * Wi-Fi). Does nothing while paused or stopped.
+     */
+    fun reroute() {
+        synchronized(lock) {
+            val p = paired
+            if (p != null && job?.isActive == true) launchRun(p)
         }
     }
 
@@ -251,7 +268,8 @@ class SwitchConnection(
 
         while (true) {
             try {
-                val outcome = ip?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
+                val via = direct()
+                val outcome = (via ?: ip)?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
                 when (outcome) {
                     Outcome.Online -> {
                         // Was online: reconnect soon, same IP.
@@ -273,6 +291,16 @@ class SwitchConnection(
                         refusedWait()
                     }
                     Outcome.WrongKey, Outcome.Failed -> {
+                        if (via != null) {
+                            // The cable: there is nothing to look for on a network.
+                            if (outcome == Outcome.WrongKey) {
+                                setState(gen, LinkState.WrongKey)
+                                wrongKeyWait()
+                            } else {
+                                failedWait()
+                            }
+                            continue
+                        }
                         if (justDiscovered) {
                             // Discovery just pointed here and it still failed: back off before scanning again.
                             justDiscovered = false

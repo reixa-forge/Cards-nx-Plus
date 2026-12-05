@@ -152,3 +152,11 @@ the user's Switch on the home network and to nothing else.
 
 ## Addendum (2026-12-03): app updates
 User decision: the app may contact the fork's GitHub releases (`github.com/reixa-forge/homenx/releases/download/latest/`), and only when the user taps "Check for updates" in Settings. It downloads `CardsNX-companion.version.json` and, if newer, `CardsNX-companion.apk`, verifies its SHA-256 and hands it to Android's installer. No automatic or background checks; nothing else leaves the phone. This is the only exception to "talks to nothing but the Switch".
+
+## USB cable link (2026-12-05)
+
+Docked, the phone can plug into a dock USB port instead of using Wi-Fi.
+
+- Switch (`projects/daemon/src/usb_link.hpp`): usb:hs host. A phone exposing an MTP/PTP interface (USB mode "File transfer"/"PTP") or an ADB interface is asked over Android Open Accessory to come back as manufacturer `reixa-forge`, model `CardsNX`. The accessory's bulk endpoints carry `usb_mux.hpp` channels, each relayed to a loopback connection to the LAN server (127.0.0.1:8765), so the protocol, key check included, is unchanged. Max 3 channels.
+- Framing: 8-byte header (kind, 0, channel u16 LE, length u32 LE). Kinds Hello (app's: version + nonce, echoed by the Switch), Open, Data, Close, Pad. No write is a multiple of 512 bytes (Pad added); none exceeds 16384.
+- App (`connection/usb/`): `UsbAttachActivity` receives the accessory; `UsbLink` opens it; `UsbRelay` serves 127.0.0.1:8765 and relays. While it is ready, `SwitchConnection` connects to 127.0.0.1 (no discovery, never saved as the Switch's IP) and every HTTP client is a plain one without idle connections.

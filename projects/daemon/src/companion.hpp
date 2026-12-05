@@ -15,6 +15,7 @@
 #include "presence.hpp"
 #include "remote.hpp"
 #include "screen_nal.hpp"
+#include "usb_link.hpp"
 #include <switube/ipc_protocol.h>
 
 #include <switchu/achievements.hpp>
@@ -936,6 +937,8 @@ inline void threadFunc(void*) {
     g_phoneIds.clear();
     g_lastState.clear();
     while (g_run.load()) {
+        // The USB cable link relays to this server: it runs only while the server listens.
+        usblink::setServing(cfg.enabled && gw.listening());
         try {
             const u64 t = now();
             if (t >= cfgAt) {
@@ -1158,6 +1161,7 @@ inline void start() {
     if (stack && R_SUCCEEDED(threadCreate(&detail::g_thread, detail::threadFunc, nullptr, stack, 0x40000, 0x3F, -2))
         && R_SUCCEEDED(threadStart(&detail::g_thread))) {
         detail::g_started = true;
+        usblink::start(detail::kPort, [](const char* line) { detail::clog("%s", line); });
     }
 }
 
@@ -1165,6 +1169,8 @@ inline void stop() {
     if (!detail::g_started) return;
     detail::g_screenWanted.store(false); // (its thread may wait in the recorder: not waited for)
     detail::g_run.store(false);
+    usblink::setServing(false);
+    usblink::stop();
     threadWaitForExit(&detail::g_thread);
     threadClose(&detail::g_thread);
     detail::g_started = false;

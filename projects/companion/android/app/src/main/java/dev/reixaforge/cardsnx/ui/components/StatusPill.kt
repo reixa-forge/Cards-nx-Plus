@@ -1,5 +1,6 @@
 package dev.reixaforge.cardsnx.ui.components
 
+import dev.reixaforge.cardsnx.connection.usb.UsbLink
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -47,7 +48,7 @@ import dev.reixaforge.cardsnx.ui.theme.Cards
 fun pillText(state: LinkState): String = when (state) {
     LinkState.NotPaired -> "Not paired"
     LinkState.Connecting -> "Connecting…"
-    is LinkState.Online -> "Switch online"
+    is LinkState.Online -> if (state.ip == UsbLink.HOST) "Switch online by USB cable" else "Switch online"
     LinkState.Busy -> "Two phones are already connected"
     LinkState.WrongKey -> "This Switch was paired again — scan its QR code"
     LinkState.Offline -> "Can't find your Switch on this network"

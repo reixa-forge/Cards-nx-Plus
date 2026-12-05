@@ -98,7 +98,8 @@ object PairingTags {
 
 const val BAD_PAIRING_TEXT = "That's not a pairing link or key. Use Pair a phone on your Switch."
 /** No shared Wi-Fi: the Switch joins the phone's hotspot and the app finds it there. */
-const val HOTSPOT_HINT = "No Wi-Fi? Turn on your phone's hotspot and join it from the Switch in System Settings → Internet."
+const val HOTSPOT_HINT = "No Wi-Fi? Turn on your phone's hotspot and join it from the Switch in System Settings → Internet. " +
+    "Docked? Plug your phone into the dock's USB port with its USB mode set to File transfer: it connects by cable."
 private const val NO_CAMERA_TEXT = "The camera isn't allowed. Allow it for CardsNX in Settings, then try again."
 
 
