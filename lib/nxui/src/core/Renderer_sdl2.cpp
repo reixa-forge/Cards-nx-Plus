@@ -481,6 +481,17 @@ void Renderer::drawTextureQuad(const Texture* tex, const Vec2* corners, const Re
     SDL_RenderGeometry(m_gpu.sdlRenderer(), tex->sdlTexture(), points, 4, triangles, 6);
 }
 
+void Renderer::drawQuadShape(const Texture* tex, const Vec2* corners, const Rect& uv, const Color& c, float radius) {
+    (void)radius;
+    if (!corners) return;
+    if (tex) {
+        drawTextureQuad(tex, corners, uv, c);
+        return;
+    }
+    drawTriangle(corners[0], corners[1], corners[2], c);
+    drawTriangle(corners[0], corners[2], corners[3], c);
+}
+
 void Renderer::drawTextureDisc(const Texture* tex, const Vec2& center, float radius,
                                float angle, const Color& tint) {
     if (!tex || !tex->valid() || radius <= 0.f) return;

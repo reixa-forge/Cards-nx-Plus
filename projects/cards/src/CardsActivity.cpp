@@ -312,11 +312,23 @@ float fitScale(nxui::Font& font, const std::string& text, float maxW, float minS
     return w <= maxW ? 1.f : std::max(minScale, std::floor(maxW / w * 50.f) / 50.f); // (in steps too)
 }
 
+// Paper's menus (light paper, not dark glass): white text and icons are drawn in ink while on.
+bool g_paperInk = false;
+const nxui::Color kPaperInk(0.106f, 0.102f, 0.090f, 1.f);
+nxui::Color inked(const nxui::Color& c) {
+    return g_paperInk && c.r > 0.9f && c.g > 0.9f && c.b > 0.9f ? kPaperInk.withAlpha(c.a) : c;
+}
+
+// Text drawn as it is (its top left at pos), in ink in Paper's menus.
+void textAt(nxui::Renderer& r, const std::string& s, const nxui::Vec2& pos, nxui::Font* font, const nxui::Color& c, float scale = 1.f) {
+    r.drawText(s, pos, font, inked(c), scale);
+}
+
 // Text drawn with its middle at y.
 void textMid(nxui::Renderer& r, nxui::Font& font, const std::string& english, float x, float y, const nxui::Color& c,
              float scale = 1.f) {
     const std::string s = tr(english);
-    r.drawText(s, {x, y - measured(font, s.empty() ? std::string("A") : s).y * scale * 0.5f}, &font, c, scale);
+    r.drawText(s, {x, y - measured(font, s.empty() ? std::string("A") : s).y * scale * 0.5f}, &font, inked(c), scale);
 }
 
 // Discord's emoji marks (4-byte letters past U+F0000) aren't letters here.
@@ -7348,7 +7360,7 @@ void CardsActivity::drawOptions(nxui::Renderer& r) {
     // Its name and a line about it.
     const float tx = art.x + art.width + 36.f, maxW = kOptCard.x + kOptCard.width - 36.f - tx;
     const float ts = fitScale(m_fTitle, g.name, maxW, 0.75f);
-    r.drawText(fit(m_fTitle, g.name, maxW, ts), {tx, kOptCard.y + 50.f + dy}, &m_fTitle, kWhite.withAlpha(a), ts);
+    textAt(r, fit(m_fTitle, g.name, maxW, ts), {tx, kOptCard.y + 50.f + dy}, &m_fTitle, kWhite.withAlpha(a), ts);
     std::string about;
     if (m_optLevel != plus::Level::Top) // in a group: its name
         about = m_optLevel == plus::Level::MoveTo     ? tr("Move to")
@@ -7359,7 +7371,7 @@ void CardsActivity::drawOptions(nxui::Renderer& r) {
     else about = trf("{time} played", {playTime(g.playSeconds)}) + "    " + lastPlayed(g.lastPlayed);
     if (m_optLevel == plus::Level::Top && !g.version.empty())
         about += "    " + (versionName(g.version).empty() ? g.version : versionName(g.version));
-    r.drawText(fit(m_fBody, about, maxW), {tx, kOptCard.y + 94.f + dy}, &m_fBody, kMuted.withAlpha(a));
+    textAt(r, fit(m_fBody, about, maxW), {tx, kOptCard.y + 94.f + dy}, &m_fBody, kMuted.withAlpha(a));
 
     const std::string back = "B Back";
     const nxui::Rect backAt = optionBackRect(measured(m_fBody, tr(back)).x, dy);
@@ -7908,8 +7920,10 @@ void CardsActivity::drawPower(nxui::Renderer& r) {
     const nxui::Rect card = scaled(kPowerCard, 0.94f + 0.06f * easeOutBack(m_powerIn));
     frost(r, card, 34.f, nxui::Color(0.08f, 0.09f, 0.13f, 0.86f * a));
     r.drawRoundedRectOutline(card, nxui::Color(1.f, 1.f, 1.f, 0.16f * a), 34.f, 1.5f);
+    r.beginRoundedMask(card, 34.f); // (the sheen keeps to the card's round corners)
     r.drawGradientRect({card.x + 2.f, card.y + 2.f, card.width - 4.f, 90.f}, nxui::Color(1.f, 1.f, 1.f, 0.06f * a),
                        nxui::Color(1.f, 1.f, 1.f, 0.f));
+    r.endRoundedMask();
     const float dy = card.y - kPowerCard.y;
     icon(r, "power", kPowerCard.x + 46.f, kPowerCard.y + 44.f + dy, 30.f, kWhite.withAlpha(a));
     textMid(r, m_fTitle, "Power", kPowerCard.x + 72.f, kPowerCard.y + 44.f + dy, kWhite.withAlpha(a));
@@ -7929,8 +7943,10 @@ void CardsActivity::drawPower(nxui::Renderer& r) {
         r.drawRoundedRect({tile.x - 2.f, tile.y + 8.f + 6.f * lift, tile.width + 4.f, tile.height + 4.f},
                           nxui::Color(0.f, 0.f, 0.f, (0.18f + 0.12f * lift) * ta), 28.f);
         frost(r, tile, 26.f, nxui::Color(0.12f, 0.14f, 0.19f, (0.6f + 0.15f * lift) * ta));
+        r.beginRoundedMask(tile, 26.f); // (its colour's sheen, in the tile's round corners)
         r.drawGradientRect({tile.x + 2.f, tile.y + 2.f, tile.width - 4.f, tile.height * 0.55f},
                            look.tone.withAlpha(0.20f * lift * ta), look.tone.withAlpha(0.f));
+        r.endRoundedMask();
         r.drawRoundedRectOutline(tile, lift > 0.5f ? accent(ring * ta) : nxui::Color(1.f, 1.f, 1.f, 0.12f * ta), 26.f,
                                  lift > 0.5f ? 3.f : 1.2f);
         // Its icon on a disc of its colour.
@@ -9177,14 +9193,14 @@ void CardsActivity::drawMusic(nxui::Renderer& r) {
     if (yt) song = !m_sp.track.empty() ? m_sp.track : m_sp.connected ? "Nothing playing" : "Connecting to HomeNX Media...";
     if (spot) song = !m_sp.track.empty() ? m_sp.track : spotifySignedIn() ? std::string("Nothing playing") : m_sp.device;
     const float ts = fitScale(m_fTitle, song, kMusicInfoW, 0.7f);
-    r.drawText(fit(m_fTitle, song, kMusicInfoW, ts), {kMusicInfoX, 150.f + dy}, &m_fTitle, ink.withAlpha(a), ts);
+    textAt(r, fit(m_fTitle, song, kMusicInfoW, ts), {kMusicInfoX, 150.f + dy}, &m_fTitle, ink.withAlpha(a), ts);
     std::string sub = tr("HOME music");
     if (now >= 0 && !titles.empty())
         sub += "    " + trf("Song {n} of {total}", {std::to_string(now + 1), std::to_string(titles.size())});
     if (!m_settings.music) sub = "Music is off: play to start it";
     if (yt) sub = m_sp.active ? m_sp.artist : std::string("Browse music (X)");
     if (spot) sub = m_sp.active ? m_sp.artist : spotifySignedIn() ? std::string("Pick a playlist on the right") : std::string("Spotify, played by Switify");
-    r.drawText(fit(m_fBody, sub, kMusicInfoW), {kMusicInfoX, 194.f + dy}, &m_fBody, quiet.withAlpha(a));
+    textAt(r, fit(m_fBody, sub, kMusicInfoW), {kMusicInfoX, 194.f + dy}, &m_fBody, quiet.withAlpha(a));
     const float length = remote ? m_sp.durationMs / 1000.f : m_audio.duration();
     const float songAt = yt ? switubePos() : spot ? spotifyPos() : m_settings.music ? m_audio.position() : 0.f;
     const float done = length > 0.f && (remote || m_settings.music) ? clamp01(songAt / length) : 0.f;
@@ -11682,8 +11698,8 @@ void CardsActivity::drawNews(nxui::Renderer& r) {
         r.drawRoundedRect(row, nxui::Color(1.f, 1.f, 1.f, (on ? 0.14f : 0.04f) * a), 16.f);
         if (on) r.drawRoundedRectOutline(row, accent(ring * a), 16.f, 2.f);
         if (n.unread) r.drawCircle({row.x + 14.f, row.y + 22.f}, 5.f, kGreen.withAlpha(a), 16);
-        r.drawText(fit(m_fPill, n.title, row.width - 40.f), {row.x + 26.f, row.y + 9.f}, &m_fPill, kWhite.withAlpha(a));
-        r.drawText(fit(m_fBody, n.topic, (row.width - 40.f) / 0.85f, 0.85f), {row.x + 26.f, row.y + 37.f}, &m_fBody,
+        textAt(r, fit(m_fPill, n.title, row.width - 40.f), {row.x + 26.f, row.y + 9.f}, &m_fPill, kWhite.withAlpha(a));
+        textAt(r, fit(m_fBody, n.topic, (row.width - 40.f) / 0.85f, 0.85f), {row.x + 26.f, row.y + 37.f}, &m_fBody,
                    kMuted.withAlpha(0.85f * a), 0.85f);
     }
     r.popClipRect();
@@ -11701,14 +11717,14 @@ void CardsActivity::drawNews(nxui::Renderer& r) {
         y += frame.height + 18.f;
     }
     for (const std::string& line : n.titleLines) {
-        r.drawText(line, {kNewsTextX, y}, &m_fLabel, kWhite.withAlpha(a));
+        textAt(r, line, {kNewsTextX, y}, &m_fLabel, kWhite.withAlpha(a));
         y += 30.f;
     }
     y += 4.f;
-    r.drawText(n.topic, {kNewsTextX, y}, &m_fBody, kMuted.withAlpha(0.85f * a), 0.9f);
+    textAt(r, n.topic, {kNewsTextX, y}, &m_fBody, kMuted.withAlpha(0.85f * a), 0.9f);
     y += 34.f;
     for (const std::string& line : n.lines) {
-        if (y > top - 30.f && y < top + visible) r.drawText(line, {kNewsTextX, y}, &m_fBody, kWhite.withAlpha(0.92f * a));
+        if (y > top - 30.f && y < top + visible) textAt(r, line, {kNewsTextX, y}, &m_fBody, kWhite.withAlpha(0.92f * a));
         y += 26.f;
     }
     r.popClipRect();
@@ -14069,6 +14085,13 @@ void CardsActivity::draw(nxui::Renderer& r) {
         drawCrossInfo(r);
     }
     drawStep("draw: the menus");
+    // Paper: its menus are paper and ink too (white text, icons and glass washes drawn in ink).
+    const bool paperMenus = paperOn();
+    auto paperInk = [&](bool on) {
+        g_paperInk = on && paperMenus;
+        r.setWashInk(on && paperMenus, kPaperInk);
+    };
+    paperInk(true);
     drawPageGrid(r); // (under the menus: + in it opens one)
     drawSheet(r);
     // The + sheet closing into a list it opened fades under that list.
@@ -14080,7 +14103,9 @@ void CardsActivity::draw(nxui::Renderer& r) {
     drawDots(r);
     if (!optUnder) drawOptions(r);
     drawPicker(r);
+    paperInk(false); // (a picture full screen, on black: white as it is)
     drawGalleryZoom(r);
+    paperInk(true);
     drawGalleryAsk(r);
     drawLog(r);
     drawMusic(r);
@@ -14094,13 +14119,16 @@ void CardsActivity::draw(nxui::Renderer& r) {
 #endif
     drawMessage(r); // (over the menus: under Settings' sheet it could hardly be read)
     drawIntro(r);
+    paperInk(false);
     m_keepGlass = true; // (the launch, the way back and the lock screen keep their own look)
     drawLaunch(r);
     drawReturn(r);
     drawLock(r);
     m_keepGlass = false;
+    paperInk(true);
     drawNotificationCard(r);
     drawTrophyToast(r);
+    paperInk(false);
     drawStep("after drawing"); // (ends the last step's time)
 }
 
@@ -14156,7 +14184,8 @@ void CardsActivity::drawGameCard(nxui::Renderer& r, float alpha) {
     textMid(r, m_fBody, label, strip.x + 38.f, strip.y + 14.f, tone.withAlpha(alpha), scale);
 }
 
-void CardsActivity::icon(nxui::Renderer& r, const char* name, float cx, float cy, float size, const nxui::Color& tint) {
+void CardsActivity::icon(nxui::Renderer& r, const char* name, float cx, float cy, float size, const nxui::Color& tint0) {
+    const nxui::Color tint = inked(tint0); // (Paper's menus: ink)
     auto it = m_icons.find(name);
     if (it == m_icons.end()) { // the first time it's drawn: its pixels are ready (see m_iconFiles)
         const auto data = m_iconFiles.find(name);
@@ -14181,7 +14210,9 @@ void CardsActivity::icon(nxui::Renderer& r, const char* name, float cx, float cy
 void CardsActivity::frost(nxui::Renderer& r, const nxui::Rect& rect, float radius, const nxui::Color& tint) {
     if (themed() && !m_keepGlass) { // Signal / Paper: flat cards (Paper's menus in ink, so their white text reads)
         const ThemeInk& k = themeInk();
-        r.drawRoundedRect(rect, (paperOn() ? k.ink : k.surface).withAlpha(std::min(1.f, 0.25f + tint.a / 0.86f)), radius);
+        const float alpha = std::min(1.f, 0.25f + tint.a / 0.86f);
+        r.drawRoundedRect(rect, (paperOn() ? k.surface : k.surface).withAlpha(alpha), radius);
+        if (paperOn() && alpha > 0.6f) r.drawRoundedRectOutline(rect, k.ink.withAlpha(0.35f * alpha), radius, 1.f);
         return;
     }
     if (m3() && !m_keepGlass) { // Material 3 / Soft: their own surface instead of glass (as see-through as the glass was)
@@ -16475,7 +16506,7 @@ void CardsActivity::drawCrossList(nxui::Renderer& r) {
         if (!m_settings.crossNames) continue;
         const std::string name = i >= static_cast<int>(pages.size()) ? tr("System") : pageName(pages[(size_t)i]);
         const float w = measured(m_fLabel, name).x * (0.82f + 0.18f * near);
-        r.drawText(name, {x - w * 0.5f, kCrossCatY + 44.f}, &m_fLabel, kWhite.withAlpha(a * (0.6f + 0.4f * near)),
+        textAt(r, name, {x - w * 0.5f, kCrossCatY + 44.f}, &m_fLabel, kWhite.withAlpha(a * (0.6f + 0.4f * near)),
                    0.82f + 0.18f * near);
     }
 
@@ -17161,7 +17192,7 @@ void CardsActivity::drawGrid(nxui::Renderer& r) {
         if (m_fGridGlyph.valid()) {
             const std::string glyph = suGlyph(left ? 0xE0E4 : 0xE0E5);
             const nxui::Vec2 gs = m_fGridGlyph.measure(glyph);
-            r.drawText(glyph, {cx - gs.x * 0.70f * 0.5f, cy + h * 0.5f + 6.f}, &m_fGridGlyph,
+            textAt(r, glyph, {cx - gs.x * 0.70f * 0.5f, cy + h * 0.5f + 6.f}, &m_fGridGlyph,
                        kWhite.withAlpha(0.9f * e * uiA), 0.70f);
         }
     };
@@ -17184,7 +17215,7 @@ void CardsActivity::drawGrid(nxui::Renderer& r) {
             const float reveal = std::clamp(m_pillReveal, 0.f, 1.f);
             const nxui::Vec2 ts = font.measure(m_pillShown);
             r.pushClipRect(content);
-            r.drawText(m_pillShown, {content.x + (content.width - ts.x) * 0.5f, content.y + (1.f - reveal) * 3.f}, &font,
+            textAt(r, m_pillShown, {content.x + (content.width - ts.x) * 0.5f, content.y + (1.f - reveal) * 3.f}, &font,
                        kWhite.withAlpha(uiA * reveal), 1.f);
             r.popClipRect();
         }
@@ -17819,13 +17850,13 @@ void CardsActivity::drawCardExtras(nxui::Renderer& r) {
             if (landed) {
                 const float ts = card.width / kCardW, fitted = fitScale(m_fLabel, g.name, kCardW - 24.f), ns = fitted * ts;
                 const std::string name = fit(m_fLabel, g.name, kCardW - 24.f, fitted);
-                r.drawText(name, {card.x + (card.width - measured(m_fLabel, name).x * ns) * 0.5f, iconRect.y + side + 26.f * sc},
+                textAt(r, name, {card.x + (card.width - measured(m_fLabel, name).x * ns) * 0.5f, iconRect.y + side + 26.f * sc},
                            &m_fLabel, kWhite.withAlpha(alpha), ns);
                 const std::string about = !g.action.empty() ? g.author
                                         : g.path.empty() ? lastPlayed(g.lastPlayed) // installed: a forwarder, a game without a cover
                                         : !g.author.empty() ? g.author : tr("Homebrew");
                 const std::string by = fit(m_fBody, about, kCardW - 28.f, 1.f);
-                r.drawText(by, {card.x + (card.width - measured(m_fBody, by).x * ts) * 0.5f, iconRect.y + side + 58.f * sc}, &m_fBody,
+                textAt(r, by, {card.x + (card.width - measured(m_fBody, by).x * ts) * 0.5f, iconRect.y + side + 58.f * sc}, &m_fBody,
                            kMuted.withAlpha(alpha), ts);
             }
             if (!m3()) r.drawRoundedRectOutline(card, nxui::Color(1.f, 1.f, 1.f, 0.20f * alpha), kCardRadius, 1.5f);
@@ -18108,7 +18139,7 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     const bool landed = a >= 0.999f;
     if (landed) {
         const float ts = fitScale(m_fTitle, g.name, maxW);
-        r.drawText(fit(m_fTitle, g.name, maxW, ts), {tx, panel.y + 20.f + (1.f - ts) * 14.f}, &m_fTitle, kWhite.withAlpha(da), ts);
+        textAt(r, fit(m_fTitle, g.name, maxW, ts), {tx, panel.y + 20.f + (1.f - ts) * 14.f}, &m_fTitle, kWhite.withAlpha(da), ts);
     }
     std::string about;
     if (!g.action.empty()) about = g.author;
@@ -18120,7 +18151,7 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
         about += "    " + (to.empty() ? tr("Update to the latest version") : trf("Update to {version}", {to})) + " (+)";
     }
     if (landed) {
-        r.drawText(fit(m_fBody, about, maxW), {tx, panel.y + 60.f}, &m_fBody, kMuted.withAlpha(da));
+        textAt(r, fit(m_fBody, about, maxW), {tx, panel.y + 60.f}, &m_fBody, kMuted.withAlpha(da));
         if (!g.version.empty()) {
             icon(r, "tag", tx + 8.f, panel.y + 95.f, 17.f, kMuted.withAlpha(da));
             const std::string vn = versionName(g.version), v = vn.empty() ? g.version : vn;
@@ -19223,7 +19254,7 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
         r.drawGradientRect({box.x + 2.f, box.y + 2.f, box.width - 4.f, 60.f}, nxui::Color(1.f, 1.f, 1.f, 0.06f * a),
                            nxui::Color(1.f, 1.f, 1.f, 0.f)); // a sheen
     }
-    r.drawText(fit(m_fLabel, title, box.width - 48.f), {box.x + 26.f, box.y + 22.f}, &m_fLabel,
+    textAt(r, fit(m_fLabel, title, box.width - 48.f), {box.x + 26.f, box.y + 22.f}, &m_fLabel,
                (m3() ? m_m3.onSurface : kWhite).withAlpha(a));
     // The rows as one grouped list: a glass block, hairlines between them.
     const auto visibleRows = m_switubeBrowseOpen ? kMusicPopupRows : kPopupRows;
@@ -20332,11 +20363,6 @@ std::string roman(int n) {
         }
     return out;
 }
-// A filled four-cornered shape (two triangles).
-void quad(nxui::Renderer& r, const nxui::Vec2* p, const nxui::Color& c) {
-    r.drawTriangle(p[0], p[1], p[2], c);
-    r.drawTriangle(p[0], p[2], p[3], c);
-}
 // Signal: a dotted line (Paper's contents leaders too).
 void dots(nxui::Renderer& r, float x0, float x1, float y, const nxui::Color& c) {
     for (float x = x0; x + 2.f <= x1; x += 7.f) r.drawRect({x, y - 1.f, 2.f, 2.f}, c);
@@ -20570,20 +20596,21 @@ void CardsActivity::drawPaper(nxui::Renderer& r) {
         nxui::Vec2 p[4];
         const float hw = box.width * 0.5f, hh = box.height * 0.5f;
         corners(hw, hh, 4.f + 3.f * t, 8.f + 6.f * t, p);
-        quad(r, p, k.ink.withAlpha((0.10f + 0.08f * t) * a)); // its shadow
+        const nxui::Rect all{0.f, 0.f, 1.f, 1.f};
+        r.drawQuadShape(nullptr, p, all, k.ink.withAlpha((0.10f + 0.08f * t) * a), 3.f); // its shadow
         corners(hw, hh, 0.f, 0.f, p);
-        quad(r, p, nxui::Color(1.f, 1.f, 1.f, a));                         // the white border
+        r.drawQuadShape(nullptr, p, all, nxui::Color(1.f, 1.f, 1.f, a), 2.f);           // the white border
         const float border = 9.f + 3.f * t, iw = hw - border, ih = hh - border;
         corners(iw, ih, 0.f, 0.f, p);
         ArtKind kind = ArtKind::Icon;
         const nxui::Texture* tex = gamePicture(g, true, &kind);
         if (!tex || kind == ArtKind::Icon) {
-            quad(r, p, k.raised.withAlpha(a));
+            r.drawQuadShape(nullptr, p, all, k.raised.withAlpha(a), 1.f);
             if (tex) {
                 nxui::Vec2 q[4];
                 const float s = std::min(iw, ih) * 0.62f;
                 corners(s, s, 0.f, -ih * 0.08f, q);
-                r.drawTextureQuad(tex, q, {0.f, 0.f, 1.f, 1.f}, kWhite.withAlpha(a));
+                r.drawQuadShape(tex, q, all, kWhite.withAlpha(a), s * 0.18f);
             }
         } else { // cropped to fill (a box cover's band left out)
             const float tw = static_cast<float>(std::max(1, tex->width())), th = static_cast<float>(std::max(1, tex->height()));
@@ -20591,7 +20618,7 @@ void CardsActivity::drawPaper(nxui::Renderer& r) {
             const float scale = std::max(2.f * iw / tw, 2.f * ih / usable);
             const float sw = 2.f * iw / scale, sh = 2.f * ih / scale;
             const nxui::Rect uv{(tw - sw) * 0.5f / tw, (top + (usable - sh) * 0.5f) / th, sw / tw, sh / th};
-            r.drawTextureQuad(tex, p, uv, kWhite.withAlpha(a));
+            r.drawQuadShape(tex, p, uv, kWhite.withAlpha(a), 1.f);
         }
         if (isRunning(g.id)) r.drawCircle({cx + (hw - 18.f) * cs, cy + (hw - 18.f) * sn - hh + 18.f}, 6.f, k.live.withAlpha(a), 16);
         if (t > 0.5f && m_zone == Zone::Cards) { // chosen: a vermilion rule under it

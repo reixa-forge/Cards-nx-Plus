@@ -719,6 +719,9 @@ void Renderer::addVertex(float x, float y, float u, float v, const Color& c) {
     vtx.hx = m_shapeHalf.x; vtx.hy = m_shapeHalf.y;
     vtx.rad = m_shapeRadius; vtx.thick = m_shapeThickness;
     vtx.r = c.r; vtx.g = c.g; vtx.b = c.b; vtx.a = c.a;
+    if (m_washInk && m_curTexSlot < 0 && c.a < 0.5f && c.r > 0.9f && c.g > 0.9f && c.b > 0.9f) {
+        vtx.r = m_washInkColor.r; vtx.g = m_washInkColor.g; vtx.b = m_washInkColor.b;
+    }
 }
 
 void Renderer::addQuad(float x0, float y0, float x1, float y1,
@@ -932,6 +935,32 @@ void Renderer::drawTextureQuad(const Texture* tex, const Vec2* corners, const Re
     const float u[4] = {uv.x, uv.right(), uv.right(), uv.x}, v[4] = {uv.y, uv.y, uv.bottom(), uv.bottom()};
     if (m_vtxCount + 6 > GpuDevice::MAX_VERTICES) flush();
     for (int i : {0, 1, 2, 0, 2, 3}) addVertex(corners[i].x, corners[i].y, u[i], v[i], tint);
+}
+
+void Renderer::drawQuadShape(const Texture* tex, const Vec2* p, const Rect& uv, const Color& c, float radius) {
+    if (!p) return;
+    bindTexture(tex ? tex->descriptorSlot() : -1);
+    const float hw = 0.5f * (p[1] - p[0]).length(), hh = 0.5f * (p[3] - p[0]).length();
+    if (hw <= 0.f || hh <= 0.f) return;
+    // A pixel and a half more all round, so the edge's smoothing isn't cut off by the quad.
+    constexpr float kGrow = 1.5f;
+    const Vec2 centre = (p[0] + p[2]) * 0.5f;
+    const Vec2 ax = (p[1] - p[0]) * (1.f / (2.f * hw)), ay = (p[3] - p[0]) * (1.f / (2.f * hh));
+    const float lx[4] = {-hw - kGrow, hw + kGrow, hw + kGrow, -hw - kGrow};
+    const float ly[4] = {-hh - kGrow, -hh - kGrow, hh + kGrow, hh + kGrow};
+    if (m_vtxCount + 6 > GpuDevice::MAX_VERTICES) flush();
+    for (int i : {0, 1, 2, 0, 2, 3}) {
+        if (m_vtxCount >= GpuDevice::MAX_VERTICES) return;
+        const Vec2 at = centre + ax * lx[i] + ay * ly[i];
+        auto& vtx = m_vtxBase[m_vtxCount++];
+        vtx.x = at.x; vtx.y = at.y;
+        vtx.u = uv.x + uv.width * (lx[i] + hw) / (2.f * hw);
+        vtx.v = uv.y + uv.height * (ly[i] + hh) / (2.f * hh);
+        vtx.sx = lx[i]; vtx.sy = ly[i];
+        vtx.hx = hw; vtx.hy = hh;
+        vtx.rad = std::max(radius, 0.75f); vtx.thick = 0.f;
+        vtx.r = c.r; vtx.g = c.g; vtx.b = c.b; vtx.a = c.a;
+    }
 }
 
 void Renderer::drawTextureSubRounded(const Texture* tex, const Rect& src,

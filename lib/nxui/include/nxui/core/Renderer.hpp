@@ -130,6 +130,12 @@ public:
     // drawTextureQuad: a picture on any four corners (top-left, top-right, bottom-right,
     // bottom-left), `uv` its part (0..1): a picture turned or leaning (CardsNX's Paper prints).
     void drawTextureQuad(const Texture* tex, const Vec2* corners, const Rect& uv, const Color& tint = Color::white());
+    // drawQuadShape: the same, as a rounded shape with smooth edges (deko3d; SDL2: plain). tex null:
+    // a plain colour. The shape follows the quad's own sides, however it's turned.
+    void drawQuadShape(const Texture* tex, const Vec2* corners, const Rect& uv, const Color& c, float radius);
+    // While on, see-through white with no picture (glass washes, hairlines, sheens) is drawn in
+    // `ink` instead: menus on a light surface (CardsNX's Paper). deko3d only.
+    void setWashInk(bool on, const Color& ink = Color::white()) { m_washInk = on; m_washInkColor = ink; }
 #ifdef NXUI_BACKEND_DEKO3D
     void beginRoundedMask(const Rect& r, float radius) { beginShape(r, radius); }
     void endRoundedMask() { endShape(); }
@@ -241,6 +247,8 @@ private:
 
     // Batching state
     Vertex2D*  m_vtxBase   = nullptr;
+    bool       m_washInk   = false;
+    Color      m_washInkColor = Color::white();
     uint32_t   m_vtxCount  = 0;
     uint32_t   m_vtxBatchStart = 0;
     int        m_curTexSlot = -1;
