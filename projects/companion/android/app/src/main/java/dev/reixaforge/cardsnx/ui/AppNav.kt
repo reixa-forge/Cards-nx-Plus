@@ -295,7 +295,7 @@ private fun AppShell(vm: AppViewModel) {
                         AwardsRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
                     }
                     composable(Tab.Remote.name.lowercase()) {
-                        RemoteRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
+                        RemoteRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding, onWatch = { watching = true })
                     }
                     composable(Tab.Settings.name.lowercase()) {
                         SettingsRoute(

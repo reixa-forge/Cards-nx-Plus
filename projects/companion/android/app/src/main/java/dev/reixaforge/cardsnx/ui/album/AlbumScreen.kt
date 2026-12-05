@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -76,6 +77,8 @@ import dev.reixaforge.cardsnx.data.Photo
 import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.ui.components.MutedText
 import dev.reixaforge.cardsnx.ui.components.Panel
+import dev.reixaforge.cardsnx.ui.components.Segmented
+import dev.reixaforge.cardsnx.ui.components.halo
 import dev.reixaforge.cardsnx.ui.components.SectionTitle
 import dev.reixaforge.cardsnx.ui.components.Skeleton
 import dev.reixaforge.cardsnx.ui.components.pressScale
@@ -94,6 +97,8 @@ object AlbumTags {
     const val AT_CAP = "albumAtCap"
     const val SAVE_NEW = "albumSaveNew"
     const val NEW_DOT = "albumNewDot"
+    const val FRESH = "albumFresh"
+    const val KIND = "albumKind-"
     const val VIEWER = "photoViewer"
     const val SAVE = "viewerSave"
     const val SHARE = "viewerShare"
@@ -111,6 +116,9 @@ val LocalPhotoTransition = compositionLocalOf<SharedTransitionScope?> { null }
 
 /** Items before the first photo in the grid: the title and the note. */
 private const val HEADER_ITEMS = 2
+
+/** Album's filter: everything, screenshots only, or videos only. */
+enum class AlbumKind(val label: String) { All("All"), Screenshots("Screenshots"), Videos("Videos") }
 
 /** How long "Load older" shows placeholders when nothing older comes. */
 private const val OLDER_WAIT_MS = 8_000L
@@ -174,15 +182,26 @@ fun AlbumScreen(
     onSaveNew: () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
-    val unsaved = photos.any { !it.saved }
+    var kind by rememberSaveable { mutableStateOf(AlbumKind.All) }
+    val all = photos
+    @Suppress("NAME_SHADOWING")
+    val photos = remember(all, kind) {
+        when (kind) {
+            AlbumKind.All -> all
+            AlbumKind.Screenshots -> all.filter { !it.video }
+            AlbumKind.Videos -> all.filter { it.video }
+        }
+    }
+    val freshCount = remember(all, fresh) { all.count { it.key in fresh } }
+    val unsaved = all.any { !it.saved }
     val online = linkState is LinkState.Online
     val arriving = rememberArriving(linkState)
     val grid = rememberLazyGridState()
-    val atCap = photos.size >= max
+    val atCap = all.size >= max
 
     // After "Load older": placeholders where the older photos land, until one has come (or a while passed).
     var askedAt by remember { mutableStateOf<Int?>(null) }
-    val waiting = askedAt != null && askedAt == photos.size
+    val waiting = askedAt != null && askedAt == all.size
     LaunchedEffect(askedAt) {
         if (askedAt != null) {
             delay(OLDER_WAIT_MS)
@@ -216,10 +235,21 @@ fun AlbumScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         wide("title") {
+            Column {
+            // New ones since the album was last open, in the Halo ring.
+            AnimatedVisibility(freshCount > 0, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
+                Panel(Modifier.fillMaxWidth().padding(bottom = 6.dp).halo(Cards.CardShape).testTag(AlbumTags.FRESH), padding = 14) {
+                    Text(
+                        if (freshCount == 1) "1 new from your Switch" else "$freshCount new from your Switch",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text("Marked with a dot until you open them.", style = MaterialTheme.typography.bodySmall, color = Cards.Muted)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle(
                     "Screenshots and videos",
-                    count = if (photos.isEmpty()) "" else photos.size.toString(),
+                    count = if (all.isEmpty()) "" else all.size.toString(),
                     modifier = Modifier.weight(1f).padding(top = 0.dp),
                 )
                 AnimatedVisibility(unsaved, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
@@ -229,16 +259,34 @@ fun AlbumScreen(
                     }
                 }
             }
+            }
         }
         wide("note") {
+            Column {
+            if (all.isNotEmpty()) {
+                Segmented(
+                    AlbumKind.entries,
+                    kind,
+                    label = { it.label },
+                    modifier = Modifier.padding(bottom = 10.dp),
+                    tag = { AlbumTags.KIND + it.name.lowercase() },
+                ) {
+                    if (it != kind) haptics.tick()
+                    kind = it
+                }
+            }
             Text(
                 "New ones come here by themselves while your Switch is online, and stay on this phone. A video comes as its picture: it plays on your Switch.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Cards.Muted,
                 modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 14.dp),
             )
+            }
         }
         when {
+            all.isNotEmpty() && photos.isEmpty() -> wide("noneOfKind") {
+                MutedText(if (kind == AlbumKind.Videos) "No videos yet." else "No screenshots yet.")
+            }
             photos.isNotEmpty() -> {
                 items(photos, key = { it.key }, contentType = { "photo" }) { p ->
                     PhotoTile(p, hidden = p.key == viewing, isNew = p.key in fresh, modifier = Modifier.animateItem()) {
@@ -256,7 +304,7 @@ fun AlbumScreen(
                     } else {
                         LoadOlder(enabled = online && !waiting) {
                             haptics.tick()
-                            askedAt = photos.size
+                            askedAt = all.size
                             onLoadOlder()
                         }
                     }

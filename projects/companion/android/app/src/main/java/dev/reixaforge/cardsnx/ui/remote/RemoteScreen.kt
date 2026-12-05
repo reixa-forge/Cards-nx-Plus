@@ -1,5 +1,7 @@
 package dev.reixaforge.cardsnx.ui.remote
 
+import androidx.compose.material.icons.rounded.Tv
+import dev.reixaforge.cardsnx.ui.components.halo
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -180,6 +182,7 @@ fun RemoteRoute(
     link: SwitchLink,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    onWatch: () -> Unit = {},
 ) {
     val linkState by link.state.collectAsStateWithLifecycle()
     val music by repository.music.collectAsStateWithLifecycle()
@@ -204,7 +207,7 @@ fun RemoteRoute(
             link.send(MusicCmd())
         }
     }
-    RemoteScreen(linkState, music, brightness, pad, link::send, modifier, contentPadding)
+    RemoteScreen(linkState, music, brightness, pad, link::send, modifier, contentPadding, onWatch)
 }
 
 /**
@@ -220,6 +223,7 @@ fun RemoteScreen(
     send: (Command) -> Boolean,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    onWatch: () -> Unit = {},
 ) {
     val online = linkState is LinkState.Online
     val haptics = rememberHaptics()
@@ -237,19 +241,27 @@ fun RemoteScreen(
         AnimatedVisibility(!online, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             MutedText("The remote works once your Switch is online.", Modifier.padding(bottom = 12.dp))
         }
-        MusicCard(music, linkState, send, haptics)
-
-        Spacer(Modifier.height(14.dp))
-        PadPanel(pad, haptics)
-        SoftButton(
-            "Full screen controller",
-            onClick = {
+        ScreenCard(
+            online,
+            onWatch = {
+                if (online) {
+                    haptics.tick()
+                    onWatch()
+                } else {
+                    haptics.reject()
+                }
+            },
+            onFullPad = {
                 haptics.tick()
                 fullPad = true
             },
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-            leading = { Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(20.dp)) },
         )
+
+        Spacer(Modifier.height(14.dp))
+        PadPanel(pad, haptics)
+
+        Spacer(Modifier.height(14.dp))
+        MusicCard(music, linkState, send, haptics)
 
         SectionTitle("Type on your Switch")
         MutedText("Open a text box on your Switch first, then type here and tap Send.", Modifier.padding(bottom = 12.dp))
@@ -284,6 +296,44 @@ fun RemoteScreen(
                 TextButton(onClick = { asking = 0 }) { Text("Cancel", color = Cards.Muted, style = MaterialTheme.typography.labelLarge) }
             },
         )
+    }
+}
+
+// ---- The screen
+
+/** The Switch's screen: watch it live, or turn the phone into a full-screen controller. */
+@Composable
+private fun ScreenCard(online: Boolean, onWatch: () -> Unit, onFullPad: () -> Unit) {
+    Panel(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val shape = RoundedCornerShape(14.dp)
+            Box(Modifier.size(48.dp).halo(shape, on = online, glow = 12.dp).background(Cards.Pill, shape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Tv, contentDescription = null, tint = Cards.Ink, modifier = Modifier.size(24.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Your Switch's screen", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (online) "Watch it live, fit or fill" else "Shows once your Switch is online",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Cards.Muted,
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton(
+                "Watch",
+                onClick = onWatch,
+                enabled = online,
+                modifier = Modifier.weight(1f),
+                leading = { Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            )
+            SoftButton(
+                "Full screen controller",
+                onClick = onFullPad,
+                modifier = Modifier.weight(1.4f),
+                leading = { Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            )
+        }
     }
 }
 
@@ -454,6 +504,8 @@ private fun PadKey(
     Box(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            // A held key wears the Halo ring, HOME always does (it's the way back, as on the Switch).
+            .halo(shape, on = lit || button == PadButton.Home, glow = if (lit) 12.dp else 6.dp)
             .then(
                 if (lit) Modifier.background(Cards.Accent, shape) else Modifier.background(Cards.Panel2, shape).border(1.dp, Cards.Line, shape),
             )
