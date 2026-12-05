@@ -17,6 +17,16 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.reixaforge.cardsnx.protocol.Playing
+import dev.reixaforge.cardsnx.ui.components.FaceImage
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -88,6 +98,15 @@ import dev.reixaforge.cardsnx.protocol.Launch
 import dev.reixaforge.cardsnx.protocol.Nro
 import dev.reixaforge.cardsnx.protocol.SwitchState
 import dev.reixaforge.cardsnx.ui.components.AccentButton
+import dev.reixaforge.cardsnx.ui.components.SoftButton
+import dev.reixaforge.cardsnx.ui.components.halo
+import dev.reixaforge.cardsnx.data.Face
+import dev.reixaforge.cardsnx.data.NextendoStatus
+import dev.reixaforge.cardsnx.data.OnlineModel
+import dev.reixaforge.cardsnx.data.Tab
+import dev.reixaforge.cardsnx.ui.friends.PlayingGroup
+import dev.reixaforge.cardsnx.ui.friends.playingNow
+import dev.reixaforge.cardsnx.ui.online.titleNames
 import dev.reixaforge.cardsnx.ui.components.Eyebrow
 import dev.reixaforge.cardsnx.ui.components.GameIcon
 import dev.reixaforge.cardsnx.ui.components.Meter
@@ -131,13 +150,35 @@ fun HomeRoute(
     onToast: (String) -> Unit = {},
     onSheet: (Boolean) -> Unit = {},
     onWatch: () -> Unit = {},
+    /** Nextendo's live counts (the Online tab's model), when the app has it. */
+    online: OnlineModel? = null,
+    /** Opens a tab of the bar (Online from the live strips, Remote from Now playing). */
+    onOpen: (Tab) -> Unit = {},
 ) {
     val linkState by link.state.collectAsStateWithLifecycle()
     val state by repository.state.collectAsStateWithLifecycle()
     val games by repository.games.collectAsStateWithLifecycle()
     val homebrew by repository.homebrew.collectAsStateWithLifecycle()
-    HomeScreen(linkState, state, games, homebrew, link::send, modifier, contentPadding, onToast, onSheet, onWatch)
+    val friends by repository.friends.collectAsStateWithLifecycle()
+    val avatars by repository.avatars.collectAsStateWithLifecycle()
+    val nextendo = online?.state?.collectAsStateWithLifecycle()?.value?.status
+    // Home never asks nextendo.network itself (only the open Online tab does): it shows the counts Online last got.
+    val names = remember(nextendo, games) { titleNames(nextendo, games) }
+    val playing = remember(friends, names) { playingNow(friends, names) }
+    HomeScreen(
+        linkState, state, games, homebrew, link::send, modifier, contentPadding, onToast, onSheet, onWatch,
+        nextendo = nextendo,
+        friendsPlaying = playing,
+        avatars = avatars,
+        onOpen = onOpen,
+    )
 }
+
+/** The Halo carousel shows from this many games up (fewer read better as the grid alone). */
+internal const val CAROUSEL_MIN = 3
+
+/** How many games the carousel holds: the first of the Switch's list, most recently played first. */
+private const val CAROUSEL_MAX = 10
 
 /** Home: what's playing, battery and today, the games grid (→ sheet) and the homebrew list. */
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
@@ -153,6 +194,10 @@ fun HomeScreen(
     onToast: (String) -> Unit = {},
     onSheet: (Boolean) -> Unit = {},
     onWatch: () -> Unit = {},
+    nextendo: NextendoStatus? = null,
+    friendsPlaying: List<PlayingGroup> = emptyList(),
+    avatars: Map<String, Face> = emptyMap(),
+    onOpen: (Tab) -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val focus = LocalFocusManager.current
@@ -199,18 +244,54 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 wide("now") {
-                    NowPlaying(linkState, switchState, arriving, onWatch = {
-                        // As the page: offline, it says so instead of opening.
-                        if (online) {
+                    NowPlaying(
+                        linkState,
+                        switchState,
+                        arriving,
+                        onWatch = {
+                            // As the page: offline, it says so instead of opening.
+                            if (online) {
+                                haptics.tick()
+                                onWatch()
+                            } else {
+                                haptics.reject()
+                                onToast("Your Switch is offline")
+                            }
+                        },
+                        onRemote = {
                             haptics.tick()
-                            onWatch()
-                        } else {
-                            haptics.reject()
-                            onToast("Your Switch is offline")
+                            onOpen(Tab.Remote)
+                        },
+                    )
+                }
+                if (nextendo != null) {
+                    wide("live") {
+                        LiveStrip(nextendo, playing) {
+                            haptics.tick()
+                            onOpen(Tab.Online)
                         }
-                    })
+                    }
                 }
                 wide("stats") { Stats(switchState, arriving) }
+                val carousel = games.distinctBy { it.tid }.take(CAROUSEL_MAX)
+                if (q.isEmpty() && carousel.size >= CAROUSEL_MIN) {
+                    wide("carouselTitle") { SectionTitle("Jump back in", modifier = Modifier.padding(top = 8.dp)) }
+                    wide("carousel") {
+                        HaloCarousel(carousel, nextendo, playing?.tid) { g ->
+                            haptics.tick()
+                            focus.clearFocus()
+                            sheetTid = g.tid
+                        }
+                    }
+                }
+                if (friendsPlaying.isNotEmpty()) {
+                    wide("friends") {
+                        FriendsStrip(friendsPlaying, avatars) {
+                            haptics.tick()
+                            onOpen(Tab.Online)
+                        }
+                    }
+                }
                 wide("gamesTitle") {
                     SectionTitle("Your games", count = if (games.isEmpty()) "" else games.size.toString(), modifier = Modifier.padding(top = 8.dp))
                 }
@@ -322,7 +403,7 @@ private fun Muted(text: String) {
 // ---- Now playing
 
 @Composable
-private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Boolean, onWatch: () -> Unit) {
+private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Boolean, onWatch: () -> Unit, onRemote: () -> Unit = {}) {
     val online = linkState is LinkState.Online
     val p = state?.playing
     val now by produceState(System.currentTimeMillis()) {
@@ -335,7 +416,8 @@ private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Bool
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             val art = Modifier.size(84.dp).shadow(16.dp, Cards.TileShape, ambientColor = Color.Black, spotColor = Color.Black)
             if (p != null) {
-                GameIcon(p.tid, p.name, art)
+                // The game in focus wears the Halo ring, as on the Switch.
+                GameIcon(p.tid, p.name, Modifier.size(84.dp).halo(Cards.TileShape, on = online))
             } else {
                 Box(art.clip(Cards.TileShape).background(Cards.Panel2).border(1.dp, Cards.Line, Cards.TileShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = Cards.Muted, modifier = Modifier.size(36.dp))
@@ -376,12 +458,20 @@ private fun NowPlaying(linkState: LinkState, state: SwitchState?, arriving: Bool
                 }
             }
         }
-        AccentButton(
-            "Watch the screen",
-            onClick = onWatch,
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-            leading = { Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(20.dp)) },
-        )
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton(
+                "Watch the screen",
+                onClick = onWatch,
+                modifier = Modifier.weight(1.3f),
+                leading = { Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            )
+            SoftButton(
+                "Remote",
+                onClick = onRemote,
+                modifier = Modifier.weight(1f),
+                leading = { Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            )
+        }
     }
 }
 
@@ -610,6 +700,147 @@ private fun BrewRowSkeleton(first: Boolean, last: Boolean) {
         Column(Modifier.weight(1f)) {
             Skeleton(Modifier.fillMaxWidth(0.5f).height(14.dp), RoundedCornerShape(6.dp))
             Skeleton(Modifier.padding(top = 6.dp).fillMaxWidth(0.3f).height(11.dp), RoundedCornerShape(5.dp))
+        }
+    }
+}
+
+// ---- Live on Nextendo, the Halo carousel, friends playing
+
+object HomeLiveTags {
+    const val LIVE = "homeLive"
+    const val CAROUSEL = "homeCarousel"
+    const val FRIENDS = "homeFriends"
+}
+
+/** Players on Nextendo now, and how many are in the game this Switch is playing. Opens Online. */
+@Composable
+private fun LiveStrip(status: NextendoStatus, playing: Playing?, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    val inGame = playing?.tid?.let { status.gameOf(it)?.players }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Cards.Green.copy(alpha = 0.08f))
+            .border(1.dp, Cards.Green.copy(alpha = 0.28f), shape)
+            .clickable(role = Role.Button, onClickLabel = "Open Online", onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag(HomeLiveTags.LIVE),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(10.dp).background(Cards.Green, CircleShape))
+        val total = status.players
+        val text = buildString {
+            append(if (total == 1) "1 player" else "$total players")
+            append(" on Nextendo")
+            if (inGame != null && playing != null) append(" · $inGame in ${playing.name}")
+        }
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Cards.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Cards.Green)
+    }
+}
+
+/**
+ * The Switch's Halo layout on the phone: the game in focus in the middle, ringed in teal, the others
+ * smaller and dimmer either side. Under it, its name and how many play it on Nextendo now.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HaloCarousel(games: List<Game>, status: NextendoStatus?, playingTid: String?, onOpen: (Game) -> Unit) {
+    val pager = rememberPagerState { games.size }
+    val card = 150.dp
+    Column(Modifier.fillMaxWidth().testTag(HomeLiveTags.CAROUSEL), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val side = ((maxWidth - card) / 2).coerceAtLeast(0.dp)
+            HorizontalPager(
+                state = pager,
+                pageSize = PageSize.Fixed(card),
+                contentPadding = PaddingValues(horizontal = side),
+                pageSpacing = 4.dp,
+                modifier = Modifier.fillMaxWidth().height(card + 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { page ->
+                val g = games[page]
+                val distance = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                val focused = page == pager.currentPage
+                val shape = RoundedCornerShape(28.dp)
+                Box(
+                    Modifier
+                        .size(card)
+                        .graphicsLayer {
+                            val s = 1f - 0.18f * distance
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.55f * distance
+                        }
+                        .halo(shape, on = focused, glow = 22.dp)
+                        .clip(shape)
+                        .clickable(role = Role.Button, onClickLabel = "Open ${g.name}") { onOpen(g) },
+                ) {
+                    GameIcon(g.tid, g.name, Modifier.fillMaxSize(), shape = shape, letterSize = 48.sp)
+                }
+            }
+        }
+        val g = games.getOrNull(pager.currentPage)
+        if (g != null) {
+            Text(
+                g.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp),
+            )
+            val n = status?.gameOf(g.tid)?.players
+            val line = when {
+                playingTid != null && playingTid.equals(g.tid, ignoreCase = true) -> "Playing now" + if (n != null && n > 0) " · $n on Nextendo" else ""
+                n != null && n > 0 -> "$n playing on Nextendo"
+                else -> "${pager.currentPage + 1} of ${games.size}"
+            }
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (n != null && n > 0) Cards.Green else Cards.Muted,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+/** Friends in games now: their faces and who plays what. Opens Online. */
+@Composable
+private fun FriendsStrip(groups: List<PlayingGroup>, avatars: Map<String, Face>, onClick: () -> Unit) {
+    val first = groups.first()
+    val lead = when (first.friends.size) {
+        1 -> "${first.friends[0].name} is in ${first.name.ifEmpty { "a game" }}"
+        2 -> "${first.friends[0].name} and ${first.friends[1].name} are in ${first.name.ifEmpty { "a game" }}"
+        else -> "${first.friends[0].name} and ${first.friends.size - 1} others are in ${first.name.ifEmpty { "a game" }}"
+    }
+    val rest = groups.drop(1)
+    val more = when {
+        rest.isEmpty() -> null
+        rest.size == 1 -> "${rest[0].friends[0].name} is playing ${rest[0].name.ifEmpty { "a game" }}"
+        else -> "${rest.sumOf { it.friends.size }} more friends in ${rest.size} games"
+    }
+    Panel(
+        Modifier
+            .fillMaxWidth()
+            .clip(Cards.CardShape)
+            .clickable(role = Role.Button, onClickLabel = "Open Online", onClick = onClick)
+            .testTag(HomeLiveTags.FRIENDS),
+        padding = 14,
+    ) {
+        Eyebrow("Friends playing")
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
+                for (f in groups.flatMap { it.friends }.take(3)) FaceImage(avatars[f.id], f.name, Modifier.size(34.dp), letterSize = 14.sp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(lead, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (more != null) Text(more, style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Cards.Muted)
         }
     }
 }

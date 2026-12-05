@@ -24,7 +24,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -48,7 +53,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.SwitchLink
 import dev.reixaforge.cardsnx.data.Face
-import dev.reixaforge.cardsnx.data.OnlineModel
 import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.protocol.Friend
 import dev.reixaforge.cardsnx.protocol.PlayedGame
@@ -60,6 +64,7 @@ import dev.reixaforge.cardsnx.ui.components.FaceImage
 import dev.reixaforge.cardsnx.ui.components.GameIcon
 import dev.reixaforge.cardsnx.ui.components.GroupRow
 import dev.reixaforge.cardsnx.ui.components.GroupRowSkeleton
+import dev.reixaforge.cardsnx.ui.components.groupShape
 import dev.reixaforge.cardsnx.ui.components.MutedText
 import dev.reixaforge.cardsnx.ui.components.Panel
 import dev.reixaforge.cardsnx.ui.components.SectionTitle
@@ -68,41 +73,14 @@ import dev.reixaforge.cardsnx.ui.components.StatTile
 import dev.reixaforge.cardsnx.ui.components.rememberArriving
 import dev.reixaforge.cardsnx.ui.components.rememberHaptics
 import dev.reixaforge.cardsnx.ui.friendCode
-import dev.reixaforge.cardsnx.ui.friends.PlayingGroup
-import dev.reixaforge.cardsnx.ui.friends.friendActivity
-import dev.reixaforge.cardsnx.ui.friends.gameNameOf
-import dev.reixaforge.cardsnx.ui.friends.playingNow
-import dev.reixaforge.cardsnx.ui.online.titleNames
 import dev.reixaforge.cardsnx.ui.home.hours
 import dev.reixaforge.cardsnx.ui.theme.Cards
-import java.text.Collator
 import kotlinx.coroutines.delay
 
 object MeTags {
     const val LIST = "meList"
     const val CODE = "meFriendCode"
 }
-
-/**
- * As the page: who is online first (playing counts), then favourites, then by name as the phone's
- * language sorts it.
- */
-internal fun sortFriends(friends: List<Friend>): List<Friend> {
-    val collator = Collator.getInstance()
-    return friends.sortedWith(
-        compareByDescending<Friend> { it.status != 0 }
-            .thenByDescending { it.fav }
-            .thenComparator { a, b -> collator.compare(a.name, b.name) },
-    )
-}
-
-/** A friend's line under the name, as the page writes it. */
-internal fun friendStatus(
-    f: Friend,
-    nowMs: Long,
-    date: (Long) -> String = { localDate(it) },
-    names: Map<String, String> = emptyMap(),
-): String = friendActivity(f, names) ?: if (f.last != 0L) "Online ${ago(f.last, nowMs, date)}" else "Offline"
 
 /** Minutes as the page writes them (Home's `hours`), for the profile's longer totals. */
 private fun hoursLong(min: Long): String = hours(min.coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
@@ -115,24 +93,25 @@ fun MeRoute(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     onToast: (String) -> Unit = {},
-    /** Nextendo's game names, for friends in games this Switch doesn't have. */
-    online: OnlineModel? = null,
+    onAwards: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    /** The SD card browser; null when the app can't open it. */
+    onFiles: (() -> Unit)? = null,
 ) {
     val linkState by link.state.collectAsStateWithLifecycle()
-    val games by repository.games.collectAsStateWithLifecycle()
-    val nextendo = online?.state?.collectAsStateWithLifecycle()?.value?.status
-    val names = remember(nextendo, games) { titleNames(nextendo, games) }
     val profile by repository.profile.collectAsStateWithLifecycle()
     val friends by repository.friends.collectAsStateWithLifecycle()
     val avatars by repository.avatars.collectAsStateWithLifecycle()
-    MeScreen(linkState, profile, friends, avatars, modifier, contentPadding, onToast, names)
+    MeScreen(linkState, profile, friends, avatars, modifier, contentPadding, onToast, onAwards, onSettings, onFiles)
 }
 
-object MePlayingTags {
-    const val ROW = "mePlaying-"
+object MeRowTags {
+    const val AWARDS = "meAwards"
+    const val SETTINGS = "meSettings"
+    const val FILES = "meFiles"
 }
 
-/** Me: picture, name and friend code; time played; most played games; friends. */
+/** Me: picture, name and friend code; time played; awards, settings and files; most played games. Friends are on Online. */
 @Composable
 fun MeScreen(
     linkState: LinkState,
@@ -142,7 +121,9 @@ fun MeScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     onToast: (String) -> Unit = {},
-    names: Map<String, String> = emptyMap(),
+    onAwards: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    onFiles: (() -> Unit)? = null,
 ) {
     val arriving = rememberArriving(linkState)
     val now by produceState(System.currentTimeMillis()) {
@@ -151,8 +132,7 @@ fun MeScreen(
             value = System.currentTimeMillis()
         }
     }
-    val sorted = remember(friends) { sortFriends(friends.distinctBy { it.id }) }
-    val playing = remember(sorted, names) { playingNow(sorted, names) }
+    val friendCount = remember(friends) { friends.distinctBy { it.id }.size }
     val loading = profile == null && arriving
     val date = rememberLocalDate()
 
@@ -170,6 +150,19 @@ fun MeScreen(
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile("Played", profile?.let { hoursLong(it.minutes) }, loading, Modifier.weight(1f))
                 StatTile("Games", profile?.games?.toString(), loading, Modifier.weight(1f))
+                StatTile("Friends", if (friends.isEmpty() && profile == null) null else friendCount.toString(), loading, Modifier.weight(1f))
+            }
+        }
+        item(key = "places", contentType = "places") {
+            Column(Modifier.padding(top = 16.dp)) {
+                val rows = buildList {
+                    add(Place(Icons.Rounded.EmojiEvents, "Awards", "Medals and points from your games", MeRowTags.AWARDS, onAwards))
+                    add(Place(Icons.Rounded.Settings, "Settings", "Look, connection, updates", MeRowTags.SETTINGS, onSettings))
+                    if (onFiles != null) add(Place(Icons.Rounded.Folder, "Files on the SD card", "Upload, rename and delete", MeRowTags.FILES, onFiles))
+                }
+                rows.forEachIndexed { i, p ->
+                    PlaceRow(p, first = i == 0, last = i == rows.lastIndex)
+                }
             }
         }
 
@@ -185,27 +178,6 @@ fun MeScreen(
             }
         }
 
-        if (playing.isNotEmpty()) {
-            item(key = "playingTitle", contentType = "title") {
-                SectionTitle("Playing now", count = "${playing.sumOf { it.friends.size }} in ${playing.size} " + if (playing.size == 1) "game" else "games")
-            }
-            itemsIndexed(playing, key = { _, g -> "playing-" + g.app }, contentType = { _, _ -> "playing" }) { i, g ->
-                PlayingRow(g, avatars, first = i == 0, last = i == playing.lastIndex, modifier = Modifier.animateItem())
-            }
-        }
-
-        item(key = "friendsTitle", contentType = "title") {
-            SectionTitle("Friends", count = if (friends.isEmpty()) "" else "${friends.count { it.status != 0 }} online")
-        }
-        when {
-            sorted.isNotEmpty() -> itemsIndexed(sorted, key = { _, f -> "friend-" + f.id }, contentType = { _, _ -> "friend" }) { i, f ->
-                FriendRow(f, avatars[f.id], first = i == 0, last = i == sorted.lastIndex, nowMs = now, date = date, names = names, modifier = Modifier.animateItem())
-            }
-            loading -> skeletonRows("friendSkeleton", 4, CircleShape)
-            profile == null && linkState !is LinkState.Online ->
-                item(key = "friendsOffline") { MutedText("Your friends show up here once your Switch is online.") }
-            else -> item(key = "friendsEmpty") { MutedText("No friends on this Switch yet.") }
-        }
     }
 }
 
@@ -291,79 +263,31 @@ private fun TopGameRow(g: PlayedGame, first: Boolean, last: Boolean, nowMs: Long
     }
 }
 
-@Composable
-private fun FriendRow(
-    f: Friend,
-    face: Face?,
-    first: Boolean,
-    last: Boolean,
-    nowMs: Long,
-    date: (Long) -> String,
-    names: Map<String, String>,
-    modifier: Modifier = Modifier,
-) {
-    GroupRow(first, last, modifier) {
-        FaceImage(face, f.name, Modifier.size(42.dp))
-        Column(Modifier.weight(1f)) {
-            // The star sits outside the name, so a long name ellipsizes and the star stays.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    f.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (f.fav) Text(" ★", style = MaterialTheme.typography.titleSmall, color = Cards.Amber, maxLines = 1)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val dot = when {
-                    f.status == 2 -> Cards.Teal
-                    f.status != 0 -> Cards.Green
-                    else -> Cards.Muted.copy(alpha = 0.6f)
-                }
-                Box(Modifier.padding(end = 6.dp).size(8.dp).background(dot, CircleShape))
-                Text(
-                    friendStatus(f, nowMs, date, names),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Cards.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (f.status != 0 && f.desc.isNotBlank()) {
-                Text(f.desc, style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        val app = f.app
-        if (f.status != 0 && !app.isNullOrBlank()) {
-            GameIcon(app, gameNameOf(f, names).ifEmpty { "?" }, Modifier.size(36.dp), shape = RoundedCornerShape(8.dp), letterSize = 14.sp)
-        }
-    }
-}
 
-/** A game friends are in now: its icon and name, who, and their faces. */
+/** A row that opens a page (Awards, Settings, Files): icon on a pill, title, line, chevron. */
+private class Place(val icon: ImageVector, val title: String, val line: String, val tag: String, val onClick: () -> Unit)
+
 @Composable
-private fun PlayingRow(g: PlayingGroup, avatars: Map<String, Face>, first: Boolean, last: Boolean, modifier: Modifier = Modifier) {
-    GroupRow(first, last, modifier.testTag(MePlayingTags.ROW + g.app)) {
-        GameIcon(g.app, g.name.ifEmpty { "?" }, Modifier.size(46.dp), shape = RoundedCornerShape(10.dp), letterSize = 18.sp)
+private fun PlaceRow(p: Place, first: Boolean, last: Boolean) {
+    val haptics = rememberHaptics()
+    GroupRow(
+        first,
+        last,
+        Modifier
+            .clip(groupShape(first, last))
+            .clickable(role = Role.Button) {
+                haptics.tick()
+                p.onClick()
+            }
+            .testTag(p.tag),
+    ) {
+        Box(Modifier.size(40.dp).background(Cards.Pill, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(p.icon, contentDescription = null, tint = Cards.Ink, modifier = Modifier.size(20.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(
-                g.name.ifEmpty { "A game this Switch doesn't have" },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                g.friends.joinToString { it.name },
-                style = MaterialTheme.typography.bodySmall,
-                color = Cards.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.line, style = MaterialTheme.typography.bodySmall, color = Cards.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
-            for (f in g.friends.take(3)) FaceImage(avatars[f.id], f.name, Modifier.size(28.dp), letterSize = 12.sp)
-        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Cards.Muted)
     }
 }

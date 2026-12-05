@@ -1,19 +1,17 @@
 package dev.reixaforge.cardsnx.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dev.reixaforge.cardsnx.connection.LinkState
-import dev.reixaforge.cardsnx.protocol.Friend
 import dev.reixaforge.cardsnx.protocol.PlayedGame
 import dev.reixaforge.cardsnx.protocol.Profile
 import dev.reixaforge.cardsnx.ui.me.MeScreen
-import dev.reixaforge.cardsnx.ui.me.sortFriends
+import dev.reixaforge.cardsnx.ui.me.MeRowTags
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,26 +43,28 @@ class MeScreenTest {
     }
 
     @Test
-    fun friends_sorted_online_favourites_name() {
-        val friends = listOf(
-            Friend("1", "Bob", 0, 0, false),
-            Friend("2", "Zed", 0, 0, true),
-            Friend("3", "dan", 2, 0, false),
-            Friend("4", "Amy", 1, 0, false),
-            Friend("5", "Cat", 1, 0, true),
-            Friend("6", "Eve", 0, 0, false),
-        )
-        // As the page: online first (playing counts), then favourites, then by name.
-        assertEquals(listOf("Cat", "Amy", "dan", "Zed", "Bob", "Eve"), sortFriends(friends).map { it.name })
-
-        compose.setContent { CardsTheme { MeScreen(LinkState.Offline, null, friends, emptyMap()) } }
-        val tops = listOf("Cat", "Amy", "dan", "Zed", "Bob", "Eve").map { name ->
-            compose.onNodeWithText(name, substring = true).assertIsDisplayed().getBoundsInRoot().top
+    fun me_opens_awards_settings_and_files() {
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            CardsTheme {
+                MeScreen(
+                    LinkState.Offline, null, emptyList(), emptyMap(),
+                    onAwards = { opened += "awards" },
+                    onSettings = { opened += "settings" },
+                    onFiles = { opened += "files" },
+                )
+            }
         }
-        assertTrue("rows in order: $tops", tops.zipWithNext().all { (a, b) -> a < b })
-        compose.onNodeWithText("3 online").assertIsDisplayed()
-        // The favourite's star is its own text, beside the (ellipsized) name.
-        compose.onNodeWithText("Cat").assertIsDisplayed()
-        assertEquals(2, compose.onAllNodesWithText(" ★").fetchSemanticsNodes().size)
+        compose.onNodeWithTag(MeRowTags.AWARDS).performClick()
+        compose.onNodeWithTag(MeRowTags.SETTINGS).performClick()
+        compose.onNodeWithTag(MeRowTags.FILES).performClick()
+        assertEquals(listOf("awards", "settings", "files"), opened)
+    }
+
+    @Test
+    fun me_hides_files_when_the_app_cannot_open_them() {
+        compose.setContent { CardsTheme { MeScreen(LinkState.Offline, null, emptyList(), emptyMap()) } }
+        compose.onNodeWithTag(MeRowTags.AWARDS).assertIsDisplayed()
+        compose.onNodeWithTag(MeRowTags.FILES).assertDoesNotExist()
     }
 }

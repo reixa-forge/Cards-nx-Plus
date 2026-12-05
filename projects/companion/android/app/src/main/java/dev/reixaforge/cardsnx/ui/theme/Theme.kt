@@ -26,6 +26,8 @@ object Cards {
     val Green = Color(0xFF4ADE80)
     val Red = Color(0xFFFF6B7A)
     val Amber = Color(0xFFFFD25C)
+    /** A selected pill (the bottom bar's indicator, a picked segment): Halo's deep blue. */
+    val Pill = Color(0xFF1F2A55)
 
     /** Award medals (bronze, silver, gold) and their letter. */
     val Bronze = Color(0xFFD08A52)
@@ -71,6 +73,8 @@ internal val TextOnFills: List<Pair<Color, Color>> = listOf(
     Cards.OnMedal to Cards.Silver,
     Cards.OnMedal to Cards.Gold,
     Cards.Muted to Cards.Panel2,
+    // A selected segment or tab.
+    Cards.Ink to Cards.Pill,
 )
 
 /** Text selection in fields: teal handles and highlight (primary, the deep indigo, is too dark here). */
@@ -83,7 +87,7 @@ internal val Scheme = darkColorScheme(
     onPrimaryContainer = Cards.Ink,
     secondary = Cards.AccentEnd,
     onSecondary = Cards.OnAccent,
-    secondaryContainer = Color(0xFF1F2A55),
+    secondaryContainer = Cards.Pill,
     onSecondaryContainer = Cards.Ink,
     tertiary = Cards.Green,
     background = Cards.Night,

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EmojiEvents
@@ -48,6 +49,8 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -111,20 +114,26 @@ import dev.reixaforge.cardsnx.ui.theme.Cards
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import kotlinx.coroutines.launch
 
-/** The bottom bar's tabs: route, label and icons (outlined, filled when selected). */
-private class TabSpec(val tab: Tab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+/**
+ * A page: route, label and icons (outlined, filled when selected). [parent] is null for the five in
+ * the bottom bar; Awards and Settings open from Me, keep Me lit in the bar and show a back arrow.
+ */
+private class TabSpec(val tab: Tab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector, val parent: Tab? = null) {
     val route: String get() = tab.name.lowercase()
 }
 
 private val Tabs = listOf(
     TabSpec(Tab.Home, "Home", Icons.Outlined.Home, Icons.Rounded.Home),
     TabSpec(Tab.Online, "Online", Icons.Outlined.Public, Icons.Rounded.Public),
-    TabSpec(Tab.Album, "Album", Icons.Outlined.PhotoLibrary, Icons.Rounded.PhotoLibrary),
     TabSpec(Tab.Remote, "Remote", Icons.Outlined.SportsEsports, Icons.Rounded.SportsEsports),
+    TabSpec(Tab.Album, "Album", Icons.Outlined.PhotoLibrary, Icons.Rounded.PhotoLibrary),
     TabSpec(Tab.Me, "Me", Icons.Outlined.Person, Icons.Rounded.Person),
-    TabSpec(Tab.Awards, "Awards", Icons.Outlined.EmojiEvents, Icons.Rounded.EmojiEvents),
-    TabSpec(Tab.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+    TabSpec(Tab.Awards, "Awards", Icons.Outlined.EmojiEvents, Icons.Rounded.EmojiEvents, parent = Tab.Me),
+    TabSpec(Tab.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings, parent = Tab.Me),
 )
+
+/** The tabs in the bottom bar. */
+private val BarTabs = Tabs.filter { it.parent == null }
 
 /** The test tag of a tab's badge in the bottom bar. */
 internal fun tabBadgeTag(tab: Tab) = "tabBadge-" + tab.name.lowercase()
@@ -194,6 +203,15 @@ private fun AppShell(vm: AppViewModel) {
     val entry by nav.currentBackStackEntryAsState()
     val current = Tabs.firstOrNull { spec -> entry?.destination?.hierarchy?.any { it.route == spec.route } == true } ?: Tabs[0]
     LaunchedEffect(current.tab) { vm.refresh(current.tab) }
+    // A tab of the bar, as the bar opens it: each tab keeps its own back stack and scroll.
+    val goTo: (Tab) -> Unit = { tab ->
+        val spec = Tabs.first { it.tab == tab }
+        nav.navigate(spec.route) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     val iconSource = remember(paired, link, vm.icons) {
         paired?.let { IconSource(vm.icons, (link as? LinkState.Online)?.ip ?: it.ip, it.key) }
@@ -214,6 +232,14 @@ private fun AppShell(vm: AppViewModel) {
                         haptics.tick()
                         repairing = true
                     },
+                    onBack = if (current.parent != null) {
+                        {
+                            haptics.tick()
+                            nav.popBackStack()
+                        }
+                    } else {
+                        null
+                    },
                 )
                 NavHost(
                     navController = nav,
@@ -232,14 +258,16 @@ private fun AppShell(vm: AppViewModel) {
                             onToast = toast,
                             onSheet = { barHidden = it },
                             onWatch = { watching = true },
+                            online = vm.online?.model,
+                            onOpen = { tab -> goTo(tab) },
                         )
                     }
                     composable(Tab.Online.name.lowercase()) {
                         val online = vm.online
                         if (online != null) {
-                            OnlineRoute(online.model, vm.repository, online.webIcons, online.iconUrl, contentPadding = contentPadding)
+                            OnlineRoute(online.model, vm.repository, online.webIcons, online.iconUrl, contentPadding = contentPadding, link = vm.connectionLink, onToast = toast)
                         } else {
-                            OnlineRoute(remember { OnlineModel({ null }, coroutines) }, vm.repository, null, { "" }, contentPadding = contentPadding)
+                            OnlineRoute(remember { OnlineModel({ null }, coroutines) }, vm.repository, null, { "" }, contentPadding = contentPadding, link = vm.connectionLink, onToast = toast)
                         }
                     }
                     composable(Tab.Album.name.lowercase()) {
@@ -253,7 +281,15 @@ private fun AppShell(vm: AppViewModel) {
                         )
                     }
                     composable(Tab.Me.name.lowercase()) {
-                        MeRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding, onToast = toast, online = vm.online?.model)
+                        MeRoute(
+                            repository = vm.repository,
+                            link = vm.connectionLink,
+                            contentPadding = contentPadding,
+                            onToast = toast,
+                            onAwards = { nav.navigate(Tab.Awards.name.lowercase()) { launchSingleTop = true } },
+                            onSettings = { nav.navigate(Tab.Settings.name.lowercase()) { launchSingleTop = true } },
+                            onFiles = vm.files?.let { { browsing = true } },
+                        )
                     }
                     composable(Tab.Awards.name.lowercase()) {
                         AwardsRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
@@ -281,14 +317,10 @@ private fun AppShell(vm: AppViewModel) {
                 enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
                 exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
             ) {
-                BottomBar(current.tab, badges = mapOf(Tab.Album to newPhotos)) { tab ->
-                    val spec = Tabs.first { it.tab == tab }
-                    if (spec != current) haptics.tick()
-                    nav.navigate(spec.route) {
-                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                BottomBar(current.parent ?: current.tab, badges = mapOf(Tab.Album to newPhotos)) { tab ->
+                    if (tab != current.tab) haptics.tick()
+                    // Me while on Awards or Settings: back to Me, as the arrow does.
+                    if (tab == current.parent) nav.popBackStack(tab.name.lowercase(), inclusive = false) else goTo(tab)
                 }
             }
 
@@ -371,7 +403,7 @@ private val HeaderEnd = 18.dp
  * title, so its text is never cut off and the title keeps its room.
  */
 @Composable
-internal fun Header(title: String, link: LinkState, onRepair: () -> Unit, usb: String? = null) {
+internal fun Header(title: String, link: LinkState, onRepair: () -> Unit, usb: String? = null, onBack: (() -> Unit)? = null) {
     BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
         val pillMax = (maxWidth - HeaderStart - HeaderEnd) * 0.55f
         val measurer = rememberTextMeasurer()
@@ -393,7 +425,7 @@ internal fun Header(title: String, link: LinkState, onRepair: () -> Unit, usb: S
         val padded = Modifier.fillMaxWidth().padding(start = HeaderStart, end = HeaderEnd, top = 6.dp, bottom = 6.dp)
         if (stacked) {
             Column(padded, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                HeaderTitle(title, Modifier.fillMaxWidth())
+                HeaderTitle(title, Modifier.fillMaxWidth(), onBack)
                 pill(Modifier)
             }
         } else {
@@ -402,7 +434,7 @@ internal fun Header(title: String, link: LinkState, onRepair: () -> Unit, usb: S
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                HeaderTitle(title, Modifier.weight(1f))
+                HeaderTitle(title, Modifier.weight(1f), onBack)
                 pill(Modifier.widthIn(max = pillMax))
             }
         }
@@ -413,7 +445,19 @@ internal fun Header(title: String, link: LinkState, onRepair: () -> Unit, usb: S
 internal val HeaderRowMin = 342.dp
 
 @Composable
-private fun HeaderTitle(title: String, modifier: Modifier) {
+private fun HeaderTitle(title: String, modifier: Modifier, onBack: (() -> Unit)? = null) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp).size(40.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Cards.Ink)
+            }
+        }
+        HeaderText(title, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun HeaderText(title: String, modifier: Modifier) {
     AnimatedContent(
         targetState = title,
         modifier = modifier,
@@ -430,7 +474,7 @@ internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelec
         containerColor = Color(0xF00A0E22),
         tonalElevation = 0.dp,
     ) {
-        for (spec in Tabs) {
+        for (spec in BarTabs) {
             val selected = spec.tab == current
             val count = badges[spec.tab] ?: 0
             NavigationBarItem(
@@ -453,9 +497,9 @@ internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelec
                 label = { Text(spec.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                 alwaysShowLabel = true,
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = Cards.Teal,
-                    selectedTextColor = Cards.Teal,
-                    indicatorColor = Cards.Teal.copy(alpha = 0.14f),
+                    selectedIconColor = Cards.Ink,
+                    selectedTextColor = Cards.Ink,
+                    indicatorColor = Cards.Pill,
                     unselectedIconColor = Cards.Muted,
                     unselectedTextColor = Cards.Muted,
                 ),
