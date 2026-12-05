@@ -66,7 +66,7 @@ class UsbRelay(
         val ss = try {
             ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 8)
+                bind(InetSocketAddress(LOOPBACK_V4, port), 8)
             }
         } catch (e: IOException) {
             return false
@@ -298,6 +298,11 @@ class UsbRelay(
     }
 
     companion object {
+        /**
+         * 127.0.0.1, the address the app connects to. Not InetAddress.getLoopbackAddress(): on
+         * Android that is ::1, so nothing on 127.0.0.1 would reach this server.
+         */
+        val LOOPBACK_V4: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         const val HELLO_RETRY_MS = 2_000L
         const val SILENT_MS = 15_000L
         const val WAIT_MS = 20_000L
