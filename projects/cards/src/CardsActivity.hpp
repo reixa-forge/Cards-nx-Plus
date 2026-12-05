@@ -94,6 +94,14 @@ private:
     // (homenx: "page grid", apart from the Grid home layout's m_grid*, updateGrid, drawGrid.)
     bool m_pageGridOpen = false;
     float m_pageGridIn = 0.f, m_pageGridScroll = 0.f;
+    int m_pageGridPos = 0;     // the tile chosen
+    int m_pageGridFolder = -1; // the folder open (m_settings.folders), -1: the page
+    struct PageGridItem {
+        int folder = -1, game = -1; // a folder, or a card of the page (its index)
+    };
+    std::vector<PageGridItem> pageGridItems();
+    void openPageGrid();
+    void pageGridOptions(PageGridItem item);
     void updatePageGrid();
     void drawPageGrid(nxui::Renderer& r);
     void editCustomPage(int page);

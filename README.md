@@ -125,7 +125,7 @@ The output goes to `build/cross/aarch64/release/`.
 GameTDB index and packs the SD card layout into the zip.
 
 ## Credits and legal
-
+- Special credit to LemoNX creator for giving main inspiration of design [Corando98]
 - [Cyan](https://github.com/cyanctl) for the lock screen, Discord token sign-in, the music player and the RAM fixes.
 - The code CardsNX builds on (it started from [SwitchU](https://github.com/PoloNX/SwitchU) by PoloNX), the apps it
   includes and their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

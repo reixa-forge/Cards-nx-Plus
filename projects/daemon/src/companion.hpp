@@ -624,6 +624,8 @@ inline bool setSetting(const nlohmann::json& m) {
     return false;
 }
 
+inline std::atomic<bool> g_musicWanted{false};
+
 // YouTube Music (the music module's service, when it's running): do `act` (toggle, next, prev,
 // volume), then say what's playing. The cover is YouTube's picture of the track (the phone loads it).
 inline std::string musicJson(const std::string& act, int value) {
@@ -631,8 +633,10 @@ inline std::string musicJson(const std::string& act, int value) {
     u8 registered = 0;
     Service s{};
     if (R_FAILED(tipcDispatchInOut(smGetServiceSessionTipc(), 65100, name, registered)) || !registered
-        || R_FAILED(smGetService(&s, HOMENX_MUSIC_SERVICE)))
+        || R_FAILED(smGetService(&s, HOMENX_MUSIC_SERVICE))) {
+        if (!act.empty()) g_musicWanted.store(true); // (a button on the phone: HOME starts it)
         return "{\"type\":\"music\",\"on\":false}";
+    }
     if (act == "toggle") serviceDispatch(&s, SwitubeIpcCommand_PlayPause);
     else if (act == "next") serviceDispatch(&s, SwitubeIpcCommand_Next);
     else if (act == "prev") serviceDispatch(&s, SwitubeIpcCommand_Previous);
@@ -1119,6 +1123,7 @@ inline bool takeSettingsNews() { return detail::g_settingsNew.exchange(false); }
 inline int takePower() { return detail::g_power.exchange(0); }
 // main.cpp's wake handler: the server is restarted (sleep leaves its socket dead).
 inline void onWake() { detail::g_woke.store(true); }
+inline bool takeMusicWanted() { return detail::g_musicWanted.exchange(false); }
 
 inline void start() {
     if (detail::g_started) return;

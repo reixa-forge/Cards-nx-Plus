@@ -1530,6 +1530,7 @@ static void takeLaunchRequests() {
 static u64 g_phoneLaunch = 0, g_phoneLaunchAt = 0;
 static void takeCompanionAsks() {
     if (switchu::daemon::companion::takeSettingsNews()) pushNotification(smi::MenuMessage::CompanionSettings);
+    if (switchu::daemon::companion::takeMusicWanted()) startMusicModule("phone");
     if (const int p = switchu::daemon::companion::takePower()) { // the phone: sleep, power off, restart
         switchu::FileLog::log("[companion] power %d asked", p);
         startPowerSequence("companion", p == 1 ? smi::SystemMessage::EnterSleep : p == 2 ? smi::SystemMessage::Shutdown
@@ -2837,8 +2838,8 @@ static void drainMenuCommands() {
     for (int i = 0; i < 32 && handleMenuCommand(); ++i) {}
 }
 
-// HomeNX: YouTube Music's module, started by HOME itself (no boot2.flag, no reboot, nothing to turn on):
-// a little after start, and again whenever the menu asks for music. Launched as Atmosphère's own
+// HomeNX: YouTube Music's module, started by HOME itself (no boot2.flag, no reboot, nothing to turn on)
+// whenever music is wanted (not from boot: its 8 MB would be taken all the time). Launched as Atmosphère's own
 // sysmodules are (pm with no storage: its exefs.nsp under atmosphere/contents).
 static void startMusicModule(const char* why) {
     constexpr u64 kMusic = 0x4200000000484D59ULL;
@@ -2867,12 +2868,6 @@ static void mainLoop() {
         return;
     takeCompanionAsks();
     countGamePlay();
-    static const u64 bootTick = armGetSystemTick();
-    static bool musicStarted = false;
-    if (!musicStarted && armTicksToNs(armGetSystemTick() - bootTick) > 10'000'000'000ULL) {
-        musicStarted = true;
-        startMusicModule("boot");
-    }
 
     bool didWork = false;
 
