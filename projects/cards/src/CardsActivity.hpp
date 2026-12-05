@@ -1486,7 +1486,7 @@ private:
     std::string m_key;        // SteamGridDB
     screenscraper::Login m_ssLogin;           // ScreenScraper (Settings > Shelf): the Shelf's spines
     std::future<std::string> m_ssCheckJob;    // Settings > Shelf > Check login
-    bool realSpines() const { return m_settings.shelfReal && m_ssLogin.ready(); }
+    bool realSpines() const { return m_settings.shelfReal; } // (GameTDB needs no login; ScreenScraper only with one)
     std::atomic<bool> m_netUp{false};    // worker 0 starts the network
     std::atomic<bool> m_netReady{false}; // ...the other workers wait for that first
     int m_startStage = 0;                // what the first frame doesn't need starts after it

@@ -180,6 +180,8 @@ void setScreenScraperLogin(const screenscraper::Login& login);
 // wrap: the whole case's wrap came instead (its middle strip is the spine). none:
 // ScreenScraper has none for it (asked again in a week), not a failure to ask.
 std::string screenScraperSpine(const Game& game, const screenscraper::Login& login, bool& wrap, bool& none);
+// GameTDB's whole case scan (no key): its middle strip is the spine. missing: GameTDB has none.
+std::string gametdbFull(const Game& game, bool& missing);
 // Settings > Shelf > Check login: what ScreenScraper said ("" when it took it).
 std::string screenScraperCheck(const screenscraper::Login& login);
 // The logs, the newest crash reports and `info` in one .zip on the SD card, for a GitHub issue.

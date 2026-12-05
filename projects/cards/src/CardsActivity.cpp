@@ -1816,10 +1816,22 @@ void CardsActivity::worker(int index) {
                 if (!std::filesystem::exists(thumbPath(job.game.id), ec))
                     writeShown(thumbPath(job.game.id), done.small, done.sw, done.sh, done.kind);
             }
-        } else if (job.what == kSpine) { // the Shelf's real spine (ScreenScraper), its wrap's middle strip
+        } else if (job.what == kSpine) { // the Shelf's real spine: GameTDB's case scan (no key), else ScreenScraper's
             done.kind = ArtKind::Box;
             bool none = !job.game.action.empty() || job.game.homebrew; // (a game's only: no page entry's or app's)
-            const std::string got = none ? std::string() : screenScraperSpine(look, ssLogin, wrap, none);
+            std::string got;
+            if (!none) {
+                bool missing = false;
+                got = gametdbFull(look, missing);
+                wrap = !got.empty();
+                if (got.empty() && ssLogin.ready()) {
+                    bool ssNone = false;
+                    got = screenScraperSpine(look, ssLogin, wrap, ssNone);
+                    none = missing && ssNone;
+                } else if (got.empty()) {
+                    none = missing;
+                }
+            }
             done.none = none;
             data.assign(got.begin(), got.end());
         } else if (job.what == kBackground || job.what == kLaunch || job.what == kTile) {
@@ -9827,7 +9839,7 @@ void CardsActivity::buildSettings() {
             m_settings.shelfReal = !m_settings.shelfReal;
             save();
             if (realSpines()) wantArt();
-        }, "Each case's real spine from ScreenScraper (needs the login below); off, or none found: cut from its cover"));
+        }, "Each case's real spine, from GameTDB's case scans (nothing to sign up for); ScreenScraper too with the login below. None found: cut from its cover"));
     auto ssField = [this](const char* label, const char* guide, std::string screenscraper::Login::*field, bool secret) {
         MenuItem item = action(label, [this, label, guide, field]() {
             askText(label, guide, m_ssLogin.*field, 64, [this, field](const std::string& text) {
@@ -9848,7 +9860,7 @@ void CardsActivity::buildSettings() {
         return item;
     };
     shelfTab.rows.push_back(ssField("ScreenScraper user", "Your user name at screenscraper.fr", &screenscraper::Login::user, false));
-    shelfTab.rows.back().detail = "Free at screenscraper.fr. Kept on this SD card only";
+    shelfTab.rows.back().detail = "Optional: ScreenScraper for spines GameTDB doesn't have. Kept on this SD card only";
     shelfTab.rows.push_back(ssField("ScreenScraper password", "Your password at screenscraper.fr", &screenscraper::Login::password, true));
     shelfTab.rows.push_back(ssField("Developer ID", "ScreenScraper's developer ID (asked for on its forum)", &screenscraper::Login::devId, false));
     shelfTab.rows.back().detail = "ScreenScraper gives apps a developer login on request (its forum). Kept on this SD card only";

@@ -335,7 +335,9 @@ std::string nameKey(const std::string& name) {
 // cover in the region that has it first. The picture workers ask at the same
 // time (and "save every game's pictures"): the index is read once, by the
 // first, and the others wait for it (a static's initialisation).
-std::string gametdbCover(const Game& game) {
+namespace {
+// The game's GameTDB id and the regions to try in order (the index CI builds, romfs:/gametdb.tsv).
+bool gametdbFind(const Game& game, std::string& id, const char* const*& order) {
     static const std::unordered_map<std::string, std::pair<std::string, char>> index = [] {
         std::unordered_map<std::string, std::pair<std::string, char>> read;
         std::ifstream in(std::string(kAssets) + "gametdb.tsv");
@@ -348,10 +350,19 @@ std::string gametdbCover(const Game& game) {
         return read;
     }();
     auto it = index.find(nameKey(game.name));
-    if (it == index.end()) return {};
+    if (it == index.end()) return false;
+    static const char* const kOrder[3][3] = {{"US", "EN", "JA"}, {"EN", "US", "JA"}, {"JA", "US", "EN"}};
     const char region = it->second.second;
-    const char* const order[3][3] = {{"US", "EN", "JA"}, {"EN", "US", "JA"}, {"JA", "US", "EN"}};
-    const int pick = region == 'E' ? 1 : region == 'J' ? 2 : 0;
+    id = it->second.first;
+    order = kOrder[region == 'E' ? 1 : region == 'J' ? 2 : 0];
+    return true;
+}
+} // namespace
+
+std::string gametdbCover(const Game& game) {
+    std::string id;
+    const char* const* order = nullptr;
+    if (!gametdbFind(game, id, order)) return {};
     static std::atomic<int> unreachable{0}; // no answer at all, several times: rest a minute
     static std::atomic<std::uint64_t> restUntil{0};
     const std::uint64_t nowMs = armTicksToNs(armGetSystemTick()) / 1000000ULL;
@@ -362,8 +373,8 @@ std::string gametdbCover(const Game& game) {
         return {};
     }
     std::string body;
-    for (const char* r : order[pick]) {
-        const long status = get(std::string("https://art.gametdb.com/switch/coverM/") + r + "/" + it->second.first + ".jpg", body);
+    for (int k = 0; k < 3; ++k) {
+        const long status = get(std::string("https://art.gametdb.com/switch/coverM/") + order[k] + "/" + id + ".jpg", body);
         if (status == 200 && isPicture(body)) {
             unreachable = 0;
             return body;
@@ -373,6 +384,44 @@ std::string gametdbCover(const Game& game) {
             break;
         }
     }
+    return {};
+}
+
+// GameTDB's whole case scan (back, spine, front side by side): the Shelf's real spine is its
+// middle strip. No account or key. `missing`: GameTDB answered and has none (not: it's down).
+std::string gametdbFull(const Game& game, bool& missing) {
+    missing = false;
+    std::string id;
+    const char* const* order = nullptr;
+    if (!gametdbFind(game, id, order)) {
+        missing = true;
+        return {};
+    }
+    static std::atomic<int> unreachable{0};
+    static std::atomic<std::uint64_t> restUntil{0};
+    const std::uint64_t nowMs = armTicksToNs(armGetSystemTick()) / 1000000ULL;
+    if (nowMs < restUntil) return {};
+    if (unreachable >= 3) {
+        unreachable = 0;
+        restUntil = nowMs + 300000; // (down: asked again in 5 minutes)
+        return {};
+    }
+    std::string body;
+    bool answered = true;
+    for (int k = 0; k < 3 && answered; ++k)
+        for (const char* ext : {".jpg", ".png"}) {
+            const long status = get(std::string("https://art.gametdb.com/switch/coverfull/") + order[k] + "/" + id + ext, body);
+            if (status == 200 && isPicture(body) && opensHere(body)) {
+                unreachable = 0;
+                return body;
+            }
+            if (status == 0 || status >= 500) {
+                ++unreachable;
+                answered = false;
+                break;
+            }
+        }
+    missing = answered;
     return {};
 }
 
