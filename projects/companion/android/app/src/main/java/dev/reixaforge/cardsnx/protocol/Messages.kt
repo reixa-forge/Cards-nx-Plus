@@ -46,7 +46,21 @@ data class PlayedGame(val tid: String, val name: String, val minutes: Long, val 
 
 data class Friends(val friends: List<Friend>) : SwitchMessage
 
-data class Friend(val id: String, val name: String, val status: Int, val last: Long, val fav: Boolean)
+/**
+ * [status]: 0 offline, 1 online, 2 playing online. While online, [app] is the title id of the game
+ * they're in (missing at HOME on some networks and from older Switch builds), [game] its name when
+ * the Switch knows it, and [desc] the status line the game sets ("Playing online: Turf War").
+ */
+data class Friend(
+    val id: String,
+    val name: String,
+    val status: Int,
+    val last: Long,
+    val fav: Boolean,
+    val app: String? = null,
+    val game: String = "",
+    val desc: String = "",
+)
 
 data class Achievements(
     val watching: Boolean,

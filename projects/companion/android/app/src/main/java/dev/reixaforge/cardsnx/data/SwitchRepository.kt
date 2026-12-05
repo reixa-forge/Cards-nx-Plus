@@ -54,7 +54,7 @@ import kotlinx.serialization.json.JsonPrimitive
 data class Face(val file: File, val version: Long)
 
 /** The app's tabs; [SwitchRepository.refresh] asks the Switch for what each one shows. */
-enum class Tab { Home, Album, Remote, Me, Awards, Settings }
+enum class Tab { Home, Online, Album, Remote, Me, Awards, Settings }
 
 /** The address of a game icon on the paired Switch (port 8765, path /icon/<TID16>, the pairing key as `key`). */
 fun iconUrl(ip: String, key: String, tid: String): String = "http://$ip:8765/icon/$tid?key=$key"
@@ -202,6 +202,8 @@ class SwitchRepository(
                 connection.send(ProfileCmd)
                 connection.send(FriendsCmd(_avatars.value.keys.filter { it != "me" }.sorted()))
             }
+            // Online shows what friends are playing: their presence comes with the list.
+            Tab.Online -> connection.send(FriendsCmd(_avatars.value.keys.filter { it != "me" }.sorted()))
             Tab.Awards -> connection.send(AchievementsCmd)
             Tab.Settings -> connection.send(SettingsCmd)
             Tab.Remote -> {
@@ -302,7 +304,7 @@ class SwitchRepository(
 
     private companion object {
         /** The tabs that show the account's own data (asked for again when the account changes). */
-        val USER_TABS = setOf(Tab.Me, Tab.Awards)
+        val USER_TABS = setOf(Tab.Me, Tab.Online, Tab.Awards)
     }
 
     private fun sorted(games: List<Game>): List<Game> = games.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })

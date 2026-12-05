@@ -10,6 +10,7 @@ import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.pairing.PairingStore
+import dev.reixaforge.cardsnx.ui.online.OnlineFeed
 import dev.reixaforge.cardsnx.update.UpdateModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +44,8 @@ class AppViewModel(
     val files: FilesModel? = null,
     /** The USB cable link's step (null: no cable), shown in the pill while it isn't online. */
     val usbStatus: StateFlow<String?> = MutableStateFlow(null),
+    /** The Online tab's Nextendo counts (null, as in tests: friends' games only). */
+    val online: OnlineFeed? = null,
 ) : ViewModel() {
 
     val pairState: StateFlow<PairState> = store.paired

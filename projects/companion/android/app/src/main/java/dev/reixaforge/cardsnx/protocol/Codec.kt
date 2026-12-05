@@ -110,6 +110,7 @@ object Codec {
         return Friend(
             o.str("id") ?: return null, o.str("name") ?: return null, o.int("status") ?: return null,
             o.long("last") ?: return null, o.bool("fav") ?: return null,
+            o.str("app")?.takeIf { it.isNotBlank() }, o.str("game").orEmpty(), o.str("desc").orEmpty(),
         )
     }
 

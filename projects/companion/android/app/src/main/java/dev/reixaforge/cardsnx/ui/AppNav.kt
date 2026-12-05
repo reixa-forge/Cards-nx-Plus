@@ -35,12 +35,14 @@ import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Badge
@@ -81,6 +83,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.reixaforge.cardsnx.connection.LinkState
+import dev.reixaforge.cardsnx.data.OnlineModel
 import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.ui.components.IconSource
 import dev.reixaforge.cardsnx.ui.components.LocalIconSource
@@ -97,6 +100,7 @@ import dev.reixaforge.cardsnx.ui.awards.AwardsRoute
 import dev.reixaforge.cardsnx.ui.files.FilesScreen
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.me.MeRoute
+import dev.reixaforge.cardsnx.ui.online.OnlineRoute
 import dev.reixaforge.cardsnx.ui.remote.RemoteRoute
 import dev.reixaforge.cardsnx.ui.settings.SettingsRoute
 import dev.reixaforge.cardsnx.ui.watch.WatchScreen
@@ -114,6 +118,7 @@ private class TabSpec(val tab: Tab, val label: String, val icon: ImageVector, va
 
 private val Tabs = listOf(
     TabSpec(Tab.Home, "Home", Icons.Outlined.Home, Icons.Rounded.Home),
+    TabSpec(Tab.Online, "Online", Icons.Outlined.Public, Icons.Rounded.Public),
     TabSpec(Tab.Album, "Album", Icons.Outlined.PhotoLibrary, Icons.Rounded.PhotoLibrary),
     TabSpec(Tab.Remote, "Remote", Icons.Outlined.SportsEsports, Icons.Rounded.SportsEsports),
     TabSpec(Tab.Me, "Me", Icons.Outlined.Person, Icons.Rounded.Person),
@@ -229,6 +234,14 @@ private fun AppShell(vm: AppViewModel) {
                             onWatch = { watching = true },
                         )
                     }
+                    composable(Tab.Online.name.lowercase()) {
+                        val online = vm.online
+                        if (online != null) {
+                            OnlineRoute(online.model, vm.repository, online.webIcons, online.iconUrl, contentPadding = contentPadding)
+                        } else {
+                            OnlineRoute(remember { OnlineModel({ null }, coroutines) }, vm.repository, null, { "" }, contentPadding = contentPadding)
+                        }
+                    }
                     composable(Tab.Album.name.lowercase()) {
                         AlbumRoute(
                             repository = vm.repository,
@@ -240,7 +253,7 @@ private fun AppShell(vm: AppViewModel) {
                         )
                     }
                     composable(Tab.Me.name.lowercase()) {
-                        MeRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding, onToast = toast)
+                        MeRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding, onToast = toast, online = vm.online?.model)
                     }
                     composable(Tab.Awards.name.lowercase()) {
                         AwardsRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)

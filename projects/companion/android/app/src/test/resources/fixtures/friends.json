@@ -1,1 +1,1 @@
-{"type":"friends","friends":[{"id":"A1B2C3D4E5F60718","name":"Mika","status":2,"last":1764690000,"fav":true},{"id":"0F1E2D3C4B5A6978","name":"Jonas","status":0,"last":1764000000,"fav":false}]}
+{"type":"friends","friends":[{"id":"A1B2C3D4E5F60718","name":"Mika","status":2,"last":1764690000,"fav":true,"app":"0100C2500FC20000","game":"Splatoon 3","desc":"Playing online: Turf War"},{"id":"0F1E2D3C4B5A6978","name":"Jonas","status":0,"last":1764000000,"fav":false}]}

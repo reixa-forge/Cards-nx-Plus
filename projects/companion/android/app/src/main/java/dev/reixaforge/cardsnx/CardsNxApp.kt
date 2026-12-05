@@ -20,6 +20,8 @@ import dev.reixaforge.cardsnx.data.DiskCache
 import dev.reixaforge.cardsnx.data.FilesModel
 import dev.reixaforge.cardsnx.data.SwitchFiles
 import dev.reixaforge.cardsnx.data.IconLoader
+import dev.reixaforge.cardsnx.data.NextendoClient
+import dev.reixaforge.cardsnx.data.OnlineModel
 import dev.reixaforge.cardsnx.data.SwitchRepository
 import dev.reixaforge.cardsnx.pairing.Discovery
 import dev.reixaforge.cardsnx.pairing.PairingStore
@@ -27,6 +29,7 @@ import dev.reixaforge.cardsnx.update.UpdateChecker
 import dev.reixaforge.cardsnx.update.UpdateInstaller
 import dev.reixaforge.cardsnx.ui.files.DownloadsFolder
 import dev.reixaforge.cardsnx.update.UpdateModel
+import dev.reixaforge.cardsnx.ui.online.OnlineFeed
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +124,18 @@ class AppGraph(context: Context) {
         UpdateInstaller.dir(app),
         scope,
     )
+
+    /**
+     * The Online tab: nextendo.network's live counts and game pictures. On the internet, so [http]
+     * on the default network (never the Switch's Wi-Fi-bound client), with its own image cache.
+     */
+    val online: OnlineFeed = NextendoClient(http).let { client ->
+        OnlineFeed(
+            OnlineModel(client::fetch, scope),
+            IconLoader.create(app, { http }, File(app.cacheDir, "nextendo")),
+            client::iconUrl,
+        )
+    }
 
     /** Connects while the app is in the foreground, for as long as the process lives. */
     val keeper = ConnectionKeeper(

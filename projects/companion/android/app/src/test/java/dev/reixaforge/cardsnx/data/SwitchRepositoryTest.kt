@@ -210,6 +210,10 @@ class SwitchRepositoryTest {
         assertEquals(listOf(ProfileCmd, FriendsCmd(listOf("A1B2C3D4E5F60718"))), link.sent)
 
         link.sent.clear()
+        r.refresh(Tab.Online) // friends' games
+        assertEquals(listOf(FriendsCmd(listOf("A1B2C3D4E5F60718"))), link.sent)
+
+        link.sent.clear()
         r.refresh(Tab.Awards)
         r.refresh(Tab.Settings)
         r.refresh(Tab.Remote)

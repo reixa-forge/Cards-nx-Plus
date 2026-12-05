@@ -11,6 +11,7 @@
 // base64 parts ({"type":"pic"}). It uses the Discord status's network pieces (presence.hpp): the
 // newlib heap (the server's buffers too) and the shared network start.
 #include "achievements_watch.hpp"
+#include "lan_presence.hpp"
 #include "lan_server.hpp"
 #include "presence.hpp"
 #include "remote.hpp"
@@ -489,8 +490,11 @@ inline void sendProfile(LanServer& gw) {
 
 // ---- Friends: the console's list (the friends service keeps it offline too). The layouts and
 // commands are FriendStore.cpp's (HomeNX's friends screen), which has the notes.
+// The first 16 bytes are the friend's current (or last) game, not a user id: nn::friends'
+// ApplicationInfo {application id, presence group id}.
 struct UserPresence {
-    AccountUid uid;
+    u64 applicationId;
+    u64 presenceGroupId;
     s64 lastOnline;
     u32 status;
     u8 samePresenceGroup;
@@ -542,12 +546,23 @@ inline void sendFriends(LanServer& gw, const std::vector<std::string>& have) {
     if (R_FAILED(getFriendList(s, uid, list, count, false)) || count == 0) getFriendList(s, uid, list, count, true);
     count = std::clamp(count, 0, kMaxFriends);
     std::string out = "{\"type\":\"friends\",\"friends\":[";
+    std::map<u64, std::string> names;
     for (s32 i = 0; i < count; ++i) {
         const FriendImpl& f = list[i];
         out += std::string(i ? "," : "") + "{\"id\":\"" + hex16(f.networkId) + "\",\"name\":"
              + jsonText(std::string(f.nickname, strnlen(f.nickname, sizeof(f.nickname)))) + ",\"status\":"
              + std::to_string(f.presence.status) + ",\"last\":" + std::to_string(f.presence.lastOnline)
-             + ",\"fav\":" + (f.favourite ? "true" : "false") + "}";
+             + ",\"fav\":" + (f.favourite ? "true" : "false");
+        // What they're playing: only while online (offline it's their last game, which the
+        // console's own list doesn't show either). The name when this Switch knows the game.
+        if (f.presence.status != 0 && f.presence.applicationId != 0) {
+            const u64 app = f.presence.applicationId;
+            auto it = names.find(app);
+            if (it == names.end()) it = names.emplace(app, gameName(app)).first;
+            out += ",\"app\":\"" + hex16(app) + "\",\"game\":" + jsonText(it->second) + ",\"desc\":"
+                 + jsonText(switchu::daemon::lan::presenceValue(f.presence.appKeyValue, sizeof(f.presence.appKeyValue), "sys_description"));
+        }
+        out += "}";
     }
     gw.sendText(out + "]}");
     constexpr size_t kImage = 0x20000;

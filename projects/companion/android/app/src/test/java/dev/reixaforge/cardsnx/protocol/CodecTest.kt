@@ -87,7 +87,7 @@ class CodecTest {
         assertEquals(
             Friends(
                 listOf(
-                    Friend("A1B2C3D4E5F60718", "Mika", 2, 1764690000L, true),
+                    Friend("A1B2C3D4E5F60718", "Mika", 2, 1764690000L, true, "0100C2500FC20000", "Splatoon 3", "Playing online: Turf War"),
                     Friend("0F1E2D3C4B5A6978", "Jonas", 0, 1764000000L, false),
                 ),
             ),
