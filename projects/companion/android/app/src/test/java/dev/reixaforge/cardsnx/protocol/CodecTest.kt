@@ -29,6 +29,12 @@ class CodecTest {
     }
 
     @Test
+    fun ping_goes_out_and_pong_comes_back_with_its_time() {
+        assertEquals("""{"cmd":"ping","t":123456789012}""", Codec.encode(Ping(123456789012)))
+        assertEquals(Pong(42), Codec.decode("""{"type":"pong","t":42}"""))
+    }
+
+    @Test
     fun decode_every_fixture() {
         val state = SwitchState(Playing("Super Mario Odyssey", "0100000000010000", 1764691234567L), 64, true, 42)
         assertEquals(state, decodeFixture("state"))

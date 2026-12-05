@@ -45,3 +45,6 @@ data class SysCmd(val brightness: Int? = null) : Command
 data class Power(val p: Int) : Command
 
 data class Nro(val path: String) : Command
+
+/** Asks the Switch to answer [Pong] with [t] at once: the link's round trip. */
+data class Ping(val t: Long) : Command

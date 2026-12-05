@@ -41,7 +41,8 @@ interface VideoPlayer {
  * arrival time on the [System.nanoTime] clock and every decoded frame is rendered at once, so the
  * display shows the newest one and drops any that are already late. A decoder error drops the
  * decoder; the next keyframe starts a new one. [onRendered] runs (on the decoder's thread) for the
- * first frame shown by each decoder; [onOpenFailed] each time no decoder could be set up.
+ * first frame shown by each decoder; [onOpenFailed] each time no decoder could be set up;
+ * [onDecoded] for every frame shown, with the microseconds it spent in the decoder.
  *
  * Setting a decoder up and letting one go can take a while, so neither happens under [lock]
  * (which [release] and the decoder's callbacks need): the decoder is made and started outside it,
@@ -53,6 +54,7 @@ class H264Player(
     private val onRendered: () -> Unit = {},
     private val onOpenFailed: () -> Unit = {},
     private val newDecoder: (() -> MediaCodec?)? = null,
+    private val onDecoded: (Long) -> Unit = {},
 ) : VideoPlayer {
     private class Input(val data: ByteArray, val key: Boolean, val ptsUs: Long)
 
@@ -91,9 +93,10 @@ class H264Player(
 
         override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             var first = false
+            var picture = false
             synchronized(lock) {
                 if ((c !== codec && c !== opening) || broken) return
-                val picture = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                picture = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
                 if (picture) lag.output(info.presentationTimeUs)
                 try {
                     c.releaseOutputBuffer(index, picture)
@@ -107,6 +110,8 @@ class H264Player(
                 }
             }
             if (first) onRendered()
+            // Its timestamp is when it was fed (see [feed]): the time it spent in the decoder.
+            if (picture) onDecoded(System.nanoTime() / 1_000 - info.presentationTimeUs)
         }
 
         override fun onError(c: MediaCodec, e: MediaCodec.CodecException) {

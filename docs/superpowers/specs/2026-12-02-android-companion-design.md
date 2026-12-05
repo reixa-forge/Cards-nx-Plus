@@ -39,7 +39,7 @@ the user's Switch on the home network and to nothing else.
     (`watching,hours,played,earned[],left[]`), `settings` (`values{...}`), `music`, `sys` (`brightness`),
     `toast` (`text`), `alert` (`text`).
   - Switch → phone binary: screen frames, byte 0 = 1 for a keyframe else 0, then one H.264 Annex-B access unit.
-  - Phone → Switch `{"cmd":...}`: `games`, `launch{tid}`, `album{after|before}`, `profile`, `friends{have[]}`,
+  - Phone → Switch `{"cmd":...}`: `ping{t}` (answered `{"type":"pong","t"}`), `games`, `launch{tid}`, `album{after|before}`, `profile`, `friends{have[]}`,
     `achievements`, `settings`, `set{key,value}`, `pad{b,x,y,rx,ry}`, `screen` (repeat every 4 s while watching),
     `screen_off`, `type{text}`, `key{k}`, `music{a,v?}`, `sys{brightness?}`, `power{p:1 sleep|2 off|3 restart}`,
     `find`, `homebrew`, `nro{path}`.

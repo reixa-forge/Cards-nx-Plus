@@ -833,7 +833,10 @@ inline void answer(LanServer& gw, const std::string& text) {
     if (!m.is_object() || !m.contains("cmd") || !m["cmd"].is_string()) return;
     const std::string cmd = m["cmd"].get<std::string>();
     auto str = [&](const char* k) { return m.contains(k) && m[k].is_string() ? m[k].get<std::string>() : std::string(); };
-    if (cmd == "games") {
+    if (cmd == "ping") { // the phone's latency readout: answered at once, its "t" unchanged
+        if (m.contains("t") && m["t"].is_number_integer())
+            gw.sendText("{\"type\":\"pong\",\"t\":" + std::to_string(m["t"].get<long long>()) + "}");
+    } else if (cmd == "games") {
         gw.sendText(gamesJson());
     } else if (cmd == "launch") {
         const std::string tid = str("tid");

@@ -52,6 +52,7 @@ object Codec {
             "sys" -> o.int("brightness")?.let(::Sys)
             "toast" -> o.str("text")?.let(::Toast)
             "alert" -> o.str("text")?.let(::Alert)
+            "pong" -> o.long("t")?.let(::Pong)
             else -> null
         }
 
@@ -178,6 +179,7 @@ object Codec {
             is SysCmd -> named("sys") { cmd.brightness?.let { put("brightness", it) } }
             is Power -> named("power") { put("p", cmd.p) }
             is Nro -> named("nro") { put("path", cmd.path) }
+            is Ping -> named("ping") { put("t", cmd.t) }
         }
 }
 

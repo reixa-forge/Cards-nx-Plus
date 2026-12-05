@@ -77,5 +77,8 @@ data class Toast(val text: String) : SwitchMessage
 
 data class Alert(val text: String) : SwitchMessage
 
+/** The answer to [Ping]: its [t], unchanged. */
+data class Pong(val t: Long) : SwitchMessage
+
 /** A type this app doesn't know, or a message that couldn't be read. Ignored by callers. */
 object Unknown : SwitchMessage

@@ -73,6 +73,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.SwitchLink
 import dev.reixaforge.cardsnx.protocol.Command
+import dev.reixaforge.cardsnx.protocol.Ping
+import dev.reixaforge.cardsnx.protocol.Pong
 import dev.reixaforge.cardsnx.protocol.Screen
 import dev.reixaforge.cardsnx.protocol.ScreenOff
 import dev.reixaforge.cardsnx.ui.components.FullScreenDialogWindow
@@ -89,11 +91,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** While watching, `screen` is sent this often; the Switch stops sending once it isn't (as the page). */
 const val SCREEN_REPEAT_MS = 4_000L
+
+/** How often the link's round trip is measured while watching. */
+const val PING_MS = 1_000L
 
 /** After this many decoders in a row could not be set up, the phone can't play the stream. */
 const val MAX_OPEN_FAILURES = 3
@@ -110,6 +116,7 @@ object WatchTags {
     const val SCREEN = "watchScreen"
     const val WAITING = "watchWaiting"
     const val RECONNECTING = "watchReconnecting"
+    const val LATENCY = "watchLatency"
 }
 
 /**
@@ -127,7 +134,13 @@ class WatchSession(
     private val frames: Flow<ByteArray>,
     private val online: Flow<Boolean> = emptyFlow(),
     private val gate: FrameGate = FrameGate(),
+    /** The Switch's answers to [Ping]; null: no pinging (no latency readout). */
+    private val pongs: Flow<Long>? = null,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
+    /** The link's and the decoder's delay while watching. */
+    val latency = LatencyMeter()
+
     private val lock = Any()
     private var job: Job? = null
     private var newPlayer: (() -> VideoPlayer)? = null
@@ -153,7 +166,17 @@ class WatchSession(
             gate.reset()
             clearUnplayable()
             if (player == null) player = newPlayer?.invoke()
+            latency.reset()
             job = scope.launch {
+                pongs?.let { answers ->
+                    launch { answers.collect { latency.roundTrip(clock() - it) } }
+                    launch {
+                        while (true) {
+                            send(Ping(clock()))
+                            delay(PING_MS)
+                        }
+                    }
+                }
                 launch {
                     while (true) {
                         send(Screen)
@@ -216,6 +239,9 @@ class WatchSession(
         p?.release()
     }
 
+    /** A frame spent [us] in the decoder (from the decoder's thread). */
+    fun decoded(us: Long) = latency.decoded(us)
+
     /** The decoder showed its first frame (from the decoder's thread). */
     fun rendered() {
         openFailures.set(0)
@@ -260,7 +286,13 @@ class WatchSession(
 @Composable
 fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
     val linkState by link.state.collectAsStateWithLifecycle()
-    val session = remember(link) { WatchSession(link::send, link.frames, link.state.map { it is LinkState.Online }) }
+    val session = remember(link) {
+        WatchSession(
+            link::send, link.frames, link.state.map { it is LinkState.Online },
+            pongs = link.messages.filterIsInstance<Pong>().map { it.t },
+        )
+    }
+    val latency by session.latency.now.collectAsStateWithLifecycle()
     val showing by session.showing.collectAsStateWithLifecycle()
     val unplayable by session.unplayable.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -337,7 +369,7 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                         holder.setFixedSize(VIDEO_WIDTH, VIDEO_HEIGHT) // (the display scales it)
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
-                                session.attach { H264Player(holder.surface, session::rendered, session::openFailed) }
+                                session.attach { H264Player(holder.surface, session::rendered, session::openFailed, onDecoded = session::decoded) }
                             }
 
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
@@ -378,7 +410,15 @@ fun WatchScreen(link: SwitchLink, onClose: () -> Unit) {
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f)) { if (showing && online) Badge("Live from your Switch", Cards.Red) }
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        if (showing && online) {
+                            Badge("Live from your Switch", Cards.Red)
+                            latencyText(latency)?.let {
+                                Spacer(Modifier.width(10.dp))
+                                Badge(it, Cards.Teal, Modifier.testTag(WatchTags.LATENCY))
+                            }
+                        }
+                    }
                     if (showing) {
                         RoundButton(
                             if (fill) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
