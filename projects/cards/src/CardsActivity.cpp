@@ -51,6 +51,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <sys/stat.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <set>
@@ -1828,11 +1829,19 @@ void CardsActivity::worker(int index) {
             done.kind = ArtKind::Box;
             bool none = !job.game.action.empty() || job.game.homebrew; // (a game's only: no page entry's or app's)
             std::string got;
+            // GameTDB had none: noted on the SD card for a week, not asked again at every start
+            // (each was a trip to GameTDB while HOME came up).
+            const std::string noneMark = shown.empty() ? std::string() : shown + ".none";
+            if (!none && !noneMark.empty()) {
+                struct stat st{};
+                none = ::stat(noneMark.c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime < 7 * 24 * 3600;
+            }
             if (!none) {
                 bool missing = false;
                 got = gametdbFull(look, missing);
                 wrap = !got.empty();
                 none = got.empty() && missing;
+                if (none && !noneMark.empty()) std::ofstream(noneMark, std::ios::binary | std::ios::trunc).put('0');
             }
             done.none = none;
             data.assign(got.begin(), got.end());
@@ -1998,7 +2007,9 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
             const Art& a = it->second;
             if ((chosen && chosen->id == id) || (m_locked && id == m_lockGameId) || id == m_bgId || id == m_bgPrevId
                 || id == m_bgShowId || id == m_bgFromId) continue; // (the backgrounds on screen)
-            if (!(a.card || a.bg || a.icon || a.spine || (stockToo && (a.stock || a.tile)))) continue; // (Channels' tiles kept as icons are)
+            // (Channels' tiles kept as icons are; a real spine too: ~30 KB, and letting the ones on
+            // screen go swapped them with their covers' strips over and over, build 33)
+            if (!(a.card || a.bg || a.icon || (stockToo && (a.stock || a.tile || a.spine)))) continue;
             if (victim == m_art.end() || a.lastAccess < victim->second.lastAccess) victim = it;
         }
         return victim;
@@ -2008,9 +2019,11 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
     if (stockGoes && !stock) victim = victimFor(true); // (a grid icon never pushes out another)
     if (victim == m_art.end()) return Admit::kNever;
     auto& a = victim->second;
-    a.card.reset(); a.bg.reset(); a.icon.reset(); a.spine.reset();
-    a.cardAsked = a.bgAsked = a.iconAsked = a.spineAsked = false;
+    a.card.reset(); a.bg.reset(); a.icon.reset();
+    a.cardAsked = a.bgAsked = a.iconAsked = false;
     if (stockGoes) {
+        a.spine.reset();
+        a.spineAsked = false;
         a.stock.reset();
         a.stockAsked = false;
         a.tile.reset();
@@ -2035,6 +2048,9 @@ void CardsActivity::wantArt() {
     auto add = [&](int i, int what, bool used = true) {
         if (i < 0 || i >= static_cast<int>(page.size())) return;
         Art& a = m_art[page[(size_t)i].id];
+        // Real spines: a cover only for the ones turning open, and where GameTDB has no scan
+        // (its strip stands in). Covers for every spine on screen overfilled picture memory.
+        if (what == kCard && shelfReal() && std::abs(i - sel()) > 1 && !a.spineNone) return;
         if (used) a.lastAccess = ++m_artAccess; // (not a prefetch: the far pages looked the most recent)
         bool& asked = *a.askedFor(what); // (what: never kLaunch here)
         if (asked) {
@@ -2097,8 +2113,8 @@ void CardsActivity::wantArt() {
             add(s + d, kStock);
             add(s - d, kStock);
         }
-    if (shelfOn() && realSpines()) // the Shelf's real spines (GameTDB): the ones on screen
-        for (int d = 0; d <= 14; ++d) {
+    if (shelfReal()) // the Shelf's real spines (GameTDB): the ones on screen (by degrees after HOME is up)
+        for (int d = 0, reach = m_artRadius >= 12 ? shelfReach() : std::max(3, 2 * m_artRadius); d <= reach; ++d) {
             add(s + d, kSpine);
             add(s - d, kSpine);
         }
@@ -2151,7 +2167,7 @@ void CardsActivity::wantArt() {
         for (auto it = m_jobs.begin(); it != m_jobs.end();) {
             auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == it->game.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - s);
-            const int radius = it->what == kCard ? 12 : it->what == kSpine ? 14 : it->what == kStock || it->what == kTile ? 2 * m_gridPer
+            const int radius = it->what == kCard ? 12 : it->what == kSpine ? shelfReach() : it->what == kStock || it->what == kTile ? 2 * m_gridPer
                              : it->what == kBackground ? (gridOn() ? m_gridCols : 3) : 2;
             if (it->what != kLaunch && !(m_locked && it->game.id == m_lockGameId) && distance > radius) {
                 if (bool* asked = m_art[it->game.id].askedFor(it->what)) *asked = false;
@@ -2196,6 +2212,7 @@ void CardsActivity::takeArt() {
     bool resortLater = false; // (new counts or genres for the sort chosen: after the lock)
     bool alertsLater = false;  // (live counts: any of his games just came online? notifyCard locks m_mu)
     bool genresLater = false;  // (new genres: the genre pages again)
+    bool wantCovers = false;   // (a spine GameTDB hasn't: its cover is wanted for the strip)
     {
         std::lock_guard<std::mutex> lk(m_mu);
         const size_t n = std::min<size_t>(8, m_done.size()); // up to 8 a frame, 4 ms at most (below); 3 kept a page of grid icons waiting
@@ -2284,13 +2301,19 @@ void CardsActivity::takeArt() {
             const auto& page = games();
             const auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == d.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
-            if (distance > (d.what == kCard || d.what == kSpine ? 14 : d.what == kStock || d.what == kTile ? 2 * m_gridPer
+            if (distance > (d.what == kSpine ? shelfReach() : d.what == kCard ? 14 : d.what == kStock || d.what == kTile ? 2 * m_gridPer
                             : d.what == kBackground ? (gridOn() ? m_gridCols : 3) : 2)) {
                 if (asked) *asked = false;
                 continue;
             }
         }
-        if (d.rgba.empty() && d.none) continue; // there's none (a spine GameTDB hasn't): not asked again
+        if (d.rgba.empty() && d.none) { // there's none (a spine GameTDB hasn't): not asked again
+            if (d.what == kSpine) {
+                it->second.spineNone = true;
+                wantCovers = true; // (its cover's strip stands in)
+            }
+            continue;
+        }
         if (d.rgba.empty()) { // nothing came (the network not up yet?): asked again in a while
             if (asked) *asked = false;
             it->second.retryAt = m_time + (d.id == selected ? 1.f : m_time < 10.f ? 2.f : 15.f);
@@ -2409,7 +2432,7 @@ void CardsActivity::takeArt() {
 
     // Budget admission performs LRU retirement; no periodic distance-based
     // purge competes with it. Deferred resources stay charged by GpuDevice.
-
+    if (wantCovers) wantArt();
 }
 
 void CardsActivity::forgetAllArt(bool files) {
@@ -14507,7 +14530,7 @@ bool CardsActivity::rowShows(int index) const {
 
 float CardsActivity::rowPitch() const {
     if (wheelOn()) return layout::wheel::kPitch * wheelScale();
-    if (shelfOn()) return layout::shelfSpineW(m_settings.shelfSpine) + layout::shelf::kGap;
+    if (shelfOn()) return shelfPitch();
     if (listOn()) return layout::list::kPitch;
     if (spacesOn()) return layout::spaces::kTile + layout::spaces::kTileGap;
     if (themed()) return signalOn() ? 152.f : 200.f; // (themeRect's)
@@ -17560,7 +17583,7 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
         frost(r, plank, kPlankH * 0.5f, glassTint(1.5f * base));
         r.drawRoundedRectOutline(plank, nxui::Color(1.f, 1.f, 1.f, 0.22f * base), kPlankH * 0.5f, 1.5f);
     }
-    const float reach = 1280.f / (layout::shelfSpineW(m_settings.shelfSpine) + layout::shelf::kGap) + 2.f;
+    const float reach = static_cast<float>(shelfReach());
     const int lo = std::max(0, static_cast<int>(std::floor(m_scroll - reach)));
     const int hi = std::min(n - 1, static_cast<int>(std::ceil(m_scroll + reach)));
     const int s = std::clamp(sel(), 0, n - 1);
@@ -17583,9 +17606,15 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             // Its real spine (GameTDB's case scan, Settings > Shelf), turning into the cover as it opens.
             const auto art = m_art.find(g.id);
             const nxui::Texture* real = art != m_art.end() && art->second.spine && art->second.spine->valid() ? art->second.spine.get() : nullptr;
+            // (Real spines: one not here yet is a plain case, not its cover's strip first and the
+            // scan a moment later; the strip only where GameTDB has none.)
+            const bool pending = !real && shelfReal() && !(art != m_art.end() && art->second.spineNone);
             if (real && realSpines()) {
                 if (t > 0.01f) ownLookPicture(r, g, rc, radius, a * t, true);
                 if (spine > 0.01f) r.drawTextureRounded(real, rc, radius, kWhite.withAlpha(a * spine));
+            } else if (pending) {
+                if (t > 0.01f) ownLookPicture(r, g, rc, radius, a * t, true);
+                if (spine > 0.01f) r.drawRoundedRect(rc, nxui::Color(0.16f, 0.16f, 0.18f, a * spine), radius);
             } else {
                 ownLookPicture(r, g, rc, radius, a, true);
             }
@@ -20669,16 +20698,17 @@ void CardsActivity::drawThemeBar(nxui::Renderer& r, float a) {
         auto centred = [&](nxui::Font& f, const std::string& s, float y, const nxui::Color& c, float scale = 1.f) {
             textMid(r, f, s, cx - measured(f, s).x * scale * 0.5f, y, c, scale);
         };
-        // The time, hours over minutes; 12-hour: AM / PM under them.
-        const size_t colon = m_clock.find(':');
-        const std::string hours = colon == std::string::npos ? m_clock : m_clock.substr(0, colon);
-        std::string rest = colon == std::string::npos ? std::string() : m_clock.substr(colon + 1);
-        const size_t space = rest.find(' ');
-        const std::string half = space == std::string::npos ? std::string() : rest.substr(space + 1);
-        if (space != std::string::npos) rest = rest.substr(0, space);
-        centred(m_fSigBig, hours, 44.f, k.accent.withAlpha(a), 0.66f);
-        centred(m_fSigBig, rest, 90.f, k.accent.withAlpha(a), 0.66f);
-        float y = 126.f;
+        // The time on one line, as big as the rail fits (hours over minutes showed the hours
+        // only, build 33); 12-hour: AM / PM under it.
+        std::string time = m_clock;
+        const size_t space = time.find(' ');
+        const std::string half = space == std::string::npos ? std::string() : time.substr(space + 1);
+        if (space != std::string::npos) time = time.substr(0, space);
+        const float timeW = std::max(1.f, measured(m_fSigBig, time).x);
+        const float timeScale = std::min(0.66f, (w - 16.f) / timeW);
+        r.drawText(time, {cx - timeW * timeScale * 0.5f, 62.f - measured(m_fSigBig, time).y * timeScale * 0.5f}, &m_fSigBig,
+                   k.accent.withAlpha(a), timeScale);
+        float y = 106.f;
         if (!half.empty()) {
             centred(m_fSigMono, half, y, k.accent.withAlpha(0.8f * a));
             y += 22.f;

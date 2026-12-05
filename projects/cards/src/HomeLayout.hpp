@@ -178,9 +178,16 @@ constexpr float kSpineH = 300.f;
 constexpr float kGap = 8.f;
 constexpr float kPlankH = 12.f;
 constexpr int kJump = 8;                          // L / R: spines a jump
+// Real spines (GameTDB's case scans) keep a Switch case's own shape, 11 mm deep by 170 tall:
+// stretched to the made-up widths they looked squashed.
+constexpr float kRealSpineW = kSpineH * 11.f / 170.f;
+constexpr float kRealGap = 3.f;
 }
-// Settings > Shelf > Spines: thin, medium, wide.
-inline float shelfSpineW(int size) { return size <= 0 ? 40.f : size >= 2 ? 64.f : 50.f; }
+// Settings > Shelf > Spines: thin, medium, wide (real spines: the case's own width).
+inline float shelfSpineW(int size, bool real = false) {
+    return real ? shelf::kRealSpineW : size <= 0 ? 40.f : size >= 2 ? 64.f : 50.f;
+}
+inline float shelfGap(bool real = false) { return real ? shelf::kRealGap : shelf::kGap; }
 
 struct ShelfSlot {
     float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
@@ -188,14 +195,14 @@ struct ShelfSlot {
     bool shown = false;
 };
 
-inline ShelfSlot shelfSlot(float rel, int size = 1) {
+inline ShelfSlot shelfSlot(float rel, int size = 1, bool real = false) {
     using namespace shelf;
     ShelfSlot s;
-    const float sw = shelfSpineW(size), pitch = sw + kGap;
+    const float sw = shelfSpineW(size, real), gap = shelfGap(real), pitch = sw + gap;
     const float d = std::abs(rel), k = std::min(d, 1.f);
     s.w = kOpenW + (sw - kOpenW) * k;
     s.h = kOpenH + (kSpineH - kOpenH) * k;
-    const float first = kOpenW * 0.5f + kGap + sw * 0.5f; // middle to middle: the chosen one to its neighbour
+    const float first = kOpenW * 0.5f + gap + sw * 0.5f; // middle to middle: the chosen one to its neighbour
     const float off = d <= 1.f ? d * first : first + (d - 1.f) * pitch;
     const float cx = kMidX + (rel < 0.f ? -off : off);
     s.x = cx - s.w * 0.5f;

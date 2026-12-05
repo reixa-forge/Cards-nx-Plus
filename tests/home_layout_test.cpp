@@ -133,21 +133,24 @@ int main()
 
     // Shelf: the chosen one faces you, in the middle, standing on the plank;
     // spines either side a gap apart, also while scrolling (no overlaps).
-    for (int size = 0; size <= 2; ++size) {
-        const ShelfSlot m = shelfSlot(0.f, size);
+    for (int size = 0; size <= 3; ++size) {
+        const bool real = size == 3; // (3: real spines, the case's own shape)
+        const ShelfSlot m = shelfSlot(0.f, size, real);
         assert(near(m.x + m.w * 0.5f, shelf::kMidX) && near(m.w, shelf::kOpenW) && near(m.open, 1.f));
         assert(near(m.y + m.h, shelf::kBaseY) && m.y > 100.f);
-        assert(near(shelfSlot(3.f, size).w, shelfSpineW(size)) && near(shelfSlot(-3.f, size).open, 0.f));
+        assert(near(shelfSlot(3.f, size, real).w, shelfSpineW(size, real)) && near(shelfSlot(-3.f, size, real).open, 0.f));
         for (float scroll = 0.f; scroll <= 3.f; scroll += 0.125f) {
             for (int i = -12; i < 12; ++i) {
-                const ShelfSlot a = shelfSlot(static_cast<float>(i) - scroll, size);
-                const ShelfSlot b = shelfSlot(static_cast<float>(i + 1) - scroll, size);
-                assert(near(b.x - (a.x + a.w), shelf::kGap, 0.05f));
+                const ShelfSlot a = shelfSlot(static_cast<float>(i) - scroll, size, real);
+                const ShelfSlot b = shelfSlot(static_cast<float>(i + 1) - scroll, size, real);
+                assert(near(b.x - (a.x + a.w), shelfGap(real), 0.05f));
                 assert(near(a.y + a.h, shelf::kBaseY));
             }
         }
-        assert(!shelfSlot(40.f, size).shown && !shelfSlot(-40.f, size).shown);
+        assert(!shelfSlot(80.f, size, real).shown && !shelfSlot(-80.f, size, real).shown);
     }
+    // A real spine is a Switch case's side: 11 by 170.
+    assert(near(shelfSpineW(1, true) / shelf::kSpineH, 11.f / 170.f, 0.001f));
     assert(shelf::kBaseY + shelf::kPlankH < 503.f); // clear of the panel under the row
     // List: rows a pitch apart, the chosen one in the middle; the far ones fade
     // and go; the panel beside them is clear of the rows on either side.

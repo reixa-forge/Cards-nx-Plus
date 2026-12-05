@@ -135,6 +135,7 @@ private:
         float tileIn = -10.f;
         std::unique_ptr<nxui::Texture> spine; // kSpine
         bool spineAsked = false;
+        bool spineNone = false; // GameTDB has no case scan for it: its cover's strip stands in
         float bgIn = -10.f;                    // when its background arrived (it sharpens in)
         std::uint64_t lastAccess = 0, selectedTick = 0;
         float cardIn = -10.f; // when it arrived (it fades in)
@@ -305,7 +306,10 @@ private:
     bool ownLookRect(int index, nxui::Rect& rect, float& chosen) const; // cardRectAt's part for them
     const nxui::Texture* gamePicture(const Game& g, bool cover, ArtKind* kind = nullptr) const; // its cover (else icon), or icon (else cover)
     void ownLookPicture(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float radius, float a, bool cover);
-    layout::ShelfSlot shelfAt(float rel) const { return layout::shelfSlot(rel, m_settings.shelfSpine); }
+    layout::ShelfSlot shelfAt(float rel) const { return layout::shelfSlot(rel, m_settings.shelfSpine, shelfReal()); }
+    bool shelfReal() const { return shelfOn() && m_settings.shelfReal; } // (the case's own shape)
+    float shelfPitch() const { return layout::shelfSpineW(m_settings.shelfSpine, shelfReal()) + layout::shelfGap(shelfReal()); }
+    int shelfReach() const { return static_cast<int>(660.f / shelfPitch()) + 2; } // spines either side on screen
     layout::ListSlot listAt(float rel) const { return layout::listSlot(rel, m_settings.listRight); }
     // Spaces: the pages on screen and where the open one is (eases as the page changes).
     std::vector<int> spacesPages() const;
