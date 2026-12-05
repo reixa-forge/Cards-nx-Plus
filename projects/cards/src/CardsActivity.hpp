@@ -249,6 +249,7 @@ private:
 
     std::vector<Game>& pageGames(int page) { return m_gameCardPinned ? m_gameCardPages[page] : m_pages[page]; }
     std::vector<Game>& games() { return pageGames(m_page); }
+    const std::vector<Game>& pageList() const { return m_gameCardPinned ? m_gameCardPages[m_page] : m_pages[m_page]; } // games(), read only
     // Y: SwitchU's Wii U grid (Settings.gridView) instead of the card row, drawn
     // and moving as SwitchU's does (IconGrid, GlossyIcon, SelectionCursor,
     // TitlePillWidget, PageIndicator and its page arrows, Default Dark): 5 x 3
@@ -267,7 +268,17 @@ private:
     // The row's other looks (Settings.rowStyle, HomeLayout.hpp): the same games,
     // selection and scroll, laid out as a wheel; and the grid's
     // Channels style. Y / Settings > Look > Home layout choose (setLayout).
-    bool wheelOn() const { return !gridOn() && !m_settings.xmbView && m_settings.rowStyle == layout::kRowWheel; }
+    bool rowIs(int style) const { return !gridOn() && !m_settings.xmbView && m_settings.rowStyle == style; }
+    bool wheelOn() const { return rowIs(layout::kRowWheel); }
+    bool shelfOn() const { return rowIs(layout::kRowShelf); }
+    bool listOn() const { return rowIs(layout::kRowList); }
+    bool timelineOn() const { return rowIs(layout::kRowTimeline); }
+    bool spacesOn() const { return rowIs(layout::kRowSpaces); }
+    bool vertical() const { return wheelOn() || listOn(); }                         // up / down go along it (and a finger drags it so)
+    bool ownLook() const { return shelfOn() || listOn() || timelineOn() || spacesOn(); } // drawn whole by drawOwnLook
+    int rowJump() const { // L / R: games a jump
+        return wheelOn() ? layout::wheel::kJump : shelfOn() ? layout::shelf::kJump : listOn() ? layout::list::kJump : kCardsPerScreen;
+    }
     bool channelsOn() const { return gridOn() && m_settings.gridStyle == layout::kGridChannels; }
     float rowPitch() const; // touch: pixels dragged per card (the wheel: down, the rest: across)
     // The wheel as Settings > Wheel has it (row size, which side).
@@ -278,8 +289,37 @@ private:
         return {b.x + slide, b.y, b.w, b.h};
     }
     void setLayout(layout::Layout to);
-    bool noPanel() const { return wheelOn(); } // (its name and details are drawn its own way)
+    bool noPanel() const { return wheelOn() || listOn() || timelineOn() || spacesOn(); } // (its name and details are drawn its own way)
     void drawWheel(nxui::Renderer& r, bool rows); // false: the cover (under the glass); true: the rows (glass, over it)
+    // Shelf, List, Timeline, Spaces (Settings.rowStyle 3-6): the row's selection and
+    // scroll laid out their own way, drawn over the blurred copy (drawCardExtras).
+    void drawOwnLook(nxui::Renderer& r);
+    void drawShelf(nxui::Renderer& r);
+    void drawList(nxui::Renderer& r);
+    void drawTimeline(nxui::Renderer& r);
+    void drawSpaces(nxui::Renderer& r);
+    bool ownLookRect(int index, nxui::Rect& rect, float& chosen) const; // cardRectAt's part for them
+    const nxui::Texture* gamePicture(const Game& g, bool cover, ArtKind* kind = nullptr) const; // its cover (else icon), or icon (else cover)
+    void ownLookPicture(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float radius, float a, bool cover);
+    layout::ShelfSlot shelfAt(float rel) const { return layout::shelfSlot(rel, m_settings.shelfSpine); }
+    layout::ListSlot listAt(float rel) const { return layout::listSlot(rel, m_settings.listRight); }
+    // Timeline: each game's column and place in it (made again when the page or its order changes).
+    void timelineRefresh() const;
+    int timelineCol(int index) const;
+    int timelineRow(int index) const;
+    float timelineColAt(float scroll) const; // the column at a fractional place (scrolling)
+    int timelineStep(int index, int dir) const; // left / right: the next column, the same row (or its last)
+    std::string timelineName(int bucket, long day) const;
+    mutable std::vector<layout::TimelineColumn> m_tlCols;
+    mutable std::vector<int> m_tlColOf;
+    mutable std::vector<long> m_tlDay;
+    mutable std::uint64_t m_tlKey = 0;
+    mutable long m_tlToday = 0;
+    // Spaces: the pages on screen and where the open one is (eases as the page changes).
+    std::vector<int> spacesPages() const;
+    float m_spaceAt = 0.f; // the open panel's place among those on screen
+    int m_spaceFirst = 0;  // the first page on screen
+    mutable std::uint64_t m_tlMinute = ~0ull; // (today is read again once a minute)
     void toggleGrid();
     // The cross view (Y's third look): the pages side by side along the top,
     // then System; the chosen page's games in a list going down.
@@ -1390,6 +1430,7 @@ private:
     bool m_sheetOpen = false, m_sheetOnRows = false;
     int m_sheetSec = 0, m_sheetRow = 0;
     float m_sheetIn = 0.f, m_sheetRowsIn = 1.f, m_sheetScroll = 0.f;
+    float m_secScroll = 0.f; // Settings' sections: scrolled when they don't all fit (the chosen one kept in view)
 
     // The workers: pictures (three at a time), Nextendo's counts, the status bar.
     std::vector<std::thread> m_threads;

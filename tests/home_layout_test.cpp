@@ -23,9 +23,20 @@ int main()
     }
     {
         Layout l = Layout::Cards;
-        const Layout order[] = {Layout::Wheel, Layout::Grid, Layout::Channels, Layout::Cross, Layout::Cards};
+        const Layout order[] = {Layout::Wheel, Layout::Grid, Layout::Channels, Layout::Cross, Layout::Shelf,
+                                Layout::List, Layout::Timeline, Layout::Spaces, Layout::Cards};
         for (Layout want : order) assert((l = next(l)) == want);
-        assert(next(Layout::Cards, -1) == Layout::Cross);
+        assert(next(Layout::Cards, -1) == Layout::Spaces);
+        // The row's looks keep their own rowStyle; an unknown one reads as Cards.
+        const Layout rows[] = {Layout::Cards, Layout::Wheel, Layout::Shelf, Layout::List, Layout::Timeline, Layout::Spaces};
+        for (Layout want : rows) {
+            Settings s;
+            apply(s, want);
+            assert(!s.gridView && !s.xmbView && s.rowStyle == rowStyleOf(want) && s.rowStyle < kRowStyles);
+        }
+        Settings odd;
+        odd.rowStyle = 99;
+        assert(current(odd) == Layout::Cards);
     }
     {
         Settings s; // old settings files: no rowStyle / gridStyle -> what they were
@@ -116,6 +127,99 @@ int main()
         assert(near(wide.h, 600.f) && near(wide.w, 1066.67f, 0.1f) && near(wide.x, (1920.f - wide.w) * 0.5f));
         const Crop none = wideCrop(0.f, 10.f);
         assert(none.w == 0.f && none.h == 0.f);
+    }
+
+    // Shelf: the chosen one faces you, in the middle, standing on the plank;
+    // spines either side a gap apart, also while scrolling (no overlaps).
+    for (int size = 0; size <= 2; ++size) {
+        const ShelfSlot m = shelfSlot(0.f, size);
+        assert(near(m.x + m.w * 0.5f, shelf::kMidX) && near(m.w, shelf::kOpenW) && near(m.open, 1.f));
+        assert(near(m.y + m.h, shelf::kBaseY) && m.y > 100.f);
+        assert(near(shelfSlot(3.f, size).w, shelfSpineW(size)) && near(shelfSlot(-3.f, size).open, 0.f));
+        for (float scroll = 0.f; scroll <= 3.f; scroll += 0.125f) {
+            for (int i = -12; i < 12; ++i) {
+                const ShelfSlot a = shelfSlot(static_cast<float>(i) - scroll, size);
+                const ShelfSlot b = shelfSlot(static_cast<float>(i + 1) - scroll, size);
+                assert(near(b.x - (a.x + a.w), shelf::kGap, 0.05f));
+                assert(near(a.y + a.h, shelf::kBaseY));
+            }
+        }
+        assert(!shelfSlot(40.f, size).shown && !shelfSlot(-40.f, size).shown);
+    }
+    assert(shelf::kBaseY + shelf::kPlankH < 503.f); // clear of the panel under the row
+    // List: rows a pitch apart, the chosen one in the middle; the far ones fade
+    // and go; the panel beside them is clear of the rows on either side.
+    {
+        const ListSlot m = listSlot(0.f);
+        assert(near(m.y + m.h * 0.5f, list::kMidY) && near(m.alpha, 1.f) && m.shown);
+        assert(near(listSlot(1.f).y - m.y, list::kPitch));
+        assert(!listSlot(-5.f).shown && !listSlot(5.f).shown);
+        assert(listSlot(-3.6f).alpha < 1.f);
+        const Box a = listArt(false), b = listArt(true);
+        assert(a.x > m.x + m.w + 20.f && a.x + a.w <= 1280.f - 40.f && a.y + a.h <= 700.f);
+        const ListSlot r = listSlot(0.f, true);
+        assert(b.x + b.w + 20.f < r.x && b.x >= 40.f && near(r.x + r.w, 1280.f - list::kX));
+    }
+    // Timeline: days and groups; columns per group, split at kPerCol.
+    {
+        assert(daysFromCivil(1970, 1, 1) == 0 && daysFromCivil(1970, 1, 2) == 1);
+        assert(daysFromCivil(2000, 3, 1) - daysFromCivil(2000, 2, 28) == 2); // (a leap year)
+        assert(daysFromCivil(2026, 12, 5) - daysFromCivil(2025, 12, 5) == 365);
+        assert(weekday(daysFromCivil(2026, 12, 5)) == 5); // a Saturday
+        assert(weekday(daysFromCivil(2026, 11, 30)) == 0); // a Monday
+        const long today = daysFromCivil(2026, 12, 5);
+        assert(dayBucket(today, today, true) == timeline::kToday);
+        assert(dayBucket(today, today - 1, true) == timeline::kYesterday);
+        assert(dayBucket(today, today - 6, true) == 6);
+        assert(dayBucket(today, today - 7, true) == timeline::kLastWeek);
+        assert(dayBucket(today, today - 20, true) == timeline::kThisMonth);
+        assert(dayBucket(today, today - 200, true) == timeline::kEarlier);
+        assert(dayBucket(today, today - 900, true) == timeline::kLongAgo);
+        assert(dayBucket(today, today + 3, true) == timeline::kToday); // (a clock set back: not in the future)
+        assert(dayBucket(today, 0, false) == timeline::kNever);
+        const std::vector<int> b = {0, 0, 1, 1, 1, 1, 1, 1, 11};
+        const auto cols = timelineColumns(b);
+        assert(cols.size() == 4);
+        assert(cols[0].first == 0 && cols[0].count == 2 && cols[0].bucket == 0 && !cols[0].more);
+        assert(cols[1].first == 2 && cols[1].count == 4 && !cols[1].more);
+        assert(cols[2].first == 6 && cols[2].count == 2 && cols[2].more && cols[2].bucket == 1);
+        assert(cols[3].first == 8 && cols[3].bucket == timeline::kNever);
+        assert(timelineColumns({}).empty());
+        int total = 0;
+        for (const auto& c : cols) total += c.count;
+        assert(total == static_cast<int>(b.size()));
+        assert(near(timelineFirst(0.f, 9), 0.f) && near(timelineFirst(3.f, 9), 2.f) && near(timelineFirst(8.f, 9), 4.f));
+        assert(near(timelineFirst(2.f, 3), 0.f));
+        const Box last = timelineTile(timeline::kShownCols - 1, timeline::kPerCol - 1, 0.f);
+        assert(last.x + last.w <= 1280.f - 30.f && last.y + last.h < timeline::kBarY);
+    }
+    // Spaces: the panels add up to the same width whatever is open, the open one
+    // widest; the window keeps the current page in view.
+    for (int n = 1; n <= spaces::kMaxShown; ++n) {
+        for (float open = 0.f; open <= static_cast<float>(n - 1); open += 0.25f) {
+            float x = spaces::kX;
+            for (int i = 0; i < n; ++i) {
+                const Box c = spacesColumn(i, n, open);
+                assert(near(c.x, x, 0.05f) && c.w >= spaces::kClosedW - 0.01f);
+                x = c.x + c.w + spaces::kGap;
+            }
+            assert(near(x - spaces::kGap, spaces::kX + spaces::kW, 0.1f));
+        }
+        if (n > 1) assert(spacesColumn(0, n, 0.f).w > spacesColumn(1, n, 0.f).w);
+    }
+    assert(spacesFirst(3, 2, 6) == 0 && spacesFirst(10, 0, 6) == 0 && spacesFirst(10, 9, 6) == 4 && spacesFirst(10, 5, 6) == 3);
+    for (int cur = 0; cur < 12; ++cur) {
+        const int f = spacesFirst(12, cur, 6);
+        assert(cur >= f && cur < f + 6);
+    }
+    assert(spacesShown(0) == 3 && spacesShown(1) == 4 && spacesShown(2) == 5 && spacesShown(2) <= spaces::kMaxShown);
+    {
+        const float open = spacesColumn(0, spaces::kMaxShown, 0.f).w; // the narrowest the open panel gets
+        assert(open > spaces::kPad * 2.f + spaces::kCoverW + 200.f);
+        const int fits = spacesStripFits(open);
+        assert(fits >= 3);
+        assert(near(spacesStripFirst(0.f, 20, fits), 0.f) && near(spacesStripFirst(19.f, 20, fits), 20.f - fits));
+        assert(near(spacesStripFirst(2.f, 2, fits), 0.f));
     }
     return 0;
 }
