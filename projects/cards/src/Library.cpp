@@ -386,6 +386,8 @@ std::string gametdbCover(const Game& game) {
     return {};
 }
 
+} // namespace
+
 // GameTDB's whole case scan (back, spine, front side by side): the Shelf's real spine is its
 // middle strip. No account or key. `missing`: GameTDB answered and has none (not: it's down).
 std::string gametdbFull(const Game& game, bool& missing) {
@@ -423,6 +425,8 @@ std::string gametdbFull(const Game& game, bool& missing) {
     missing = answered;
     return {};
 }
+
+namespace {
 
 // nlib.cc's copy of the game's eShop banner (no key needed).
 std::string eshopBanner(const Game& game, int w, int h) {
