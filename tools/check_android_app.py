@@ -19,6 +19,9 @@ Exit 1 if
     (the app resolves the two file names against it; asked only on the
     user's tap in Settings):
         https://github.com/reixa-forge/homenx/releases/download/latest/
+    and the Online tab's Nextendo base, exactly this string (paths are appended in code;
+    asked only while that tab is open):
+        https://nextendo.network
     (only res/raw/lexend_license.txt, the font's OFL text, is exempt);
   * app/src/main mentions WebView.
 """
@@ -61,6 +64,8 @@ ALLOWED_URLS = (
 # "Check for updates" (Settings): the fork's release "latest", exactly. Anything longer, shorter
 # or on another host (a look-alike, userinfo, the redirect's objects.githubusercontent.com) fails.
 UPDATE_BASE = "https://github.com/reixa-forge/homenx/releases/download/latest/"
+# The Online tab (Nextendo's live counts and game pictures): the site's origin, exactly.
+NEXTENDO_BASE = "https://nextendo.network"
 # XML namespace declarations (xmlns:android="http://schemas.android.com/...") are not network URLs.
 XMLNS_RE = re.compile(r"xmlns(?::\w+)?\s*=\s*\"[^\"]*\"")
 # The bundled font's OFL licence text names the OFL's own web pages.
@@ -120,7 +125,7 @@ def check_sources(android_dir):
                     if "WebView" in line:
                         errors.append(f"{rel}:{n}: WebView is not allowed")
                     for url in URL_RE.findall(XMLNS_RE.sub("", line)):
-                        if url != UPDATE_BASE and not any(a.match(url) for a in ALLOWED_URLS):
+                        if url not in (UPDATE_BASE, NEXTENDO_BASE) and not any(a.match(url) for a in ALLOWED_URLS):
                             errors.append(f"{rel}:{n}: URL not allowed: {url}")
     return errors
 
@@ -155,7 +160,8 @@ def self_test():
         kt: 'val a = "ws://$ip:8765/ws?key=$key"\n'
             'val b = "http://${host.ip}:8765/icon/$tid?key=$key"\n'
             'val c = "ws://${ip}:8765/ws?key=${k}"\n'
-            'val d = "https://github.com/reixa-forge/homenx/releases/download/latest/".toHttpUrl()\n',
+            'val d = "https://github.com/reixa-forge/homenx/releases/download/latest/".toHttpUrl()\n'
+            'val e = "https://nextendo.network"\n',
         "AndroidManifest.xml": '<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n',
         os.path.join("res", "raw", "lexend_license.txt"): "https://openfontlicense.org\n",
     }
@@ -179,6 +185,10 @@ def self_test():
         "github userinfo": ({kt: 'val u = "https://github.com@evil.io/reixa-forge/homenx/releases/download/latest/"\n'}, good_deps),
         "github api": ({kt: 'val u = "https://api.github.com/repos/reixa-forge/homenx/releases/latest"\n'}, good_deps),
         "github objects": ({kt: 'val u = "https://objects.githubusercontent.com/github-production-release-asset/1"\n'}, good_deps),
+        "nextendo path": ({kt: 'val u = "https://nextendo.network/api/online-counts"\n'}, good_deps),
+        "nextendo http": ({kt: 'val u = "http://nextendo.network"\n'}, good_deps),
+        "nextendo lookalike": ({kt: 'val u = "https://nextendo.network.evil.io"\n'}, good_deps),
+        "nextendo template": ({kt: 'val u = "https://nextendo.network$path"\n'}, good_deps),
         "github without path": ({kt: 'val u = "https://github.com/"\n'}, good_deps),
         "firebase": ({}, good_deps + "+--- com.google.firebase:firebase-messaging:24.0.0\n"),
         "gms": ({}, good_deps + "|    \\--- com.google.android.gms:play-services-base:18.0.0\n"),
