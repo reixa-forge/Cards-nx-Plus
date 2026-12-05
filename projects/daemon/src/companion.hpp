@@ -127,6 +127,7 @@ inline bool roomToSend(LanServer& gw) {
         if (most <= kRoom || msNow() > until) return true;
         svcSleepThread(5'000'000ULL);
         gw.pump(g_inbox, g_joined);
+        usblink::service(gw);
         greetJoined(gw);
     }
     return false;
@@ -997,6 +998,7 @@ inline void threadFunc(void*) {
             }
             // The phones: who came in (each gets a hello with the last state), what they asked.
             gw.pump(g_inbox, g_joined);
+            usblink::service(gw);
             if (!gw.listening()) { // (it stopped itself: the network under it broke) start again in 5 s
                 startAt = t + 5000;
                 continue;
@@ -1111,6 +1113,7 @@ inline void threadFunc(void*) {
                 for (int i = 0; i < 20 && gw.streaming() && g_run.load(); i++) {
                     svcSleepThread(1'000'000ULL);
                     gw.pump(g_inbox, g_joined); // (what the phones send waits for the next round)
+                    usblink::service(gw);
                 }
                 continue;
             }
@@ -1177,7 +1180,7 @@ inline void start() {
         return;
     }
     detail::g_started = true;
-    usblink::start(detail::kPort, [](const char* line) { detail::clog("%s", line); });
+    usblink::start([](const char* line) { detail::clog("%s", line); });
 }
 
 inline void stop() {

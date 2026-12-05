@@ -9,40 +9,35 @@
 // model below), and the phone re-enumerates as Google's accessory device (18D1:2D00, or 2D01 with
 // USB debugging on) with one vendor interface and two bulk endpoints.
 //
-// Over those endpoints run usb_mux.hpp's channels: each one the app opens is relayed to a loopback
-// connection to the LAN server (127.0.0.1:kPort), so everything (the WebSocket, icons, files)
-// works exactly as over Wi-Fi, key check included.
+// Over those endpoints run usb_mux.hpp's channels: each one the app opens becomes one of the LAN
+// server's virtual connections (lan_server.hpp: no socket, so no network memory), served exactly
+// as a Wi-Fi one would be: the WebSocket, icons, files, key check included.
 //
 // The app speaks first (Hello) once it has opened the accessory, and each of its Hellos (it says
-// one again whenever it starts over) gets one back, with its payload (version and nonce) as is; the console writes nothing before the first: a phone whose app isn't open (or not installed) is never written to, so no write waits on
-// it. A write the phone doesn't take within kWriteTimeoutNs (the app died) drops the link, and the
-// next link again waits for the app's Hello.
+// one again whenever it starts over) gets one back, with its payload (version and nonce) as is;
+// the console writes nothing before the first: a phone whose app isn't open (or not installed)
+// is never written to, so no write waits on it. A write the phone doesn't take within
+// kWriteTimeoutNs (the app died) drops the link, and the next link again waits for the app's Hello.
 //
-// Threads: [relayFunc] owns the link and the sockets' reading side; [readerFunc] reads the cable
-// and applies what the phone sends (Open, Data, Close) at once, under [g_mu], so the phone's
-// controller input reaches the server without waiting for the relay's poll. Sockets are only
-// closed by the relay thread (the reader shuts them down and marks them), so an fd it is polling
-// is never reused under it.
+// Threads: [readerFunc] reads the cable into the channels' inboxes; [relayFunc] owns the link and
+// writes the channels' outboxes to the cable; the companion's own thread moves bytes between the
+// channels and the server's virtual connections ([service], with the server, every round of its
+// loop). All three meet under [g_mu].
 #include <switch.h>
 
-#include <arpa/inet.h>
-#include <fcntl.h>
 #include <malloc.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <vector>
 
+#include "lan_server.hpp"
 #include "usb_mux.hpp"
 
 namespace switchu::daemon::usblink {
@@ -68,11 +63,13 @@ inline constexpr const char* kStrings[] = {
     "reixa-forge", "CardsNX", "CardsNX companion", "1", "https://github.com/reixa-forge/homenx/releases/latest", "HomeNX",
 };
 
-inline constexpr int kMaxChannels = 3;          // the WebSocket and two HTTP requests (see ensureNet's sockets)
-inline constexpr size_t kMaxPending = 256 * 1024; // phone-to-server bytes one socket may hold back
+inline constexpr int kMaxChannels = 6;              // (the server's own limit, kMaxVirtual, is 8)
+inline constexpr size_t kMaxInbox = 256 * 1024;     // phone-to-server bytes one channel may hold
+inline constexpr size_t kReaderPause = 64 * 1024;   // the reader stops taking from the cable above this
+inline constexpr size_t kMaxOutbox = 64 * 1024;     // server-to-phone bytes one channel may hold
 inline constexpr u64 kWriteTimeoutNs = 3'000'000'000ULL;
 inline constexpr u64 kReadPollNs = 100'000'000ULL;
-inline constexpr int kPollMs = 10;
+inline constexpr int kIdleWaitMs = 20;              // the relay's wait for something to send
 inline constexpr size_t kBuf = mux::kMaxWrite; // one USB transfer (0x1000-aligned)
 
 inline std::atomic<bool> g_run{false};
@@ -84,23 +81,30 @@ inline std::atomic<bool> g_hello{false};    // the app said Hello on this link
 inline std::atomic<bool> g_helloDue{false}; // and is owed one back (each of its Hellos gets one)
 inline u8 g_helloEcho[16] = {};             // (under g_mu) its last Hello's payload, sent back as is:
 inline size_t g_helloEchoLen = 0;           // the app knows which of its Hellos was answered
-inline u16 g_port = 0;
 inline void (*g_log)(const char*) = nullptr;
 
 inline Thread g_thread;
 inline bool g_made = false;
 inline Thread g_reader;
 
+// One channel. Its life: the phone opens it (reader) -> the companion's thread gives it a virtual
+// connection (vid) -> bytes both ways -> one side ends it: the phone (peerClosed: the server is
+// told) or the server (ended: the phone is told Close) -> gone once both are settled.
 struct Channel {
     u16 id = 0;
-    int fd = -1;
-    bool closing = false;  // to close (by the relay thread)
-    bool told = false;     // the phone knows it is closed (no Close to send)
-    std::vector<u8> pending; // for the server, not yet taken by its socket
+    int vid = 0;             // its virtual connection in the server (0: none yet, or let go)
+    bool opened = false;     // the server was asked for one
+    bool peerClosed = false; // the phone closed it (or started over): the server gets end of stream
+    bool ended = false;      // the server ended it (or couldn't take it): the phone gets Close
+    bool told = false;       // the phone needs no (more) Close for it
+    std::vector<u8> in;      // from the phone, for the server
+    std::vector<u8> out;     // from the server, for the phone
 };
 
-inline std::mutex g_mu; // g_channels
+inline std::mutex g_mu; // g_channels, g_orphans, g_helloEcho
+inline std::condition_variable g_wake; // the relay: something to send
 inline std::vector<Channel> g_channels;
+inline std::vector<int> g_orphans; // virtual connections of a link that went: the server ends them
 
 inline UsbHsClientIfSession g_if;
 inline UsbHsClientEpSession g_in, g_out;
@@ -258,103 +262,81 @@ inline bool usbWrite(u32 n) {
 
 inline Channel* find(u16 id) {
     for (auto& c : g_channels)
-        if (c.id == id && !c.closing) return &c;
+        if (c.id == id && !c.peerClosed && !c.ended) return &c;
     return nullptr;
 }
 
-// Under g_mu: marks [c] for the relay thread to close; [tell]: the phone gets a Close for it.
-inline void dropLocked(Channel& c, bool tell) {
-    if (c.closing) return;
-    c.closing = true;
-    c.told = !tell;
-    if (c.fd >= 0) ::shutdown(c.fd, SHUT_RDWR);
-    c.pending.clear();
-    c.pending.shrink_to_fit();
-}
-
-// Under g_mu: as much of c.pending as its socket takes now.
-inline void flushLocked(Channel& c) {
-    size_t sent = 0;
-    while (sent < c.pending.size()) {
-        const ssize_t k = ::send(c.fd, c.pending.data() + sent, c.pending.size() - sent, 0);
-        if (k > 0) {
-            sent += static_cast<size_t>(k);
-            continue;
-        }
-        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
-        dropLocked(c, true);
-        return;
-    }
-    c.pending.erase(c.pending.begin(), c.pending.begin() + static_cast<std::ptrdiff_t>(sent));
-}
-
-inline int connectServer() {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(g_port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
-        ::close(fd);
-        return -1;
-    }
-    const int one = 1;
-    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    const int fl = ::fcntl(fd, F_GETFL, 0);
-    if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) {
-        ::close(fd);
-        return -1;
-    }
-    return fd;
-}
-
-// What the phone sent: applied at once (the reader thread).
+// What the phone sent (the reader thread): into the channels, for the companion's thread.
 inline void apply(mux::Kind kind, u16 id, const u8* p, size_t n) {
     std::lock_guard<std::mutex> lk(g_mu);
     switch (kind) {
     case mux::Hello: // the app (re)started: its channels are gone
-        for (auto& c : g_channels) dropLocked(c, false);
+        for (auto& c : g_channels) {
+            c.peerClosed = true;
+            c.told = true;
+            c.in.clear();
+            c.out.clear();
+        }
         g_helloEchoLen = std::min(n, sizeof g_helloEcho);
         if (g_helloEchoLen) std::memcpy(g_helloEcho, p, g_helloEchoLen);
         g_hello.store(true);
         g_helloDue.store(true);
+        g_wake.notify_one();
         break;
     case mux::Open: {
         if (!g_hello.load()) break; // (not from this app session: ignored)
         size_t open = 0;
         for (auto& c : g_channels)
-            if (!c.closing) open++;
+            if (!c.peerClosed && !c.ended) open++;
         Channel c;
         c.id = id;
-        if (find(id) || open >= static_cast<size_t>(kMaxChannels) || (c.fd = connectServer()) < 0) {
-            c.closing = true; // (the relay thread says Close; nothing to close here)
-            c.told = false;
+        if (find(id) || open >= static_cast<size_t>(kMaxChannels)) {
+            c.ended = true; // (the relay says Close)
+            g_wake.notify_one();
         }
         g_channels.push_back(std::move(c));
         break;
     }
     case mux::Data:
         if (Channel* c = find(id)) {
-            if (c->pending.size() + n > kMaxPending) {
-                dropLocked(*c, true);
+            if (c->in.size() + n > kMaxInbox) { // (the server isn't taking it: give up on it)
+                c->ended = true;
+                c->in.clear();
+                g_wake.notify_one();
                 break;
             }
-            c->pending.insert(c->pending.end(), p, p + n);
-            flushLocked(*c);
+            c->in.insert(c->in.end(), p, p + n);
         }
         break;
     case mux::Close:
-        if (Channel* c = find(id)) dropLocked(*c, false);
+        if (Channel* c = find(id)) {
+            c->peerClosed = true;
+            c->told = true;
+            c->out.clear();
+        }
         break;
     default:
         break;
     }
 }
 
+// Bytes the phone sent that the server hasn't taken yet (all channels).
+inline size_t inboxBytes() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    size_t n = 0;
+    for (const auto& c : g_channels) n += c.in.size();
+    return n;
+}
+
 inline void readerFunc(void*) {
     mux::Decoder decoder;
     while (!g_readerStop.load()) {
+        // The server is behind (an upload faster than the SD card): the cable waits, as a full
+        // socket would, rather than the bytes piling up here.
+        while (inboxBytes() > kReaderPause) {
+            if (g_readerStop.load()) return;
+            svcSleepThread(2'000'000ULL);
+        }
         u32 xferId = 0;
         if (R_FAILED(usbHsEpPostBufferAsync(&g_in, g_inBuf, kBuf, 0, &xferId))) {
             g_broken.store(true);
@@ -378,8 +360,8 @@ inline void readerFunc(void*) {
     }
 }
 
-// One linked phone, until the cable or the app goes (the relay thread).
-// True if the app said Hello on it.
+// One linked phone, until the cable or the app goes (the relay thread). True if the app said
+// Hello on it.
 inline bool runLink() {
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -401,12 +383,9 @@ inline bool runLink() {
     std::vector<u8> w;
     w.reserve(kBuf);
     bool greeted = false; // (the app spoke on this link)
-    std::vector<pollfd> fds;
-    std::vector<u16> ids;
-    fds.reserve(kMaxChannels);
-    ids.reserve(kMaxChannels);
-    static u8 chunk[mux::kMaxPayload];
     const char* why = "stopping";
+    // Room in one write for one more frame of up to n payload bytes, with a Pad after it.
+    auto room = [&](size_t n) { return w.size() + mux::kHeader + n + mux::kHeader + 1 <= kBuf; };
     while (g_run.load()) {
         if (g_broken.load()) {
             why = "the cable or the app went";
@@ -416,83 +395,43 @@ inline bool runLink() {
             why = "the companion stopped";
             break;
         }
-        if (!g_hello.load()) { // nothing is written before the app speaks
-            svcSleepThread(kPollMs * 1'000'000ULL);
-            continue;
-        }
-        if (g_helloDue.exchange(false)) { // (before anything of the channels it opens next)
-            if (!greeted) log("usb: the app is there");
-            u8 echo[sizeof g_helloEcho];
-            size_t len;
-            {
-                std::lock_guard<std::mutex> lk(g_mu);
-                len = g_helloEchoLen;
-                std::memcpy(echo, g_helloEcho, len);
-            }
-            mux::put(w, mux::Hello, 0, echo, len);
-            greeted = true;
-        }
-        // Closed channels go (telling the phone); the open ones are polled.
-        fds.clear();
-        ids.clear();
         {
-            std::lock_guard<std::mutex> lk(g_mu);
-            for (auto it = g_channels.begin(); it != g_channels.end();) {
-                if (it->closing) {
-                    if (!it->told && w.size() + mux::kHeader * 3 <= kBuf) {
-                        mux::put(w, mux::Close, it->id);
-                        it->told = true;
-                    }
-                    if (it->told) {
-                        if (it->fd >= 0) ::close(it->fd);
-                        it = g_channels.erase(it);
-                        continue;
-                    }
-                } else {
-                    fds.push_back({it->fd, static_cast<short>(POLLIN | (it->pending.empty() ? 0 : POLLOUT)), 0});
-                    ids.push_back(it->id);
-                }
-                ++it;
+            std::unique_lock<std::mutex> lk(g_mu);
+            if (g_helloDue.exchange(false)) { // (before anything of the channels it opens next)
+                if (!greeted) log("usb: the app is there");
+                mux::put(w, mux::Hello, 0, g_helloEcho, g_helloEchoLen);
+                greeted = true;
             }
-        }
-        if (w.empty()) {
-            if (fds.empty()) {
-                svcSleepThread(kPollMs * 1'000'000ULL);
+            if (g_hello.load()) {
+                // What the server sent, then a Close for each channel it ended (once all its
+                // bytes are out); channels settled on both sides go.
+                for (auto& c : g_channels) {
+                    while (!c.out.empty() && room(256)) {
+                        const size_t n = std::min({c.out.size(), mux::kMaxPayload, kBuf - w.size() - 2 * mux::kHeader - 1});
+                        mux::put(w, mux::Data, c.id, c.out.data(), n);
+                        c.out.erase(c.out.begin(), c.out.begin() + static_cast<std::ptrdiff_t>(n));
+                    }
+                    if (c.ended && !c.told && c.out.empty() && room(0)) {
+                        mux::put(w, mux::Close, c.id);
+                        c.told = true;
+                    }
+                }
+                std::erase_if(g_channels, [](const Channel& c) {
+                    return (c.peerClosed || c.ended) && c.told && c.vid == 0 && c.out.empty();
+                });
+            }
+            if (w.empty()) {
+                g_wake.wait_for(lk, std::chrono::milliseconds(kIdleWaitMs));
                 continue;
             }
-            if (::poll(fds.data(), fds.size(), kPollMs) <= 0) continue;
-        } else if (!fds.empty()) {
-            ::poll(fds.data(), fds.size(), 0); // (something to send already: just look)
         }
-        for (size_t i = 0; i < fds.size(); i++) {
-            const short ev = fds[i].revents;
-            if (!ev) continue;
-            if (ev & POLLOUT) {
-                std::lock_guard<std::mutex> lk(g_mu);
-                if (Channel* c = find(ids[i])) flushLocked(*c);
-            }
-            if (!(ev & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
-            // This write's room for one more Data frame, keeping space for a Pad after it.
-            constexpr size_t kOverhead = mux::kHeader + mux::kHeader + 1;
-            if (w.size() + kOverhead + 256 > kBuf) continue; // (nearly full: the next round)
-            const size_t room = std::min(kBuf - w.size() - kOverhead, sizeof chunk);
-            const ssize_t k = ::recv(fds[i].fd, chunk, room, 0);
-            if (k > 0) {
-                mux::put(w, mux::Data, ids[i], chunk, static_cast<size_t>(k));
-            } else if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                std::lock_guard<std::mutex> lk(g_mu);
-                if (Channel* c = find(ids[i])) dropLocked(*c, true);
-            }
-        }
-        if (!w.empty()) {
-            mux::finishWrite(w);
-            std::memcpy(g_outBuf, w.data(), w.size());
-            const u32 n = static_cast<u32>(w.size());
-            w.clear();
-            if (!usbWrite(n)) {
-                why = "the phone stopped reading";
-                break;
-            }
+        mux::finishWrite(w);
+        std::memcpy(g_outBuf, w.data(), w.size());
+        const u32 n = static_cast<u32>(w.size());
+        w.clear();
+        if (!usbWrite(n)) {
+            why = "the phone stopped reading";
+            break;
         }
     }
     g_readerStop.store(true);
@@ -501,7 +440,7 @@ inline bool runLink() {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         for (auto& c : g_channels)
-            if (c.fd >= 0) ::close(c.fd);
+            if (c.vid) g_orphans.push_back(c.vid);
         g_channels.clear();
     }
     g_linked.store(false);
@@ -580,16 +519,59 @@ inline void relayFunc(void*) {
 
 } // namespace detail
 
+// Moves bytes between the cable's channels and [gw]'s virtual connections: the companion calls it
+// on its own thread (the server's), right after each pump. A channel the phone opened gets a
+// connection; the phone's bytes go in, the server's come out; an end on either side is passed on.
+inline void service(switchu::daemon::lan::LanServer& gw) {
+    using namespace detail;
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (int vid : g_orphans) gw.virtualClose(vid);
+    g_orphans.clear();
+    bool wake = false;
+    static u8 chunk[16384];
+    for (auto& c : g_channels) {
+        if (!c.opened && !c.peerClosed && !c.ended) {
+            c.opened = true;
+            c.vid = gw.openVirtual();
+            if (!c.vid) {
+                c.ended = true;
+                wake = true;
+            }
+        }
+        if (!c.vid) continue;
+        if (!c.in.empty())
+            if (const size_t k = gw.virtualWrite(c.vid, c.in.data(), c.in.size()))
+                c.in.erase(c.in.begin(), c.in.begin() + static_cast<std::ptrdiff_t>(k));
+        if (c.peerClosed || c.ended) { // (ended here: its inbox overflowed) the server gets end of stream
+            gw.virtualClose(c.vid);
+            c.vid = 0;
+            c.in.clear();
+            continue;
+        }
+        size_t got;
+        while (c.out.size() < kMaxOutbox && (got = gw.virtualRead(c.vid, chunk, sizeof chunk)) > 0) {
+            c.out.insert(c.out.end(), chunk, chunk + got);
+            wake = true;
+        }
+        if (!gw.virtualOpen(c.vid)) { // the server ended it (all it sent is in c.out)
+            gw.virtualClose(c.vid);   // (and the server lets it go now, not after its drain time)
+            c.vid = 0;
+            c.ended = true;
+            wake = true;
+        }
+    }
+    if (wake) g_wake.notify_one();
+}
+
 // The LAN server is listening (or not): the link only runs while it is.
 inline void setServing(bool on) { detail::g_serving.store(on); }
 
 inline bool linked() { return detail::g_linked.load(); }
 
-// Starts the USB thread ([port]: the LAN server's; [log]: one line to the companion's log).
-inline void start(u16 port, void (*log)(const char*)) {
+// Starts the USB thread ([log]: one line to the companion's log).
+inline void start(void (*log)(const char*)) {
     using namespace detail;
     if (g_made) return;
-    g_port = port;
     g_log = log;
     if (!g_inBuf) g_inBuf = static_cast<u8*>(memalign(0x1000, kBuf));
     if (!g_outBuf) g_outBuf = static_cast<u8*>(memalign(0x1000, kBuf));

@@ -683,6 +683,68 @@ int main()
         setByteHeap(&std::malloc, &std::free);
     }
 
+    { // virtual_connections: the USB cable's peers, served like sockets, with no socket
+        H h;
+        CHECK(h.s.start(config(root)));
+        auto drain = [&](int vid, std::string& out) {
+            char buf[4096];
+            size_t n;
+            while ((n = h.s.virtualRead(vid, buf, sizeof buf)) > 0) out.append(buf, n);
+        };
+        // A plain GET: answered, then the connection ends (open turns false once all is read).
+        const int g = h.s.openVirtual();
+        CHECK(g != 0);
+        const std::string req = "GET / HTTP/1.1\r\nHost: sw\r\n\r\n";
+        CHECK(h.s.virtualWrite(g, req.data(), req.size()) == req.size());
+        std::string got;
+        CHECK(pumpUntil(h, [&] { drain(g, got); return !h.s.virtualOpen(g); }));
+        CHECK(status(got) == 200 && body(got) == "<p>hi</p>");
+        CHECK(h.s.openSockets() == 1); // (only the listener: no socket for it)
+        h.s.virtualClose(g); // (the cable's side, on seeing it ended: frees the HTTP slot at once)
+
+        // A WebSocket phone: the key check, a text both ways, then the peer closes.
+        const int w = h.s.openVirtual();
+        const std::string up = wsRequest(kKey);
+        CHECK(h.s.virtualWrite(w, up.data(), up.size()) == up.size());
+        std::string rx;
+        CHECK(pumpUntil(h, [&] { drain(w, rx); return rx.find("\r\n\r\n") != std::string::npos; }));
+        CHECK(status(rx) == 101);
+        rx.erase(0, rx.find("\r\n\r\n") + 4);
+        CHECK(h.joined.size() == 1 && h.s.phones() == 1);
+        const std::string f = maskedFrame(1, "{\"cmd\":\"ping\"}");
+        CHECK(h.s.virtualWrite(w, f.data(), f.size()) == f.size());
+        CHECK(pumpUntil(h, [&] { return !h.in.empty(); }));
+        CHECK(h.in.back() == "{\"cmd\":\"ping\"}");
+        h.s.sendTextTo(h.joined[0], "{\"type\":\"pong\"}");
+        uint8_t op = 0;
+        std::string p;
+        CHECK(pumpUntil(h, [&] { drain(w, rx); return popFrame(rx, op, p); }));
+        CHECK(op == 1 && p == "{\"type\":\"pong\"}");
+        h.s.virtualClose(w);
+        CHECK(pumpUntil(h, [&] { return h.s.phones() == 0 && !h.s.virtualOpen(w); }));
+
+        // A wrong key is refused like a socket's; at most kMaxVirtual wait or are open.
+        const int bad = h.s.openVirtual();
+        const std::string wrong = wsRequest(std::string(32, '0'));
+        CHECK(h.s.virtualWrite(bad, wrong.data(), wrong.size()) == wrong.size());
+        std::string br;
+        CHECK(pumpUntil(h, [&] { drain(bad, br); return !h.s.virtualOpen(bad); }));
+        CHECK(status(br) == 403 || status(br) == 401);
+        h.s.virtualClose(bad);
+        CHECK(pumpUntil(h, [&] { return h.s.openSockets() == 1 && h.s.virtualRead(bad, nullptr, 0) == 0 && !h.s.virtualOpen(bad); }));
+        h.pump();
+        std::vector<int> many;
+        for (size_t i = 0; i < switchu::daemon::lan::kMaxVirtual; i++) many.push_back(h.s.openVirtual());
+        CHECK(h.s.openVirtual() == 0);
+        for (int v : many) CHECK(v != 0);
+        // Bytes past kMaxVirtualIn unread aren't taken: the caller keeps them for later.
+        const std::string big(switchu::daemon::lan::kMaxVirtualIn + 100, 'x');
+        CHECK(h.s.virtualWrite(many[0], big.data(), big.size()) == switchu::daemon::lan::kMaxVirtualIn);
+        CHECK(h.s.virtualWrite(many[0], big.data(), 1) == 0);
+        h.s.stop();
+        CHECK(!h.s.virtualOpen(many[0]) && h.s.openVirtual() == 0);
+    }
+
     removeDir(base);
     removeDir(emptyBase);
     std::puts("LAN server tests passed.");

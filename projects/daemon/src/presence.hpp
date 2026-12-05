@@ -563,9 +563,10 @@ inline bool ensureNet() {
     // Room for 7 sockets' buffers at once: the companion's LAN server (its listener, 2 phones, 1 HTTP
     // request and 1 file download) and the Discord status's gateway and an API call beside it
     // (with room for 1, its sockets couldn't open: curl 7). About 480 KB more of the daemon's 8 MB
-    // heap than 4. (10 left the companion no room for its thread's stack: it never started.)
+    // heap than 4. (10 left the companion no room for its thread's stack: it never started.) The USB
+    // cable link needs none: its channels are the server's virtual connections (usb_link.hpp).
     net.sb_efficiency = 7;
-    net.num_bsd_sessions = 4; // (the companion, Discord status, and the USB link's two threads)
+    net.num_bsd_sessions = 2; // (two threads: the companion and Discord status)
     up = R_SUCCEEDED(socketInitialize(&net));
     if (up) curl_global_init_mem(CURL_GLOBAL_DEFAULT, nlMalloc, nlFree, nlRealloc, nlStrdup, nlCalloc);
     return up;

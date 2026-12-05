@@ -113,6 +113,11 @@ inline constexpr uint64_t kPhonePingMs = 25000; // ping a phone quiet for this l
 inline constexpr uint64_t kPhoneDeadMs = 60000; // drop a phone quiet for this long
 inline constexpr size_t kMaxCooldownIps = 64;
 inline constexpr size_t kReadChunk = 16384;
+// Virtual connections (the USB cable's: usb_link.hpp): no socket, bytes through two buffers.
+inline constexpr size_t kMaxVirtual = 8;               // open or waiting at once
+inline constexpr size_t kMaxVirtualIn = 128 * 1024;    // from the peer, not yet read by the server
+inline constexpr size_t kMaxVirtualOut = 64 * 1024;    // to the peer, not yet taken (then "would block")
+inline constexpr uint32_t kVirtualIp = 0x0100007F;     // 127.0.0.1, network order: what logs and limits see
 inline constexpr size_t kListPage = 256;           // /fs/list: entries per answer (each one a stat on the SD)
 inline constexpr size_t kStreamChunk = 64 * 1024;  // /fs/file: read from the SD this much at a time
 inline constexpr int kStreamChunksPerFlush = 8;    // at most this much of a download per pump
@@ -160,6 +165,7 @@ public:
             closeSrc(c);
         }
         decltype(conns_)().swap(conns_);
+        decltype(vwait_)().swap(vwait_);
         decltype(pfds_)().swap(pfds_);
         Bytes().swap(rbuf_);
         cooldown_.clear();
@@ -171,6 +177,65 @@ public:
     bool listening() const { return listenFd_ >= 0; }
     uint16_t port() const { return port_; }
     void setKey(std::string key) { cfg_.key = std::move(key); }
+
+    // ---- Virtual connections: a peer that isn't a socket (the USB cable link). They are served
+    // exactly like accepted sockets (HTTP one at a time, WebSocket phones, the key check), only
+    // their bytes come through virtualWrite and go out through virtualRead. Same thread as pump.
+
+    // A new connection, as if just accepted (it waits for the HTTP slot like a socket in the
+    // backlog). 0 if not listening or kMaxVirtual are open.
+    int openVirtual()
+    {
+        if (listenFd_ < 0) return 0;
+        size_t open = vwait_.size();
+        for (const Conn& c : conns_)
+            if (c.vid && !c.dead) open++;
+        if (open >= kMaxVirtual) return 0;
+        Conn c;
+        c.vid = nextVid_;
+        nextVid_ = nextVid_ >= 0x7FFFFFFF ? 1 : nextVid_ + 1;
+        c.ip = kVirtualIp;
+        vwait_.push_back(std::move(c));
+        return vwait_.back().vid;
+    }
+
+    // Bytes from the peer: as many as fit (kMaxVirtualIn unread at most). 0 if the connection
+    // is gone or full.
+    size_t virtualWrite(int vid, const void* data, size_t n)
+    {
+        Conn* c = findVirtual(vid);
+        if (!c || c->dead || c->vPeerEof || c->vin.size() >= kMaxVirtualIn) return 0;
+        const size_t k = std::min(n, kMaxVirtualIn - c->vin.size());
+        c->vin.append(static_cast<const char*>(data), k);
+        return k;
+    }
+
+    // Up to max bytes for the peer.
+    size_t virtualRead(int vid, void* out, size_t max)
+    {
+        Conn* c = findVirtual(vid);
+        if (!c) return 0;
+        const size_t n = std::min(max, c->vout.size());
+        if (n)
+        {
+            std::memcpy(out, c->vout.data(), n);
+            c->vout.erase(0, n);
+        }
+        return n;
+    }
+
+    // Still open: false once the server has closed it, or shut it down and it was all read.
+    bool virtualOpen(int vid)
+    {
+        Conn* c = findVirtual(vid);
+        return c && !c->dead && !(c->shut && c->vout.empty());
+    }
+
+    // The peer closed: the server sees end of stream (and drops the connection).
+    void virtualClose(int vid)
+    {
+        if (Conn* c = findVirtual(vid)) c->vPeerEof = true;
+    }
 
     // Open phone sessions (closing phones are not counted here, but still hold a phone place).
     size_t phones() const
@@ -198,12 +263,20 @@ public:
         if (listenFd_ < 0) return; // the listener died: stopped (the owner starts it again)
 
         pfds_.clear();
-        for (const Conn& c : conns_) pfds_.push_back(pollfd{c.dead ? -1 : c.fd, POLLIN, 0});
-        if (!pfds_.empty() && ::poll(pfds_.data(), (nfds_t)pfds_.size(), 0) > 0)
+        bool sockets = false;
+        for (const Conn& c : conns_)
         {
-            for (size_t i = 0; i < pfds_.size(); i++)
-                if (!conns_[i].dead && (pfds_[i].revents & (POLLIN | POLLHUP | POLLERR)))
-                    readConn(conns_[i], in, joined, now);
+            pfds_.push_back(pollfd{c.dead || c.vid ? -1 : c.fd, POLLIN, 0});
+            sockets = sockets || (!c.dead && !c.vid);
+        }
+        const bool ready = sockets && ::poll(pfds_.data(), (nfds_t)pfds_.size(), 0) > 0;
+        for (size_t i = 0; i < pfds_.size(); i++)
+        {
+            Conn& c = conns_[i];
+            if (c.dead) continue;
+            const bool readable = c.vid ? (!c.vin.empty() || c.vPeerEof)
+                                        : (ready && (pfds_[i].revents & (POLLIN | POLLHUP | POLLERR)));
+            if (readable) readConn(c, in, joined, now);
         }
 
         for (Conn& c : conns_)
@@ -294,6 +367,9 @@ private:
     struct Conn
     {
         int fd = -1;
+        int vid = 0;          // a virtual connection (no socket: vin and vout instead)
+        Bytes vin, vout;      // virtual: from the peer, to the peer
+        bool vPeerEof = false; // virtual: the peer closed
         State state = State::Http;
         bool isPhone = false; // upgraded (also while closing): holds a phone place, not the HTTP slot
         bool isStream = false; // a file download: holds the download slot, not the HTTP slot
@@ -327,6 +403,10 @@ private:
     uint16_t port_ = 0;
     int nextId_ = 1;
     std::vector<Conn, HeapAllocator<Conn>> conns_;
+    // Virtual connections waiting for the HTTP slot (a vector: an empty one holds no memory,
+    // which stop() relies on; it is short).
+    std::vector<Conn, HeapAllocator<Conn>> vwait_;
+    int nextVid_ = 1;
     std::vector<pollfd, HeapAllocator<pollfd>> pfds_;
     Bytes rbuf_;
     CooldownMap cooldown_; // ip (network order) -> failure time
@@ -407,6 +487,16 @@ private:
         return nullptr;
     }
 
+    Conn* findVirtual(int vid)
+    {
+        if (!vid) return nullptr;
+        for (Conn& c : conns_)
+            if (c.vid == vid) return &c;
+        for (Conn& c : vwait_)
+            if (c.vid == vid) return &c;
+        return nullptr;
+    }
+
     bool slotBusy() const
     {
         for (const Conn& c : conns_)
@@ -449,7 +539,16 @@ private:
 
     void acceptNew(uint64_t now)
     {
-        // Plain HTTP is handled one connection at a time; the rest wait in the backlog.
+        // Plain HTTP is handled one connection at a time; the rest wait in the backlog (and
+        // virtual ones in vwait_, taken first: the cable's peer is the one in hand).
+        while (!slotBusy() && !vwait_.empty())
+        {
+            Conn c = std::move(vwait_.front());
+            vwait_.erase(vwait_.begin());
+            c.since = now;
+            c.lastProgress = now;
+            conns_.push_back(std::move(c));
+        }
         for (int i = 0; i < 16 && !slotBusy(); i++)
         {
             sockaddr_in a{};
@@ -587,7 +686,23 @@ private:
                     break;
                 }
             }
-            ssize_t n = ::send(c.fd, c.cur.data() + c.curOff, c.cur.size() - c.curOff, kSendFlags);
+            ssize_t n;
+            if (c.vid)
+            {
+                if (c.vout.size() >= kMaxVirtualOut)
+                {
+                    n = -1;
+                    errno = EAGAIN;
+                }
+                else
+                {
+                    const size_t k = std::min(c.cur.size() - c.curOff, kMaxVirtualOut - c.vout.size());
+                    c.vout.append(c.cur.data() + c.curOff, k);
+                    n = (ssize_t)k;
+                }
+            }
+            else
+                n = ::send(c.fd, c.cur.data() + c.curOff, c.cur.size() - c.curOff, kSendFlags);
             if (n > 0)
             {
                 c.curOff += (size_t)n;
@@ -603,7 +718,7 @@ private:
             // Everything sent: half-close and drain the peer, so close() does not reset the
             // connection (which can discard our response) while request bytes are unread.
             // The socket keeps its place (HTTP slot or phone place) until it is closed.
-            ::shutdown(c.fd, SHUT_WR);
+            if (!c.vid) ::shutdown(c.fd, SHUT_WR); // (virtual: virtualOpen turns false once vout is read)
             c.shut = true;
             if (!c.isPhone) c.deadline = now + kDrainMs;
         }
@@ -653,7 +768,25 @@ private:
     {
         for (int i = 0; i < 8 && !c.dead; i++)
         {
-            ssize_t n = ::recv(c.fd, rbuf_.data(), rbuf_.size(), 0);
+            ssize_t n;
+            if (c.vid)
+            {
+                if (!c.vin.empty())
+                {
+                    n = (ssize_t)std::min(rbuf_.size(), c.vin.size());
+                    std::memcpy(rbuf_.data(), c.vin.data(), (size_t)n);
+                    c.vin.erase(0, (size_t)n);
+                }
+                else if (c.vPeerEof)
+                    n = 0;
+                else
+                {
+                    n = -1;
+                    errno = EAGAIN;
+                }
+            }
+            else
+                n = ::recv(c.fd, rbuf_.data(), rbuf_.size(), 0);
             if (n == 0)
             {
                 hardClose(c, "phone closed (EOF)");
