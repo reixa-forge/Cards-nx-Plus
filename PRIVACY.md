@@ -49,6 +49,11 @@ your phone and the Switch (what's playing, the battery, your games) is not encry
 could read it, so only turn it on at home. The key in the QR code is what lets a phone in; turn the companion
 off in CardsNX to stop serving.
 
+The Android companion app talks to the Switch the same way, and goes to the internet for two things only:
+GitHub when you tap "Check for updates", and nextendo.network while its Online tab is open (the live player
+counts and game pictures). Nextendo gets the request and your phone's IP address, nothing about you or your
+Switch.
+
 ## The website
 
 [homenx.pages.dev](https://homenx.pages.dev) is a static site on Cloudflare Pages, with no cookies, no
