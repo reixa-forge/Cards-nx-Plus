@@ -20560,7 +20560,7 @@ void CardsActivity::drawSignal(nxui::Renderer& r) {
         r.drawRect(playBox, k.accent.withAlpha(a0));
         textMid(r, m_fSigTab, "A   PLAY", playBox.x + 24.f, playBox.y + 28.f, k.onAccent.withAlpha(a0));
         r.drawRectOutline(optBox, k.ink.withAlpha(0.5f * a0), 2.f);
-        textMid(r, m_fSigTab, "+   OPTIONS", optBox.x + 24.f, optBox.y + 28.f, k.ink.withAlpha(a0));
+        textMid(r, m_fSigTab, "DETAILS", optBox.x + 24.f, optBox.y + 28.f, k.ink.withAlpha(a0));
         if (hero) {
             const nxui::Rect b = m_bottomSel == 1 ? optBox : playBox;
             r.drawRectOutline({b.x - 6.f, b.y - 6.f, b.width + 12.f, b.height + 12.f}, k.ink.withAlpha(ring * a0), 2.f);
@@ -20881,8 +20881,8 @@ void CardsActivity::activateTheme(int what) {
     if (what == kThemePlay) {
         press(1, sel());
         play();
-    } else if (what == kThemeOptions) {
-        openOptions();
+    } else if (what == kThemeOptions) { // Details: what the game's about (its options stay on +)
+        openCrossInfo();
     } else if (what >= kThemePage) {
         const int to = what - kThemePage;
         if (to == m_page) return;
@@ -20940,7 +20940,7 @@ void CardsActivity::navigateTheme(int move, bool fresh, bool up, bool down, bool
                 m_zone = Zone::Cards;
                 nav();
             } else if (a) {
-                activateBottom(m_bottomSel);
+                activateTheme(m_bottomSel == 1 ? kThemeOptions : kThemePlay); // (1: Details)
             }
             return;
         }
