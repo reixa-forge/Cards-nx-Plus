@@ -75,7 +75,7 @@ class UsbLink(context: Context, private val scope: CoroutineScope) {
         } catch (e: RuntimeException) {
             null
         } ?: return
-        if (manager.hasAccessoryPermission(accessory)) {
+        if (manager.hasPermission(accessory)) {
             open(accessory)
         } else {
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
