@@ -3,6 +3,7 @@
 #include "GameMusic.hpp"
 #include "HomeLayout.hpp"
 #include "Library.hpp"
+#include "ScreenScraper.hpp"
 #include "VideoPlayer.hpp"
 #include "Mtp.hpp"
 #include "PlusMenu.hpp"
@@ -120,8 +121,9 @@ private:
     enum Top { kTopMenu, kTopDiscord, kTopSort, kTopUser, kTopPlayers, kTopBell, kTopMusic, kTopPower, kTopGear,
                kTopCount };
     // kLaunch: the art at full size, for the launch; kStock: the console's own icon (the grid);
-    // kTile: the background picture at a card's size (Channels' tiles: a whole page of them).
-    enum What { kCard, kBackground, kIcon, kLaunch, kStock, kTile };
+    // kTile: the background picture at a card's size (Channels' tiles: a whole page of them);
+    // kSpine: the Shelf's case spine (ScreenScraper, with a login).
+    enum What { kCard, kBackground, kIcon, kLaunch, kStock, kTile, kSpine };
     struct Art {
         std::unique_ptr<nxui::Texture> card, bg, icon;
         ArtKind kind = ArtKind::Banner, bgKind = ArtKind::Banner, iconKind = ArtKind::Icon;
@@ -132,6 +134,8 @@ private:
         ArtKind tileKind = ArtKind::Banner;
         bool tileAsked = false;
         float tileIn = -10.f;
+        std::unique_ptr<nxui::Texture> spine; // kSpine
+        bool spineAsked = false;
         float bgIn = -10.f;                    // when its background arrived (it sharpens in)
         std::uint64_t lastAccess = 0, selectedTick = 0;
         float cardIn = -10.f; // when it arrived (it fades in)
@@ -144,6 +148,7 @@ private:
             case kIcon: return &iconAsked;
             case kStock: return &stockAsked;
             case kTile: return &tileAsked;
+            case kSpine: return &spineAsked;
             default: return nullptr;
             }
         }
@@ -187,6 +192,7 @@ private:
         int w = 0, h = 0;
         bool again = false; // an icon for now: its title picture is asked for again
         bool spare = false; // (Job::spare)
+        bool none = false;  // there's none to get (not a failure: not asked again)
         std::vector<std::uint8_t> small; // a cover's very small copy (m_thumbs)
         int sw = 0, sh = 0;
         nxui::Color seed{0.f, 0.f, 0.f, 0.f}; // a cover's or icon's main colour (Art::seed)
@@ -1464,6 +1470,9 @@ private:
     std::atomic<bool> m_deepIdleNow{false}; // the deep idle tier (read by the workers)
     std::atomic<bool> m_wantPlayers{true};  // Nextendo's counts are shown (Settings > players)
     std::string m_key;        // SteamGridDB
+    screenscraper::Login m_ssLogin;           // ScreenScraper (Settings > Shelf): the Shelf's spines
+    std::future<std::string> m_ssCheckJob;    // Settings > Shelf > Check login
+    bool realSpines() const { return m_settings.shelfReal && m_ssLogin.ready(); }
     std::atomic<bool> m_netUp{false};    // worker 0 starts the network
     std::atomic<bool> m_netReady{false}; // ...the other workers wait for that first
     int m_startStage = 0;                // what the first frame doesn't need starts after it

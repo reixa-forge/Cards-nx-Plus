@@ -70,6 +70,7 @@ struct Settings {
     int shelfSpine = 1;       // Settings > Shelf: the spines 0 thin, 1 medium, 2 wide
     bool shelfPlank = true;   // the plank they stand on
     bool shelfIcons = true;   // each spine's icon at its foot
+    bool shelfReal = true;    // real spines from ScreenScraper (with a login in Settings > Shelf)
     bool listRight = false;   // Settings > List: the rows down the right (the picture on the left)
     bool listPlayed = true;   // when each was last played, on its row
     bool timelineSort = true; // Settings > Timeline: choosing it sorts by last played (its columns need that order)
@@ -254,6 +255,7 @@ struct Settings {
             shelfSpine = std::clamp(j.value("shelfSpine", shelfSpine), 0, 2);
             shelfPlank = j.value("shelfPlank", shelfPlank);
             shelfIcons = j.value("shelfIcons", shelfIcons);
+            shelfReal = j.value("shelfReal", shelfReal);
             listRight = j.value("listRight", listRight);
             listPlayed = j.value("listPlayed", listPlayed);
             timelineSort = j.value("timelineSort", timelineSort);
@@ -444,6 +446,7 @@ struct Settings {
         j["shelfSpine"] = shelfSpine;
         j["shelfPlank"] = shelfPlank;
         j["shelfIcons"] = shelfIcons;
+        j["shelfReal"] = shelfReal;
         j["listRight"] = listRight;
         j["listPlayed"] = listPlayed;
         j["timelineSort"] = timelineSort;

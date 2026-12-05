@@ -986,6 +986,7 @@ bool CardsActivity::onCreate() {
 
     m_unread = notifications::unreadCount();
     m_key = steamGridDbKey();
+    m_ssLogin = screenScraperLogin();
     loadWallpaper();
     startStep("wallpaper asked for");
 
@@ -1237,6 +1238,7 @@ void CardsActivity::onDestroy() {
     stopPairing();
     if (m_friendCodeJob.valid()) m_friendCodeJob.wait();
     if (m_keyCheckJob.valid()) m_keyCheckJob.wait();
+    if (m_ssCheckJob.valid()) m_ssCheckJob.wait();
     if (m_reportJob.valid()) m_reportJob.wait();
     if (m_newsJob.valid()) m_newsJob.wait();
     if (m_updateJob.valid()) m_updateJob.wait();
@@ -1646,6 +1648,7 @@ void CardsActivity::worker(int index) {
 
         Job job;
         std::string key;
+        screenscraper::Login ssLogin;
         bool haveJob = false;
         {
             std::unique_lock<std::mutex> lk(m_mu);
@@ -1682,6 +1685,7 @@ void CardsActivity::worker(int index) {
                 from.pop_front();
                 haveJob = true;
                 key = m_key; // (Settings > Pictures can change it: copied under the lock)
+                ssLogin = m_ssLogin; // (Settings > Shelf: the same)
             }
         }
         // Nextendo's players every 3 minutes, when they're shown and awake, even
@@ -1771,9 +1775,12 @@ void CardsActivity::worker(int index) {
         const std::uint64_t jobStart = armGetSystemTick();
         const Game look = forLookup(job.game); // (renamed: its pictures are found by its real name)
         std::vector<std::uint8_t> data;
+        bool wrap = false; // kSpine: the case's whole wrap came (its spine cut out below)
         // Covers, backgrounds and icons as shown last time (by size, box art, SteamGridDB or not).
         // (backgrounds and tiles: the screen's size in the name, "v2": kept by height too since)
-        const int shownW = job.what == kCard ? static_cast<int>(300.f * m_pictureScale)
+        const int spineH = static_cast<int>(360.f * m_pictureScale); // (the Shelf's open cover is 340 tall)
+        const int shownW = job.what == kSpine ? spineH // (a spine: kept by its height)
+                         : job.what == kCard ? static_cast<int>(300.f * m_pictureScale)
                          : job.what == kIcon ? static_cast<int>(160.f * m_pictureScale)
                          : job.what == kTile ? static_cast<int>((m_settings.channelTiles == 1 ? 352.f : 268.f) * m_pictureScale)
                                              : static_cast<int>(1280.f * m_pictureScale);
@@ -1781,8 +1788,10 @@ void CardsActivity::worker(int index) {
         // games do; ".if": its plain icon was kept for good under ".it" before (#13).
         const bool forwarder = job.game.homebrew && job.game.path.empty() && job.game.action.empty();
         const std::string shown =
-            (job.what == kCard || job.what == kBackground || job.what == kIcon || job.what == kTile) && job.game.action.empty()
-                ? shownPath(job.game.id, std::string(job.what == kCard ? (m_boxArt.load() ? "c1" : "c0")
+            (job.what == kCard || job.what == kBackground || job.what == kIcon || job.what == kTile || job.what == kSpine)
+                    && job.game.action.empty()
+                ? shownPath(job.game.id, std::string(job.what == kSpine ? "s1"
+                                             : job.what == kCard ? (m_boxArt.load() ? "c1" : "c0")
                                              : job.what == kIcon ? (m_titleArt ? (forwarder ? "if" : "it") : "ip")
                                              : job.what == kTile ? "t2" : "b2")
                                              + (key.empty() ? "" : "k") + "." + std::to_string(shownW))
@@ -1805,6 +1814,12 @@ void CardsActivity::worker(int index) {
                 if (!std::filesystem::exists(thumbPath(job.game.id), ec))
                     writeShown(thumbPath(job.game.id), done.small, done.sw, done.sh, done.kind);
             }
+        } else if (job.what == kSpine) { // the Shelf's real spine (ScreenScraper), its wrap's middle strip
+            done.kind = ArtKind::Box;
+            bool none = !job.game.action.empty() || job.game.homebrew; // (a game's only: no page entry's or app's)
+            const std::string got = none ? std::string() : screenScraperSpine(look, ssLogin, wrap, none);
+            done.none = none;
+            data.assign(got.begin(), got.end());
         } else if (job.what == kBackground || job.what == kLaunch || job.what == kTile) {
             data = backgroundArt(look, key, done.kind);
         } else if (job.what == kCard) {
@@ -1846,13 +1861,24 @@ void CardsActivity::worker(int index) {
             int w = 0, h = 0;
             stbi_uc* px = decodePicture(data.data(), static_cast<int>(data.size()), w, h);
             if (px) {
-                done.rgba.assign(px, px + static_cast<size_t>(w) * h * 4);
+                if (wrap) { // a wrap: only its spine, the middle strip
+                    int x = 0, sw = w;
+                    screenscraper::wrapSpine(w, h, x, sw);
+                    done.rgba.resize(static_cast<size_t>(sw) * h * 4);
+                    for (int y = 0; y < h; ++y)
+                        std::memcpy(done.rgba.data() + static_cast<size_t>(y) * sw * 4, px + (static_cast<size_t>(y) * w + x) * 4,
+                                    static_cast<size_t>(sw) * 4);
+                    w = sw;
+                } else {
+                    done.rgba.assign(px, px + static_cast<size_t>(w) * h * 4);
+                }
                 stbi_image_free(px);
                 // Backgrounds sharp: just big enough to cover the screen at its real pixels (coverW;
                 // before, a fixed width: ultra-wide heroes came out too short and were stretched,
                 // and earlier still halving a 1280 banner to 640 was the blur); an icon a wash of
                 // its colours; cards as drawn.
-                const int maxW = job.what == kLaunch ? coverW(w, h, false)
+                const int maxW = job.what == kSpine ? std::max(8, static_cast<int>(static_cast<long long>(w) * spineH / std::max(1, h)))
+                               : job.what == kLaunch ? coverW(w, h, false)
                                : job.what == kIcon || job.what == kStock ? static_cast<int>(160.f * m_pictureScale)
                                : job.what == kCard ? static_cast<int>(300.f * m_pictureScale) // drawn ~250 wide
                                : done.kind == ArtKind::Icon ? 32
@@ -1874,7 +1900,7 @@ void CardsActivity::worker(int index) {
                 // decoded from the .nro each time it scrolled in (from upstream aa7ec35).
                 const bool appIcon = job.game.homebrew && done.kind == ArtKind::Icon
                                   && (job.what == kBackground || (job.what == kCard && !job.game.fullCard));
-                const bool forGood = appIcon
+                const bool forGood = appIcon || job.what == kSpine
                                   || (job.what == kCard ? done.kind == ArtKind::Grid || done.kind == ArtKind::Box
                                                               || (done.kind == ArtKind::Banner && !m_boxArt.load())
                                       : job.what == kIcon ? !done.again && (done.kind == ArtKind::Title || !m_titleArt
@@ -1956,7 +1982,7 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
             const Art& a = it->second;
             if ((chosen && chosen->id == id) || (m_locked && id == m_lockGameId) || id == m_bgId || id == m_bgPrevId
                 || id == m_bgShowId || id == m_bgFromId) continue; // (the backgrounds on screen)
-            if (!(a.card || a.bg || a.icon || (stockToo && (a.stock || a.tile)))) continue; // (Channels' tiles kept as icons are)
+            if (!(a.card || a.bg || a.icon || a.spine || (stockToo && (a.stock || a.tile)))) continue; // (Channels' tiles kept as icons are)
             if (victim == m_art.end() || a.lastAccess < victim->second.lastAccess) victim = it;
         }
         return victim;
@@ -1966,8 +1992,8 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
     if (stockGoes && !stock) victim = victimFor(true); // (a grid icon never pushes out another)
     if (victim == m_art.end()) return Admit::kNever;
     auto& a = victim->second;
-    a.card.reset(); a.bg.reset(); a.icon.reset();
-    a.cardAsked = a.bgAsked = a.iconAsked = false;
+    a.card.reset(); a.bg.reset(); a.icon.reset(); a.spine.reset();
+    a.cardAsked = a.bgAsked = a.iconAsked = a.spineAsked = false;
     if (stockGoes) {
         a.stock.reset();
         a.stockAsked = false;
@@ -2055,6 +2081,11 @@ void CardsActivity::wantArt() {
             add(s + d, kStock);
             add(s - d, kStock);
         }
+    if (shelfOn() && realSpines()) // the Shelf's real spines (ScreenScraper): the ones on screen
+        for (int d = 0; d <= 14; ++d) {
+            add(s + d, kSpine);
+            add(s - d, kSpine);
+        }
     if (gridOn()) {
         // The grid shows the console's own icons: the whole page, then the
         // pages either side; and the backgrounds of the tiles around the cursor.
@@ -2104,7 +2135,7 @@ void CardsActivity::wantArt() {
         for (auto it = m_jobs.begin(); it != m_jobs.end();) {
             auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == it->game.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - s);
-            const int radius = it->what == kCard ? 12 : it->what == kStock || it->what == kTile ? 2 * m_gridPer
+            const int radius = it->what == kCard ? 12 : it->what == kSpine ? 14 : it->what == kStock || it->what == kTile ? 2 * m_gridPer
                              : it->what == kBackground ? (gridOn() ? m_gridCols : 3) : 2;
             if (it->what != kLaunch && !(m_locked && it->game.id == m_lockGameId) && distance > radius) {
                 if (bool* asked = m_art[it->game.id].askedFor(it->what)) *asked = false;
@@ -2237,12 +2268,13 @@ void CardsActivity::takeArt() {
             const auto& page = games();
             const auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == d.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
-            if (distance > (d.what == kCard ? 12 : d.what == kStock || d.what == kTile ? 2 * m_gridPer
+            if (distance > (d.what == kCard || d.what == kSpine ? 14 : d.what == kStock || d.what == kTile ? 2 * m_gridPer
                             : d.what == kBackground ? (gridOn() ? m_gridCols : 3) : 2)) {
                 if (asked) *asked = false;
                 continue;
             }
         }
+        if (d.rgba.empty() && d.none) continue; // there's none (a spine ScreenScraper hasn't): not asked again
         if (d.rgba.empty()) { // nothing came (the network not up yet?): asked again in a while
             if (asked) *asked = false;
             it->second.retryAt = m_time + (d.id == selected ? 1.f : m_time < 10.f ? 2.f : 15.f);
@@ -2296,6 +2328,8 @@ void CardsActivity::takeArt() {
             }
         } else if (d.what == kStock) {
             it->second.stock = std::move(tex);
+        } else if (d.what == kSpine) {
+            it->second.spine = std::move(tex);
         } else if (d.what == kTile) {
             it->second.tile = std::move(tex);
             it->second.tileKind = d.kind;
@@ -2583,6 +2617,7 @@ void CardsActivity::requeueArt() {
         if (!art.icon) art.iconAsked = false;
         if (!art.stock) art.stockAsked = false;
         if (!art.tile) art.tileAsked = false;
+        if (!art.spine) art.spineAsked = false;
     }
     wantArt();
 }
@@ -5186,7 +5221,7 @@ void CardsActivity::drawIntro(nxui::Renderer& r) {
         }
         case kIntroStyle: { // the three styles side by side, the chosen one lifted; it's applied as you choose
             centred(m_fHead, "Pick a style", 110.f + rise, ink.withAlpha(ea));
-            centred(m_fBody, "It changes as you choose. Settings > Look > Style changes it later.", 156.f + rise, quiet.withAlpha(ea));
+            centred(m_fBody, "It changes as you choose. Settings > Cards > Style changes it later.", 156.f + rise, quiet.withAlpha(ea));
             for (int i = 0; i < kStyles; ++i) {
                 const bool on = m_settings.style == i;
                 const float de = easeOut(m_introStepIn * 1.6f - 0.12f * static_cast<float>(i));
@@ -5675,8 +5710,9 @@ CardsActivity::MenuItem CardsActivity::plusItem(plus::Entry e, const Game& g) {
             forgetArt(id);
             auto it = m_art.find(id);
             if (it != m_art.end()) {
-                it->second.cardAsked = it->second.bgAsked = it->second.tileAsked = false;
+                it->second.cardAsked = it->second.bgAsked = it->second.tileAsked = it->second.spineAsked = false;
                 app().gpu().waitIdle(); // they may still be drawing
+                it->second.spine.reset();
                 it->second.card.reset();
                 it->second.bg.reset();
                 it->second.tile.reset();
@@ -9477,19 +9513,7 @@ void CardsActivity::buildSettings() {
     Section look{"Look", "gear", {}};
     look.rows.push_back(choice("Home layout", [this]() { return std::string(layout::name(layout::current(m_settings))); },
         [this](int d) { setLayout(layout::next(layout::current(m_settings), d)); },
-        "Cards, Wheel, Grid, Channels or the cross view. Y on HOME changes it too"));
-    look.rows.push_back(choice("Style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
-        [this, save](int d) {
-            m_settings.style = (m_settings.style + d + kStyles) % kStyles;
-            applyLayout(m3(), halo());
-            save();
-        }, "Material 3: a rail, big round shapes and the colours of the chosen game"));
-    look.rows.push_back(choice("Layout", [this]() { return std::string(halo() ? "Halo" : "Default"); },
-        [this, save](int) {
-            m_settings.layout = halo() ? 0 : 1;
-            applyLayout(m3(), halo());
-            save();
-        }, "Halo: the chosen game in the middle, the others either side"));
+        "Cards, Wheel, Grid, Channels, Cross, Shelf, List, Timeline or Spaces. Y on HOME changes it too"));
     if (!m3()) look.rows.push_back(choice("Highlight colour", // (Material 3 and Soft: the game's colour)
         [this]() { return std::string(kAccents[std::clamp(m_settings.accent, 0, kAccentCount - 1)].name); },
         [this, save](int d) {
@@ -9574,6 +9598,26 @@ void CardsActivity::buildSettings() {
         }, "Sharper on a TV; 720p is lighter for the console"));
 #endif
     m_sheet.push_back(std::move(look));
+
+    // The Cards layout's own settings (in Look before: they change only the cards).
+    Section cardsTab{"Cards", "playc", {}};
+    cardsTab.rows.push_back(toggle("Cards", [this]() { return layout::current(m_settings) == layout::Layout::Cards; },
+        [this]() {
+            if (layout::current(m_settings) != layout::Layout::Cards) setLayout(layout::Layout::Cards);
+        }, "Your games as a row of big cards (the first layout). The settings below are for it"));
+    cardsTab.rows.push_back(choice("Style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
+        [this, save](int d) {
+            m_settings.style = (m_settings.style + d + kStyles) % kStyles;
+            applyLayout(m3(), halo());
+            save();
+        }, "Material 3: a rail, big round shapes and the colours of the chosen game"));
+    cardsTab.rows.push_back(choice("Layout", [this]() { return std::string(halo() ? "Halo" : "Default"); },
+        [this, save](int) {
+            m_settings.layout = halo() ? 0 : 1;
+            applyLayout(m3(), halo());
+            save();
+        }, "Halo: the chosen game in the middle, the others either side"));
+    m_sheet.push_back(std::move(cardsTab));
 
     // The cross view: its own tab (as the Wii U look has), how it looks and works.
     Section crossTab{"Cross view", "sort", {}};
@@ -9730,6 +9774,49 @@ void CardsActivity::buildSettings() {
         [this, save]() { m_settings.shelfPlank = !m_settings.shelfPlank; save(); }, "The shelf the games stand on"));
     shelfTab.rows.push_back(toggle("Icons on the spines", [this]() { return m_settings.shelfIcons; },
         [this, save]() { m_settings.shelfIcons = !m_settings.shelfIcons; save(); }, "Each game's icon at the foot of its spine"));
+    // Real spines: ScreenScraper's scans of each case's side, with your login (kept on the SD card only).
+    shelfTab.rows.push_back(toggle("Real spines", [this]() { return m_settings.shelfReal; },
+        [this, save]() {
+            m_settings.shelfReal = !m_settings.shelfReal;
+            save();
+            if (realSpines()) wantArt();
+        }, "Each case's real spine from ScreenScraper (needs the login below); off, or none found: cut from its cover"));
+    auto ssField = [this](const char* label, const char* guide, std::string screenscraper::Login::*field, bool secret) {
+        MenuItem item = action(label, [this, label, guide, field]() {
+            askText(label, guide, m_ssLogin.*field, 64, [this, field](const std::string& text) {
+                std::string v;
+                for (char c : text)
+                    if (!std::isspace(static_cast<unsigned char>(c))) v += c;
+                {
+                    std::lock_guard<std::mutex> lk(m_mu); // the workers copy it with each picture
+                    m_ssLogin.*field = v;
+                }
+                setScreenScraperLogin(m_ssLogin);
+            });
+        });
+        item.value = [this, field, secret]() {
+            const std::string& v = m_ssLogin.*field;
+            return v.empty() ? std::string("None") : secret ? std::string("Set") : v;
+        };
+        return item;
+    };
+    shelfTab.rows.push_back(ssField("ScreenScraper user", "Your user name at screenscraper.fr", &screenscraper::Login::user, false));
+    shelfTab.rows.back().detail = "Free at screenscraper.fr. Kept on this SD card only";
+    shelfTab.rows.push_back(ssField("ScreenScraper password", "Your password at screenscraper.fr", &screenscraper::Login::password, true));
+    shelfTab.rows.push_back(ssField("Developer ID", "ScreenScraper's developer ID (asked for on its forum)", &screenscraper::Login::devId, false));
+    shelfTab.rows.back().detail = "ScreenScraper gives apps a developer login on request (its forum). Kept on this SD card only";
+    shelfTab.rows.push_back(ssField("Developer password", "ScreenScraper's developer password", &screenscraper::Login::devPassword, true));
+    shelfTab.rows.push_back(action("Check login", [this]() {
+        if (m_ssCheckJob.valid()) return;
+        say("Checking the login with ScreenScraper...");
+        const screenscraper::Login login = m_ssLogin;
+        m_ssCheckJob = std::async(std::launch::async, [login]() {
+            offScreenCore();
+            std::string said = screenScraperCheck(login);
+            threadDone();
+            return said;
+        });
+    }));
     m_sheet.push_back(std::move(shelfTab));
 
     Section listTab{"List", "menu", {}};
@@ -12585,6 +12672,15 @@ void CardsActivity::onUpdate(float dt) {
         say(status == 200   ? "Sent. Thank you! The HomeNX team sees it in #log-reports."
             : status == 429 ? "One report a minute: try again in a moment."
                             : "It couldn't be sent. It's on the SD card: HomeNX-bug-report.zip");
+    }
+    if (m_ssCheckJob.valid() && m_ssCheckJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::string said = m_ssCheckJob.get();
+        if (said.empty()) {
+            say("ScreenScraper took the login: real spines load on the Shelf now.");
+            requeueArt(); // (the spines not asked for until now)
+        } else {
+            say(said);
+        }
     }
     if (m_keyCheckJob.valid() && m_keyCheckJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const long status = m_keyCheckJob.get();
@@ -17509,9 +17605,17 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             r.drawRoundedRect({rc.x - 2.f, rc.y + 5.f + 5.f * t, rc.width + 4.f, rc.height}, nxui::Color(0.f, 0.f, 0.f, (0.22f + 0.18f * t) * a), radius + 2.f);
             ArtKind kind = ArtKind::Icon;
             gamePicture(g, true, &kind);
-            ownLookPicture(r, g, rc, radius, a, true);
             const float spine = 1.f - t;
-            if (spine > 0.01f) {
+            // Its real spine (ScreenScraper, Settings > Shelf), turning into the cover as it opens.
+            const auto art = m_art.find(g.id);
+            const nxui::Texture* real = art != m_art.end() && art->second.spine && art->second.spine->valid() ? art->second.spine.get() : nullptr;
+            if (real && realSpines()) {
+                if (t > 0.01f) ownLookPicture(r, g, rc, radius, a * t, true);
+                if (spine > 0.01f) r.drawTextureRounded(real, rc, radius, kWhite.withAlpha(a * spine));
+            } else {
+                ownLookPicture(r, g, rc, radius, a, true);
+            }
+            if (spine > 0.01f && !(real && realSpines())) { // (a real one has its own sides and logo)
                 // A case's side: darker toward its edges, a light line down the front.
                 const float edge = std::min(8.f, rc.width * 0.18f);
                 r.drawRoundedRect({rc.x, rc.y, edge, rc.height}, nxui::Color(0.f, 0.f, 0.f, 0.32f * spine * a), radius);

@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+namespace screenscraper { struct Login; } // (ScreenScraper.hpp)
+
 namespace cards {
 
 // HOME started CardsNX this many times without it running a moment (see menu/src/main.cpp).
@@ -171,6 +173,15 @@ std::string albumPictureFile(const AlbumShot& shot);                         // 
 bool deleteAlbumShot(const AlbumShot& shot);
 // The HTTP status SteamGridDB answers this key with (200: it works; 401: refused; 0: no answer).
 long steamGridDbCheck(const std::string& key);
+// ScreenScraper (Settings > Shelf): its login, kept in home.json beside the SteamGridDB key.
+screenscraper::Login screenScraperLogin();
+void setScreenScraperLogin(const screenscraper::Login& login);
+// The game's case spine from ScreenScraper (its picture's bytes; empty: none now).
+// wrap: the whole case's wrap came instead (its middle strip is the spine). none:
+// ScreenScraper has none for it (asked again in a week), not a failure to ask.
+std::string screenScraperSpine(const Game& game, const screenscraper::Login& login, bool& wrap, bool& none);
+// Settings > Shelf > Check login: what ScreenScraper said ("" when it took it).
+std::string screenScraperCheck(const screenscraper::Login& login);
 // The logs, the newest crash reports and `info` in one .zip on the SD card, for a GitHub issue.
 // No settings files (they hold sign-ins and keys). Its path, or "" if it couldn't be written.
 std::string makeBugReport(const std::string& info);
