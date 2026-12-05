@@ -155,8 +155,9 @@ class RemoteScreenTest {
         compose.onNodeWithText("héllo").assertDoesNotExist()
         compose.onNodeWithText("Send").assertIsNotEnabled()
 
-        compose.onNodeWithText("Enter").performClick()
-        compose.onNodeWithText("Delete").performClick()
+        // The screen card sits above the pad now: these may be below the fold.
+        compose.onNodeWithText("Enter").performScrollTo().performClick()
+        compose.onNodeWithText("Delete").performScrollTo().performClick()
         assertEquals(listOf<Command>(Type("héllo"), Key(40), Key(42)), link.sent)
     }
 
