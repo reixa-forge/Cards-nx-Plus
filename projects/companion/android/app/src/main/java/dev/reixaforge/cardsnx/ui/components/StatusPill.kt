@@ -50,7 +50,7 @@ fun pillText(state: LinkState): String = when (state) {
     is LinkState.Online -> "Switch online"
     LinkState.Busy -> "Two phones are already connected"
     LinkState.WrongKey -> "This Switch was paired again — scan its QR code"
-    LinkState.Offline -> "Can't find your Switch on this Wi-Fi"
+    LinkState.Offline -> "Can't find your Switch on this network"
 }
 
 private fun dotColor(state: LinkState): Color = when (state) {

@@ -242,7 +242,7 @@ class FilesModel(
             SdError.NotFound -> "This folder isn't on the SD card any more."
             SdError.BadPath -> "This folder's name can't be opened from the phone."
             SdError.Busy -> "Your Switch is busy. Try again in a moment."
-            SdError.Network -> "Can't reach your Switch. Check it is on, on the same Wi-Fi, with the companion turned on in CardsNX."
+            SdError.Network -> "Can't reach your Switch. Check it is on, on the same Wi-Fi or your phone's hotspot, with the companion turned on in CardsNX."
             SdError.BadAnswer -> "Your Switch answered something unexpected. Update HomeNX on the Switch and try again."
             else -> "Couldn't open this folder."
         }

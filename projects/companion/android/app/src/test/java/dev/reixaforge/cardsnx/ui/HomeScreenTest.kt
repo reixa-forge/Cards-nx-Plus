@@ -98,7 +98,7 @@ class HomeScreenTest {
             LinkState.Online("192.168.1.37") to "Switch online",
             LinkState.Busy to "Two phones are already connected",
             LinkState.WrongKey to "This Switch was paired again — scan its QR code",
-            LinkState.Offline to "Can't find your Switch on this Wi-Fi",
+            LinkState.Offline to "Can't find your Switch on this network",
         )
         var state by mutableStateOf<LinkState>(LinkState.NotPaired)
         compose.setContent { CardsTheme { StatusPill(state) } }
