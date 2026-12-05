@@ -936,6 +936,7 @@ inline void threadFunc(void*) {
     g_joined.clear();
     g_phoneIds.clear();
     g_lastState.clear();
+    clog("started");
     while (g_run.load()) {
         // The USB cable link relays to this server: it runs only while the server listens.
         usblink::setServing(cfg.enabled && gw.listening());
@@ -965,6 +966,9 @@ inline void threadFunc(void*) {
             }
             if (!pmUp) pmUp = R_SUCCEEDED(pmdmntInitialize()) && R_SUCCEEDED(pminfoInitialize());
             if (!ensureNet()) {
+                static bool said = false;
+                if (!said) clog("no network sockets yet (socketInitialize failed)");
+                said = true;
                 svcSleepThread(5'000'000'000ULL);
                 continue;
             }
@@ -1158,11 +1162,22 @@ inline void start() {
     if (detail::g_started) return;
     detail::g_run.store(true);
     static void* stack = _memalign_r(_REENT, 0x1000, 0x40000); // (newlib's heap, as the Discord status's)
-    if (stack && R_SUCCEEDED(threadCreate(&detail::g_thread, detail::threadFunc, nullptr, stack, 0x40000, 0x3F, -2))
-        && R_SUCCEEDED(threadStart(&detail::g_thread))) {
-        detail::g_started = true;
-        usblink::start(detail::kPort, [](const char* line) { detail::clog("%s", line); });
+    if (!stack) {
+        detail::clog("can't start: no memory for the thread's stack");
+        return;
     }
+    const Result rc = threadCreate(&detail::g_thread, detail::threadFunc, nullptr, stack, 0x40000, 0x3F, -2);
+    if (R_FAILED(rc)) {
+        detail::clog("can't start: no thread (0x%x)", rc);
+        return;
+    }
+    if (const Result src = threadStart(&detail::g_thread); R_FAILED(src)) {
+        detail::clog("can't start: thread didn't start (0x%x)", src);
+        threadClose(&detail::g_thread);
+        return;
+    }
+    detail::g_started = true;
+    usblink::start(detail::kPort, [](const char* line) { detail::clog("%s", line); });
 }
 
 inline void stop() {
