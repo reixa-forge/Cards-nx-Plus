@@ -4,7 +4,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.performSemanticsAction
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.protocol.PlayedGame
 import dev.reixaforge.cardsnx.protocol.Profile
@@ -55,9 +57,10 @@ class MeScreenTest {
                 )
             }
         }
-        compose.onNodeWithTag(MeRowTags.AWARDS).performClick()
-        compose.onNodeWithTag(MeRowTags.SETTINGS).performClick()
-        compose.onNodeWithTag(MeRowTags.FILES).performClick()
+        for (tag in listOf(MeRowTags.AWARDS, MeRowTags.SETTINGS, MeRowTags.FILES)) {
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        }
         assertEquals(listOf("awards", "settings", "files"), opened)
     }
 

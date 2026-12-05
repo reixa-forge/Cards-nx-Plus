@@ -6,7 +6,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import dev.reixaforge.cardsnx.data.NextendoGame
 import dev.reixaforge.cardsnx.data.NextendoStatus
 import dev.reixaforge.cardsnx.data.OnlineState
@@ -78,7 +81,8 @@ class OnlineFriendsTest {
         compose.onNodeWithTag(OnlineTags.VIEW + "games").performClick()
         compose.onNodeWithTag(OnlineTags.ROW + tid).performClick()
         compose.onNodeWithText("19 players online on Nextendo").assertIsDisplayed()
-        compose.onNodeWithTag(OnlineSheetTags.PLAY).performClick()
+        // The sheet slides in: act on the button itself, not on where it is mid-animation.
+        compose.onNodeWithTag(OnlineSheetTags.PLAY).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(listOf<Command>(Launch(tid)), sent)
     }

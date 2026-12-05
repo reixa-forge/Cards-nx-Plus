@@ -64,6 +64,7 @@ class ThemeContrastTest {
                 Cards.OnMedal to Cards.Silver,
                 Cards.OnMedal to Cards.Gold,
                 Cards.Muted to Cards.Panel2, // a medal still to earn
+                Cards.Ink to Cards.Pill, // a picked segment or tab
             ),
             TextOnFills.toSet(),
         )

@@ -64,7 +64,6 @@ import dev.reixaforge.cardsnx.ui.components.FaceImage
 import dev.reixaforge.cardsnx.ui.components.GameIcon
 import dev.reixaforge.cardsnx.ui.components.GroupRow
 import dev.reixaforge.cardsnx.ui.components.GroupRowSkeleton
-import dev.reixaforge.cardsnx.ui.components.groupShape
 import dev.reixaforge.cardsnx.ui.components.MutedText
 import dev.reixaforge.cardsnx.ui.components.Panel
 import dev.reixaforge.cardsnx.ui.components.SectionTitle
@@ -273,8 +272,8 @@ private fun PlaceRow(p: Place, first: Boolean, last: Boolean) {
     GroupRow(
         first,
         last,
+        // Not clipped: as GroupRow, the shape is drawn and the whole row takes the tap.
         Modifier
-            .clip(groupShape(first, last))
             .clickable(role = Role.Button) {
                 haptics.tick()
                 p.onClick()
