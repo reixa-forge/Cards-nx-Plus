@@ -1,5 +1,4 @@
 #include "Library.hpp"
-#include "ScreenScraper.hpp"
 #include "Settings.hpp"
 
 #include <switch.h>
@@ -78,7 +77,7 @@ size_t toString(char* p, size_t size, size_t n, void* user) {
 thread_local CURL* t_curl = nullptr; // each worker's: its connections stay open
 
 // GET, the body in `out`; the HTTP status (0: no answer).
-// quiet: a URL with a login in it (ScreenScraper) is never written to net.log.
+// quiet: a URL with a login in it is never written to net.log.
 long get(const std::string& url, std::string& out, const std::vector<std::string>& headers = {}, bool quiet = false) {
     out.clear();
     if (g_safeStart) return 0;
@@ -1178,147 +1177,6 @@ unsigned char* decodePicture(const unsigned char* data, int size, int& w, int& h
         cv.notify_one();
     }
     return px;
-}
-
-// ---- ScreenScraper (the Shelf's spines; ScreenScraper.hpp has the rest)
-namespace {
-const char* const kScreenScraper[] = {"https://api.screenscraper.fr/api2/", "https://www.screenscraper.fr/api2/"};
-
-// One request at a time (a free account gets one thread), and a rest after a
-// refusal: a bad login stops until it's changed, today's quota or a closed API
-// for an hour, a busy one for a minute, no answer three times for a minute.
-std::mutex g_ssMutex;
-screenscraper::Login g_ssRefused; // (the login ScreenScraper refused)
-std::uint64_t g_ssRestUntil = 0;
-int g_ssNoAnswer = 0;
-
-std::uint64_t ssNowMs() { return armTicksToNs(armGetSystemTick()) / 1000000ULL; }
-
-// GET from ScreenScraper (the API's address, else its other one); the status.
-long ssGet(const std::string& pathAndQuery, std::string& body) {
-    long status = 0;
-    for (const char* base : kScreenScraper) {
-        status = get(std::string(base) + pathAndQuery, body, {}, true);
-        if (status != 0) break;
-    }
-    return status;
-}
-} // namespace
-
-screenscraper::Login screenScraperLogin() {
-    screenscraper::Login l;
-    try {
-        std::ifstream in(kSettings);
-        const auto j = nlohmann::json::parse(in);
-        const auto ss = j.value("screenScraper", nlohmann::json::object());
-        if (ss.is_object()) {
-            l.user = ss.value("user", std::string());
-            l.password = ss.value("password", std::string());
-            l.devId = ss.value("devId", std::string());
-            l.devPassword = ss.value("devPassword", std::string());
-        }
-    } catch (...) {
-    }
-    return l;
-}
-
-void setScreenScraperLogin(const screenscraper::Login& l) {
-    nlohmann::json j = nlohmann::json::object();
-    try {
-        std::ifstream in(kSettings);
-        if (in) j = nlohmann::json::parse(in);
-    } catch (...) {
-    }
-    if (!j.is_object()) j = nlohmann::json::object();
-    j["screenScraper"] = {{"user", l.user}, {"password", l.password}, {"devId", l.devId}, {"devPassword", l.devPassword}};
-    writeLater(kSettings, j.dump(2));
-}
-
-std::string screenScraperSpine(const Game& game, const screenscraper::Login& login, bool& wrap, bool& none) {
-    wrap = none = false;
-    if (!login.ready() || game.name.empty()) return {};
-    // None last time: asked again after a week (ScreenScraper grows).
-    const std::string marker = shownPath(game.id, "snone");
-    {
-        std::error_code ec;
-        const auto at = std::filesystem::last_write_time(marker, ec);
-        if (!ec && std::filesystem::file_time_type::clock::now() - at < std::chrono::hours(24 * 7)) {
-            none = true;
-            return {};
-        }
-    }
-    std::lock_guard<std::mutex> lk(g_ssMutex);
-    if (login == g_ssRefused || ssNowMs() < g_ssRestUntil) return {};
-    auto rest = [](std::uint64_t ms) { g_ssRestUntil = ssNowMs() + ms; };
-    auto refused = [&](screenscraper::Answer a) {
-        using A = screenscraper::Answer;
-        if (a == A::BadLogin) g_ssRefused = login;
-        else if (a == A::Quota || a == A::Closed) rest(3600000);
-        else if (a == A::Busy) rest(60000);
-        else if (a == A::NoAnswer && ++g_ssNoAnswer >= 3) {
-            g_ssNoAnswer = 0;
-            rest(60000);
-        }
-    };
-    std::string body;
-    long status = ssGet("jeuRecherche.php?" + screenscraper::authQuery(login) + "&systemeid=" + std::to_string(screenscraper::kSwitch)
-                            + "&recherche=" + screenscraper::encode(game.name),
-                        body);
-    screenscraper::Answer answer = screenscraper::classify(status, body);
-    screenscraper::Spine spine;
-    if (answer == screenscraper::Answer::Ok) {
-        g_ssNoAnswer = 0;
-        try {
-            spine = screenscraper::pickSpine(nlohmann::json::parse(body), nameKey(game.name), nameKey);
-        } catch (...) {
-            return {}; // (half an answer: asked again later)
-        }
-    } else if (answer != screenscraper::Answer::NotFound) {
-        refused(answer);
-        return {};
-    }
-    if (spine.url.empty()) { // it has none: not asked again for a week
-        std::error_code ec;
-        std::filesystem::create_directories(std::filesystem::path(marker).parent_path(), ec);
-        std::ofstream(marker, std::ios::trunc) << "none";
-        none = true;
-        return {};
-    }
-    status = get(screenscraper::sized(spine.url, 720), body, {}, true);
-    answer = screenscraper::classify(status, body);
-    if (answer != screenscraper::Answer::Ok || !isPicture(body) || !opensHere(body)) {
-        if (answer != screenscraper::Answer::Ok) refused(answer);
-        return {};
-    }
-    wrap = spine.wrap;
-    return body;
-}
-
-std::string screenScraperCheck(const screenscraper::Login& login) {
-    if (login.devId.empty() || login.devPassword.empty()) return "Add the developer ID and password first.";
-    if (login.user.empty() || login.password.empty()) return "Add your ScreenScraper user name and password first.";
-    std::string body;
-    std::lock_guard<std::mutex> lk(g_ssMutex);
-    const long status = ssGet("ssuserInfos.php?" + screenscraper::authQuery(login), body);
-    switch (screenscraper::classify(status, body)) {
-    case screenscraper::Answer::Ok:
-        try {
-            const auto j = nlohmann::json::parse(body);
-            if (j.contains("response") && j["response"].contains("ssuser")) {
-                g_ssRefused = {};
-                g_ssRestUntil = 0;
-                return {};
-            }
-        } catch (...) {
-        }
-        return "ScreenScraper didn't take this login. Check the user name and password.";
-    case screenscraper::Answer::BadLogin: return "ScreenScraper refused this login. Check the developer ID and password, and yours.";
-    case screenscraper::Answer::Quota: return "Today's ScreenScraper requests are used up. They come back tomorrow.";
-    case screenscraper::Answer::Closed: return "ScreenScraper is closed for now. Try again later.";
-    case screenscraper::Answer::Busy: return "ScreenScraper is busy. Try again in a minute.";
-    case screenscraper::Answer::NoAnswer: return "ScreenScraper didn't answer. Check the internet connection and try again.";
-    default: return "ScreenScraper didn't take this login (" + std::to_string(status) + ").";
-    }
 }
 
 long steamGridDbCheck(const std::string& key) {

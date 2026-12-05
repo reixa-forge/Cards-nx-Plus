@@ -70,7 +70,7 @@ struct Settings {
     int shelfSpine = 1;       // Settings > Shelf: the spines 0 thin, 1 medium, 2 wide
     bool shelfPlank = true;   // the plank they stand on
     bool shelfIcons = true;   // each spine's icon at its foot
-    bool shelfReal = true;    // real spines from ScreenScraper (with a login in Settings > Shelf)
+    bool shelfReal = true;    // real spines from GameTDB's case scans (Settings > Shelf)
     bool listRight = false;   // Settings > List: the rows down the right (the picture on the left)
     bool listPlayed = true;   // when each was last played, on its row
     int spacesShown = 1;      // Settings > Spaces: pages side by side 0 three, 1 four, 2 five

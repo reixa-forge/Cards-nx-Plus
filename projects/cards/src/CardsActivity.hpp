@@ -3,7 +3,6 @@
 #include "GameMusic.hpp"
 #include "HomeLayout.hpp"
 #include "Library.hpp"
-#include "ScreenScraper.hpp"
 #include "VideoPlayer.hpp"
 #include "Mtp.hpp"
 #include "PlusMenu.hpp"
@@ -122,7 +121,7 @@ private:
                kTopCount };
     // kLaunch: the art at full size, for the launch; kStock: the console's own icon (the grid);
     // kTile: the background picture at a card's size (Channels' tiles: a whole page of them);
-    // kSpine: the Shelf's case spine (ScreenScraper, with a login).
+    // kSpine: the Shelf's case spine (GameTDB's case scan).
     enum What { kCard, kBackground, kIcon, kLaunch, kStock, kTile, kSpine };
     struct Art {
         std::unique_ptr<nxui::Texture> card, bg, icon;
@@ -1484,9 +1483,7 @@ private:
     std::atomic<bool> m_deepIdleNow{false}; // the deep idle tier (read by the workers)
     std::atomic<bool> m_wantPlayers{true};  // Nextendo's counts are shown (Settings > players)
     std::string m_key;        // SteamGridDB
-    screenscraper::Login m_ssLogin;           // ScreenScraper (Settings > Shelf): the Shelf's spines
-    std::future<std::string> m_ssCheckJob;    // Settings > Shelf > Check login
-    bool realSpines() const { return m_settings.shelfReal; } // (GameTDB needs no login; ScreenScraper only with one)
+    bool realSpines() const { return m_settings.shelfReal; } // (GameTDB's case scans: no login)
     std::atomic<bool> m_netUp{false};    // worker 0 starts the network
     std::atomic<bool> m_netReady{false}; // ...the other workers wait for that first
     int m_startStage = 0;                // what the first frame doesn't need starts after it

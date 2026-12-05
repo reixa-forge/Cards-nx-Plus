@@ -986,7 +986,6 @@ bool CardsActivity::onCreate() {
 
     m_unread = notifications::unreadCount();
     m_key = steamGridDbKey();
-    m_ssLogin = screenScraperLogin();
     loadWallpaper();
     startStep("wallpaper asked for");
 
@@ -1238,7 +1237,6 @@ void CardsActivity::onDestroy() {
     stopPairing();
     if (m_friendCodeJob.valid()) m_friendCodeJob.wait();
     if (m_keyCheckJob.valid()) m_keyCheckJob.wait();
-    if (m_ssCheckJob.valid()) m_ssCheckJob.wait();
     if (m_reportJob.valid()) m_reportJob.wait();
     if (m_newsJob.valid()) m_newsJob.wait();
     if (m_updateJob.valid()) m_updateJob.wait();
@@ -1650,7 +1648,6 @@ void CardsActivity::worker(int index) {
 
         Job job;
         std::string key;
-        screenscraper::Login ssLogin;
         bool haveJob = false;
         {
             std::unique_lock<std::mutex> lk(m_mu);
@@ -1687,7 +1684,6 @@ void CardsActivity::worker(int index) {
                 from.pop_front();
                 haveJob = true;
                 key = m_key; // (Settings > Pictures can change it: copied under the lock)
-                ssLogin = m_ssLogin; // (Settings > Shelf: the same)
             }
         }
         // Nextendo's players every 3 minutes, when they're shown and awake, even
@@ -1816,7 +1812,7 @@ void CardsActivity::worker(int index) {
                 if (!std::filesystem::exists(thumbPath(job.game.id), ec))
                     writeShown(thumbPath(job.game.id), done.small, done.sw, done.sh, done.kind);
             }
-        } else if (job.what == kSpine) { // the Shelf's real spine: GameTDB's case scan (no key), else ScreenScraper's
+        } else if (job.what == kSpine) { // the Shelf's real spine: GameTDB's case scan, its middle strip
             done.kind = ArtKind::Box;
             bool none = !job.game.action.empty() || job.game.homebrew; // (a game's only: no page entry's or app's)
             std::string got;
@@ -1824,13 +1820,7 @@ void CardsActivity::worker(int index) {
                 bool missing = false;
                 got = gametdbFull(look, missing);
                 wrap = !got.empty();
-                if (got.empty() && ssLogin.ready()) {
-                    bool ssNone = false;
-                    got = screenScraperSpine(look, ssLogin, wrap, ssNone);
-                    none = missing && ssNone;
-                } else if (got.empty()) {
-                    none = missing;
-                }
+                none = got.empty() && missing;
             }
             done.none = none;
             data.assign(got.begin(), got.end());
@@ -1877,7 +1867,7 @@ void CardsActivity::worker(int index) {
             if (px) {
                 if (wrap) { // a wrap: only its spine, the middle strip
                     int x = 0, sw = w;
-                    screenscraper::wrapSpine(w, h, x, sw);
+                    wrapSpine(w, h, x, sw);
                     done.rgba.resize(static_cast<size_t>(sw) * h * 4);
                     for (int y = 0; y < h; ++y)
                         std::memcpy(done.rgba.data() + static_cast<size_t>(y) * sw * 4, px + (static_cast<size_t>(y) * w + x) * 4,
@@ -2095,7 +2085,7 @@ void CardsActivity::wantArt() {
             add(s + d, kStock);
             add(s - d, kStock);
         }
-    if (shelfOn() && realSpines()) // the Shelf's real spines (ScreenScraper): the ones on screen
+    if (shelfOn() && realSpines()) // the Shelf's real spines (GameTDB): the ones on screen
         for (int d = 0; d <= 14; ++d) {
             add(s + d, kSpine);
             add(s - d, kSpine);
@@ -2288,7 +2278,7 @@ void CardsActivity::takeArt() {
                 continue;
             }
         }
-        if (d.rgba.empty() && d.none) continue; // there's none (a spine ScreenScraper hasn't): not asked again
+        if (d.rgba.empty() && d.none) continue; // there's none (a spine GameTDB hasn't): not asked again
         if (d.rgba.empty()) { // nothing came (the network not up yet?): asked again in a while
             if (asked) *asked = false;
             it->second.retryAt = m_time + (d.id == selected ? 1.f : m_time < 10.f ? 2.f : 15.f);
@@ -9833,49 +9823,13 @@ void CardsActivity::buildSettings() {
         [this, save]() { m_settings.shelfPlank = !m_settings.shelfPlank; save(); }, "The shelf the games stand on"));
     shelfTab.rows.push_back(toggle("Icons on the spines", [this]() { return m_settings.shelfIcons; },
         [this, save]() { m_settings.shelfIcons = !m_settings.shelfIcons; save(); }, "Each game's icon at the foot of its spine"));
-    // Real spines: ScreenScraper's scans of each case's side, with your login (kept on the SD card only).
+    // Real spines: GameTDB's scans of each case (no account or key).
     shelfTab.rows.push_back(toggle("Real spines", [this]() { return m_settings.shelfReal; },
         [this, save]() {
             m_settings.shelfReal = !m_settings.shelfReal;
             save();
             if (realSpines()) wantArt();
-        }, "Each case's real spine, from GameTDB's case scans (nothing to sign up for); ScreenScraper too with the login below. None found: cut from its cover"));
-    auto ssField = [this](const char* label, const char* guide, std::string screenscraper::Login::*field, bool secret) {
-        MenuItem item = action(label, [this, label, guide, field]() {
-            askText(label, guide, m_ssLogin.*field, 64, [this, field](const std::string& text) {
-                std::string v;
-                for (char c : text)
-                    if (!std::isspace(static_cast<unsigned char>(c))) v += c;
-                {
-                    std::lock_guard<std::mutex> lk(m_mu); // the workers copy it with each picture
-                    m_ssLogin.*field = v;
-                }
-                setScreenScraperLogin(m_ssLogin);
-            });
-        });
-        item.value = [this, field, secret]() {
-            const std::string& v = m_ssLogin.*field;
-            return v.empty() ? std::string("None") : secret ? std::string("Set") : v;
-        };
-        return item;
-    };
-    shelfTab.rows.push_back(ssField("ScreenScraper user", "Your user name at screenscraper.fr", &screenscraper::Login::user, false));
-    shelfTab.rows.back().detail = "Optional: ScreenScraper for spines GameTDB doesn't have. Kept on this SD card only";
-    shelfTab.rows.push_back(ssField("ScreenScraper password", "Your password at screenscraper.fr", &screenscraper::Login::password, true));
-    shelfTab.rows.push_back(ssField("Developer ID", "ScreenScraper's developer ID (asked for on its forum)", &screenscraper::Login::devId, false));
-    shelfTab.rows.back().detail = "ScreenScraper gives apps a developer login on request (its forum). Kept on this SD card only";
-    shelfTab.rows.push_back(ssField("Developer password", "ScreenScraper's developer password", &screenscraper::Login::devPassword, true));
-    shelfTab.rows.push_back(action("Check login", [this]() {
-        if (m_ssCheckJob.valid()) return;
-        say("Checking the login with ScreenScraper...");
-        const screenscraper::Login login = m_ssLogin;
-        m_ssCheckJob = std::async(std::launch::async, [login]() {
-            offScreenCore();
-            std::string said = screenScraperCheck(login);
-            threadDone();
-            return said;
-        });
-    }));
+        }, "Each case's real spine, from GameTDB's case scans (nothing to sign up for). None found: cut from its cover"));
     m_sheet.push_back(std::move(shelfTab));
 
     Section listTab{"List", "menu", {}};
@@ -12750,15 +12704,6 @@ void CardsActivity::onUpdate(float dt) {
         say(status == 200   ? "Sent. Thank you! The HomeNX team sees it in #log-reports."
             : status == 429 ? "One report a minute: try again in a moment."
                             : "It couldn't be sent. It's on the SD card: HomeNX-bug-report.zip");
-    }
-    if (m_ssCheckJob.valid() && m_ssCheckJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        const std::string said = m_ssCheckJob.get();
-        if (said.empty()) {
-            say("ScreenScraper took the login: real spines load on the Shelf now.");
-            requeueArt(); // (the spines not asked for until now)
-        } else {
-            say(said);
-        }
     }
     if (m_keyCheckJob.valid() && m_keyCheckJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const long status = m_keyCheckJob.get();
@@ -17604,7 +17549,7 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             ArtKind kind = ArtKind::Icon;
             gamePicture(g, true, &kind);
             const float spine = 1.f - t;
-            // Its real spine (ScreenScraper, Settings > Shelf), turning into the cover as it opens.
+            // Its real spine (GameTDB's case scan, Settings > Shelf), turning into the cover as it opens.
             const auto art = m_art.find(g.id);
             const nxui::Texture* real = art != m_art.end() && art->second.spine && art->second.spine->valid() ? art->second.spine.get() : nullptr;
             if (real && realSpines()) {

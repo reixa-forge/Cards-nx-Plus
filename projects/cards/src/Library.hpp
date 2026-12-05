@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -7,8 +8,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-namespace screenscraper { struct Login; } // (ScreenScraper.hpp)
 
 namespace cards {
 
@@ -173,17 +172,14 @@ std::string albumPictureFile(const AlbumShot& shot);                         // 
 bool deleteAlbumShot(const AlbumShot& shot);
 // The HTTP status SteamGridDB answers this key with (200: it works; 401: refused; 0: no answer).
 long steamGridDbCheck(const std::string& key);
-// ScreenScraper (Settings > Shelf): its login, kept in home.json beside the SteamGridDB key.
-screenscraper::Login screenScraperLogin();
-void setScreenScraperLogin(const screenscraper::Login& login);
-// The game's case spine from ScreenScraper (its picture's bytes; empty: none now).
-// wrap: the whole case's wrap came instead (its middle strip is the spine). none:
-// ScreenScraper has none for it (asked again in a week), not a failure to ask.
-std::string screenScraperSpine(const Game& game, const screenscraper::Login& login, bool& wrap, bool& none);
 // GameTDB's whole case scan (no key): its middle strip is the spine. missing: GameTDB has none.
 std::string gametdbFull(const Game& game, bool& missing);
-// Settings > Shelf > Check login: what ScreenScraper said ("" when it took it).
-std::string screenScraperCheck(const screenscraper::Login& login);
+// A case scan's spine: the middle strip, as wide as a Switch case's spine is to its
+// height (11 mm of 170). x and w in pixels of a scan `w` x `h`.
+inline void wrapSpine(int w, int h, int& x, int& sw) {
+    sw = std::max(1, std::min(w, static_cast<int>(static_cast<float>(h) * 11.f / 170.f + 0.5f)));
+    x = (w - sw) / 2;
+}
 // The logs, the newest crash reports and `info` in one .zip on the SD card, for a GitHub issue.
 // No settings files (they hold sign-ins and keys). Its path, or "" if it couldn't be written.
 std::string makeBugReport(const std::string& info);
@@ -278,7 +274,6 @@ std::vector<std::uint8_t> scaledDown(const std::uint8_t* rgba, int& w, int& h, i
 bool removedNotice(const std::uint8_t* rgba, int w, int h);
 void forgetPicture(std::uint64_t id, bool background); // that one comes again
 bool keptBack(std::uint64_t id, const char* ext);      // the one put aside by forgetArt, back in the cache
-
 
 // One game Nextendo plays online. Several title ids can be one game (Scarlet and
 // Violet share a count); `players` is that game's count, not a sum of its ids.
