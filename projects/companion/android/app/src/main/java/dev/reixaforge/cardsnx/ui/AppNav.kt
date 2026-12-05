@@ -1,0 +1,450 @@
+package dev.reixaforge.cardsnx.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import dev.reixaforge.cardsnx.connection.LinkState
+import dev.reixaforge.cardsnx.data.Tab
+import dev.reixaforge.cardsnx.ui.components.IconSource
+import dev.reixaforge.cardsnx.ui.components.LocalIconSource
+import dev.reixaforge.cardsnx.ui.components.PILL_MAX_LINES
+import dev.reixaforge.cardsnx.ui.components.PillChrome
+import dev.reixaforge.cardsnx.ui.components.StatusPill
+import dev.reixaforge.cardsnx.ui.components.pillText
+import dev.reixaforge.cardsnx.ui.components.pillTextStyle
+import dev.reixaforge.cardsnx.ui.components.rememberHaptics
+import dev.reixaforge.cardsnx.ui.album.AlbumRoute
+import dev.reixaforge.cardsnx.ui.album.LocalPhotoTransition
+import dev.reixaforge.cardsnx.ui.album.PhotoViewer
+import dev.reixaforge.cardsnx.ui.awards.AwardsRoute
+import dev.reixaforge.cardsnx.ui.files.FilesScreen
+import dev.reixaforge.cardsnx.ui.home.HomeRoute
+import dev.reixaforge.cardsnx.ui.me.MeRoute
+import dev.reixaforge.cardsnx.ui.remote.RemoteRoute
+import dev.reixaforge.cardsnx.ui.settings.SettingsRoute
+import dev.reixaforge.cardsnx.ui.watch.WatchScreen
+import dev.reixaforge.cardsnx.pairing.PairedSwitch
+import dev.reixaforge.cardsnx.ui.pairing.PairingScreen
+import dev.reixaforge.cardsnx.ui.pairing.rememberCanScan
+import dev.reixaforge.cardsnx.ui.theme.Cards
+import dev.reixaforge.cardsnx.ui.theme.CardsTheme
+import kotlinx.coroutines.launch
+
+/** The bottom bar's tabs: route, label and icons (outlined, filled when selected). */
+private class TabSpec(val tab: Tab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    val route: String get() = tab.name.lowercase()
+}
+
+private val Tabs = listOf(
+    TabSpec(Tab.Home, "Home", Icons.Outlined.Home, Icons.Rounded.Home),
+    TabSpec(Tab.Album, "Album", Icons.Outlined.PhotoLibrary, Icons.Rounded.PhotoLibrary),
+    TabSpec(Tab.Remote, "Remote", Icons.Outlined.SportsEsports, Icons.Rounded.SportsEsports),
+    TabSpec(Tab.Me, "Me", Icons.Outlined.Person, Icons.Rounded.Person),
+    TabSpec(Tab.Awards, "Awards", Icons.Outlined.EmojiEvents, Icons.Rounded.EmojiEvents),
+    TabSpec(Tab.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+)
+
+/** The test tag of a tab's badge in the bottom bar. */
+internal fun tabBadgeTag(tab: Tab) = "tabBadge-" + tab.name.lowercase()
+
+/** The bottom bar's height above the system navigation bar. */
+private val BarHeight = 80.dp
+
+/** The whole app: nothing while the pairing is read, Pairing when there is none, else the tabs. */
+@Composable
+fun CardsApp(vm: AppViewModel) {
+    val pair by vm.pairState.collectAsStateWithLifecycle()
+    CardsTheme {
+        Box(Modifier.fillMaxSize().background(Cards.Night)) {
+            AnimatedContent(
+                targetState = when (pair) {
+                    PairState.Loading -> 0
+                    PairState.None -> 1
+                    is PairState.Paired -> 2
+                },
+                transitionSpec = {
+                    (fadeIn(tween(320, delayMillis = 80)) + scaleIn(tween(320), initialScale = 0.97f)) togetherWith
+                        (fadeOut(tween(160)) + scaleOut(tween(200), targetScale = 1.03f))
+                },
+                label = "pairing",
+            ) { screen ->
+                when (screen) {
+                    0 -> Box(Modifier.fillMaxSize())
+                    1 -> PairingScreen(onPaired = vm::pair)
+                    else -> AppShell(vm)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun AppShell(vm: AppViewModel) {
+    val pair by vm.pairState.collectAsStateWithLifecycle()
+    val link by vm.link.collectAsStateWithLifecycle()
+    val paired = (pair as? PairState.Paired)?.switch
+    val nav = rememberNavController()
+    val haptics = rememberHaptics()
+    val snackbar = remember { SnackbarHostState() }
+    val coroutines = rememberCoroutineScope()
+    var barHidden by remember { mutableStateOf(false) }
+    var repairing by rememberSaveable { mutableStateOf(false) }
+    // The photo open in the viewer (over the whole app), by key.
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    // The Switch's screen, full screen over the app.
+    var watching by rememberSaveable { mutableStateOf(false) }
+    // The Switch's SD card (Settings > Files), over the app.
+    var browsing by rememberSaveable { mutableStateOf(false) }
+    val newPhotos by vm.repository.newPhotos.collectAsStateWithLifecycle()
+
+    val toast: (String) -> Unit = { text ->
+        coroutines.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(text)
+        }
+    }
+    LaunchedEffect(vm) { vm.repository.notices.collect { toast(it) } }
+    LaunchedEffect(vm) { vm.updates?.errors?.collect { toast(it) } }
+    LaunchedEffect(vm) { vm.files?.notices?.collect { toast(it) } }
+
+    val entry by nav.currentBackStackEntryAsState()
+    val current = Tabs.firstOrNull { spec -> entry?.destination?.hierarchy?.any { it.route == spec.route } == true } ?: Tabs[0]
+    LaunchedEffect(current.tab) { vm.refresh(current.tab) }
+
+    val iconSource = remember(paired, link, vm.icons) {
+        paired?.let { IconSource(vm.icons, (link as? LinkState.Online)?.ip ?: it.ip, it.key) }
+    }
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val contentPadding = PaddingValues(bottom = BarHeight + navInset)
+
+    // One shared-transition scope over the tabs and the photo viewer, so a photo flies between them.
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalIconSource provides iconSource, LocalPhotoTransition provides this) {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Header(
+                    title = current.label,
+                    link = link,
+                    onRepair = {
+                        haptics.tick()
+                        repairing = true
+                    },
+                )
+                NavHost(
+                    navController = nav,
+                    startDestination = Tabs[0].route,
+                    modifier = Modifier.weight(1f),
+                    enterTransition = { fadeIn(tween(220, delayMillis = 70)) + scaleIn(tween(260), initialScale = 0.98f) },
+                    exitTransition = { fadeOut(tween(90)) },
+                    popEnterTransition = { fadeIn(tween(220, delayMillis = 70)) + scaleIn(tween(260), initialScale = 0.98f) },
+                    popExitTransition = { fadeOut(tween(120)) + scaleOut(tween(200), targetScale = 0.98f) },
+                ) {
+                    composable(Tab.Home.name.lowercase()) {
+                        HomeRoute(
+                            repository = vm.repository,
+                            link = vm.connectionLink,
+                            contentPadding = contentPadding,
+                            onToast = toast,
+                            onSheet = { barHidden = it },
+                            onWatch = { watching = true },
+                        )
+                    }
+                    composable(Tab.Album.name.lowercase()) {
+                        AlbumRoute(
+                            repository = vm.repository,
+                            link = vm.connectionLink,
+                            contentPadding = contentPadding,
+                            viewing = viewing,
+                            onOpen = { viewing = it.key },
+                            onToast = toast,
+                        )
+                    }
+                    composable(Tab.Me.name.lowercase()) {
+                        MeRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding, onToast = toast)
+                    }
+                    composable(Tab.Awards.name.lowercase()) {
+                        AwardsRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
+                    }
+                    composable(Tab.Remote.name.lowercase()) {
+                        RemoteRoute(repository = vm.repository, link = vm.connectionLink, contentPadding = contentPadding)
+                    }
+                    composable(Tab.Settings.name.lowercase()) {
+                        SettingsRoute(
+                            repository = vm.repository,
+                            link = vm.connectionLink,
+                            onRepair = { repairing = true },
+                            onForget = vm::forget,
+                            contentPadding = contentPadding,
+                            updates = vm.updates,
+                            onFiles = vm.files?.let { { browsing = true } },
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !barHidden && viewing == null,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
+            ) {
+                BottomBar(current.tab, badges = mapOf(Tab.Album to newPhotos)) { tab ->
+                    val spec = Tabs.first { it.tab == tab }
+                    if (spec != current) haptics.tick()
+                    nav.navigate(spec.route) {
+                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            }
+
+            val files = vm.files
+            if (browsing && files != null) {
+                FilesScreen(files, onClose = { browsing = false })
+            }
+
+            PhotoViewer(
+                album = vm.repository.album,
+                work = vm.repository.appScope,
+                viewing = viewing,
+                onPage = { key -> if (viewing != null) viewing = key },
+                onClose = { viewing = null },
+                onToast = toast,
+            )
+
+            SnackbarHost(
+                snackbar,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = BarHeight + navInset + 8.dp, start = 16.dp, end = 16.dp),
+            ) { data ->
+                Snackbar(data, shape = RoundedCornerShape(14.dp), containerColor = Cards.Panel2, contentColor = Cards.Ink)
+            }
+
+            if (watching) {
+                WatchScreen(vm.connectionLink, onClose = { watching = false })
+            }
+
+            RepairOverlay(
+                open = repairing,
+                link = link,
+                onClose = { repairing = false },
+                onPaired = vm::pair,
+            )
+        }
+    }
+    }
+}
+
+/**
+ * Pairing again, over the tabs. It closes itself once the link is [LinkState.Online]: the flag is
+ * saved across process death, and coming back to a working link must not show the pairing screen.
+ */
+@Composable
+internal fun RepairOverlay(
+    open: Boolean,
+    link: LinkState,
+    onClose: () -> Unit,
+    onPaired: (PairedSwitch) -> Unit,
+    canScan: Boolean = rememberCanScan(),
+) {
+    val online = link is LinkState.Online
+    LaunchedEffect(open, online) { if (open && online) onClose() }
+    AnimatedVisibility(
+        visible = open,
+        enter = slideInVertically(tween(320)) { it / 6 } + fadeIn(tween(240)),
+        exit = slideOutVertically(tween(240)) { it / 6 } + fadeOut(tween(200)),
+    ) {
+        BackHandler { onClose() }
+        PairingScreen(
+            onPaired = {
+                onClose()
+                onPaired(it)
+            },
+            canScan = canScan,
+            onClose = onClose,
+        )
+    }
+}
+
+/** The header's side padding. */
+private val HeaderStart = 20.dp
+private val HeaderEnd = 18.dp
+
+/**
+ * Title and status pill. They share a row (the pill takes at most about half the space inside the
+ * padding) when the header is at least [HeaderRowMin] wide, measured outside its side padding, so
+ * every phone of 360 dp and up gets one row, and the pill's text fits that half in two lines.
+ * Otherwise (a narrower screen, or a long text such as the WrongKey one) the pill sits under the
+ * title, so its text is never cut off and the title keeps its room.
+ */
+@Composable
+internal fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
+        val pillMax = (maxWidth - HeaderStart - HeaderEnd) * 0.55f
+        val measurer = rememberTextMeasurer()
+        val style = pillTextStyle()
+        val text = pillText(link)
+        val textMaxPx = with(LocalDensity.current) { (pillMax - PillChrome).roundToPx() }.coerceAtLeast(0)
+        val fitsBeside = remember(text, style, textMaxPx) {
+            !measurer.measure(
+                text,
+                style,
+                maxLines = PILL_MAX_LINES,
+                constraints = Constraints(maxWidth = textMaxPx),
+            ).hasVisualOverflow
+        }
+        val stacked = maxWidth < HeaderRowMin || !fitsBeside
+        val pill: @Composable (Modifier) -> Unit = { modifier ->
+            StatusPill(link, modifier, onClick = if (link == LinkState.WrongKey) onRepair else null)
+        }
+        val padded = Modifier.fillMaxWidth().padding(start = HeaderStart, end = HeaderEnd, top = 6.dp, bottom = 6.dp)
+        if (stacked) {
+            Column(padded, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HeaderTitle(title, Modifier.fillMaxWidth())
+                pill(Modifier)
+            }
+        } else {
+            Row(
+                padded.heightIn(min = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HeaderTitle(title, Modifier.weight(1f))
+                pill(Modifier.widthIn(max = pillMax))
+            }
+        }
+    }
+}
+
+/** The narrowest header (side padding included) that puts the title and the pill in one row. */
+internal val HeaderRowMin = 342.dp
+
+@Composable
+private fun HeaderTitle(title: String, modifier: Modifier) {
+    AnimatedContent(
+        targetState = title,
+        modifier = modifier,
+        transitionSpec = {
+            (fadeIn(tween(200, delayMillis = 60)) + slideInVertically(tween(240)) { it / 3 }) togetherWith fadeOut(tween(100))
+        },
+        label = "title",
+    ) { Text(it, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+@Composable
+internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelect: (Tab) -> Unit) {
+    NavigationBar(
+        containerColor = Color(0xF00A0E22),
+        tonalElevation = 0.dp,
+    ) {
+        for (spec in Tabs) {
+            val selected = spec.tab == current
+            val count = badges[spec.tab] ?: 0
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelect(spec.tab) },
+                icon = {
+                    // The page's red count on Album: new photos since it was last open.
+                    BadgedBox(
+                        badge = {
+                            if (count > 0) {
+                                Badge(
+                                    containerColor = Cards.Red,
+                                    contentColor = Cards.OnRed,
+                                    modifier = Modifier.testTag(tabBadgeTag(spec.tab)),
+                                ) { Text(if (count > 99) "99+" else count.toString()) }
+                            }
+                        },
+                    ) { Icon(if (selected) spec.selectedIcon else spec.icon, contentDescription = null) }
+                },
+                label = { Text(spec.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                alwaysShowLabel = true,
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Cards.Teal,
+                    selectedTextColor = Cards.Teal,
+                    indicatorColor = Cards.Teal.copy(alpha = 0.14f),
+                    unselectedIconColor = Cards.Muted,
+                    unselectedTextColor = Cards.Muted,
+                ),
+            )
+        }
+    }
+}

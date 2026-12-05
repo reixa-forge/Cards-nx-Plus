@@ -26,6 +26,13 @@ struct CustomPage {
     bool genre = false;
 };
 
+// A folder in the grid view: some of a page's cards together (their ids, 16 hex digits).
+struct GridFolder {
+    std::string name;
+    int page = 0;
+    std::vector<std::string> titles;
+};
+
 // Writes `data` to `path` on CardsNX's writer thread (Library.cpp): the
 // screen's thread never waits on the SD card, which an install or the
 // pictures can keep busy for seconds. The newest data for a path wins.
@@ -39,6 +46,8 @@ struct Settings {
     static constexpr int kMaxCustomPages = 20; // (8 before the genre pages: every genre gets one)
     static constexpr int kMaxPages = kBuiltinPages + kMaxCustomPages;
     std::vector<CustomPage> customPages;
+    std::vector<GridFolder> folders; // the grid view's folders
+    int gridCard = 0; // a card that opens the grid view: 0 none, 1 at the front, 2 at the back
     bool notificationCards = true;
     bool lockGameBanner = true; // the playing game's background behind the lock screen's clock
     bool lockGameTitle = true;  // its title picture (or name) on the lock screen
@@ -46,6 +55,7 @@ struct Settings {
     int musicVolume = 60;     // 0..100
     bool shuffle = false;
     bool repeat = false;      // the same song again
+    bool musicInGames = true; // YouTube Music keeps playing when a game starts (Settings > Sound)
     bool sounds = true;
     int soundVolume = 80;     // 0..100
     bool players = true;      // Nextendo's green dots
@@ -70,6 +80,8 @@ struct Settings {
     bool boxArt = true;       // box covers on cards (off: the eShop banner)
     int accent = 0;           // the focus colour (see kAccents)
     int glass = 1;            // 0 clear, 1 frosted, 2 dark
+    int layout = 0;           // 0 the row, 1 Halo: the chosen game in the middle (Settings > Look > Layout)
+    int style = 0;            // 0 the glass look, 1 Material 3, 2 Soft, 3 Snow (Settings > Look > Style)
     int gameCardDisplay = 0;
     int gameCardIcons = 0;
     bool showInsertedGameCardIcon() const { return gameCardIcons >= 1; }
@@ -95,7 +107,8 @@ struct Settings {
     std::map<std::string, std::string> hiddenCards; // cards hidden with + (their ids and names): still installed
     int sheetBack = -1, sheetBackRow = 0; // Settings' tab and row while one of Nintendo's screens is open (HOME only)
     std::vector<int> hiddenPages; // pages not shown (ZL / ZR skip them; one always stays)
-    bool spotify = false;       // the music player shows Spotify, not HOME music (HOME only)
+    bool spotify = false;       // the music player shows Spotify through Switify (homenx; HOME only)
+    bool switube = false;       // SD background player instead of HOME music (legacy settings key)
     long long picturesAt = 0;   // when every game's pictures were last made sure of (seconds)
     long long achSeenAt = 0;    // the newest achievement HOME has said (seconds; 0: none said yet)
     bool introDone = false;     // the first-time intro was shown
@@ -219,6 +232,7 @@ struct Settings {
             musicVolume = j.value("musicVolume", musicVolume);
             shuffle = j.value("shuffle", shuffle);
             repeat = j.value("repeat", repeat);
+            musicInGames = j.value("musicInGames", musicInGames);
             sounds = j.value("sounds", sounds);
             soundVolume = j.value("soundVolume", soundVolume);
             players = j.value("players", players);
@@ -257,6 +271,19 @@ struct Settings {
                     customPages.push_back(std::move(custom));
                     if (customPages.size() == kMaxCustomPages) break;
                 }
+            gridCard = j.value("gridCard", gridCard);
+            folders.clear();
+            if (j.contains("folders") && j["folders"].is_array())
+                for (const auto& f : j["folders"]) {
+                    if (!f.is_object() || !f.contains("name") || !f["name"].is_string()) continue;
+                    GridFolder folder;
+                    folder.name = f["name"].get<std::string>();
+                    folder.page = f.value("page", 0);
+                    if (f.contains("titles") && f["titles"].is_array())
+                        for (const auto& id : f["titles"])
+                            if (id.is_string()) folder.titles.push_back(id.get<std::string>());
+                    if (!folder.name.empty() && folders.size() < 64) folders.push_back(std::move(folder));
+                }
             notificationCards = j.value("notificationCards", notificationCards);
             lastPage = j.value("lastPage", lastPage);
             lockGameBanner = j.value("lockGameBanner", lockGameBanner);
@@ -266,6 +293,8 @@ struct Settings {
             boxArt = j.value("boxArt", boxArt);
             accent = j.value("accent", accent);
             glass = j.value("glass", glass);
+            style = std::clamp(j.value("style", style), 0, 3);
+            layout = std::clamp(j.value("layout", layout), 0, 1);
             gameCardDisplay = std::clamp(j.value("gameCardDisplay", gameCardDisplay), 0, 3);
             gameCardIcons = std::clamp(j.value("gameCardIcons", gameCardIcons), 0, 2);
             launchStyle = j.value("launchStyle", launchStyle);
@@ -292,9 +321,11 @@ struct Settings {
             sheetBackRow = j.value("sheetBackRow", sheetBackRow);
             hiddenPages = j.value("hiddenPages", hiddenPages);
             spotify = j.value("spotify", spotify);
+            switube = j.value("switube", switube);
+            if (spotify && switube) switube = false; // (one source at a time: Spotify was there first)
             picturesAt = j.value("picturesAt", picturesAt);
             achSeenAt = j.value("achSeenAt", achSeenAt);
-            introDone = j.value("introDone", introDone);
+            introDone = j.value("intro2", introDone); // (CardsNX's new intro: everyone sees it once)
             switchuOrder = j.value("switchuOrder", switchuOrder);
             forwardersOnGames = j.value("forwardersOnGames", forwardersOnGames);
             customPagesMove = j.value("customPagesMove", customPagesMove);
@@ -359,12 +390,12 @@ struct Settings {
 
     // The settings as the file has them (save; a backup).
     std::string text() const {
-        nlohmann::json j = {{"music", music}, {"musicVolume", musicVolume}, {"shuffle", shuffle}, {"repeat", repeat},
+        nlohmann::json j = {{"music", music}, {"musicVolume", musicVolume}, {"shuffle", shuffle}, {"repeat", repeat}, {"musicInGames", musicInGames},
                             {"sounds", sounds}, {"soundVolume", soundVolume}, {"players", players},
                             {"motion", motion}, {"bgMotion", bgMotion}, {"gridView", gridView}, {"xmbView", xmbView}, {"startPage", startPage}, {"pageOrder", pageOrder},
                             {"sortOrder", sort}, {"haze", haze}, {"boxArt", boxArt}, {"accent", accent},
-                            {"glass", glass}, {"launchStyle", launchStyle}, {"clock24", clock24}, {"showFree", showFree}, {"showTemp", showTemp}, {"titlePics", titlePics}, {"mediaIn", mediaIn}, {"mediaOut", mediaOut}, {"gamesIn", gamesIn}, {"gamesOut", gamesOut}, {"fullCards", fullCards}, {"nroHash", nroHash}, {"titles", titles}, {"askUser", askUser}, {"panelApp", panelApp},
-                            {"lockScreen", lockScreen}, {"lockMusic", lockMusic}, {"keepHomebrew", keepHomebrew}, {"hbPath", hbPath}, {"hbHost", hbHost}, {"hiddenCards", hiddenCards}, {"sheetBack", sheetBack}, {"sheetBackRow", sheetBackRow}, {"hiddenPages", hiddenPages}, {"spotify", spotify}, {"picturesAt", picturesAt}, {"achSeenAt", achSeenAt},{"introDone", introDone}, {"switchuOrder", switchuOrder}, {"forwardersOnGames", forwardersOnGames}, {"customPagesMove", customPagesMove}, {"wallpaper", wallpaper}, {"names", names},
+                            {"glass", glass}, {"style", style}, {"layout", layout}, {"launchStyle", launchStyle}, {"clock24", clock24}, {"showFree", showFree}, {"showTemp", showTemp}, {"titlePics", titlePics}, {"mediaIn", mediaIn}, {"mediaOut", mediaOut}, {"gamesIn", gamesIn}, {"gamesOut", gamesOut}, {"fullCards", fullCards}, {"nroHash", nroHash}, {"titles", titles}, {"askUser", askUser}, {"panelApp", panelApp},
+                            {"lockScreen", lockScreen}, {"lockMusic", lockMusic}, {"keepHomebrew", keepHomebrew}, {"hbPath", hbPath}, {"hbHost", hbHost}, {"hiddenCards", hiddenCards}, {"sheetBack", sheetBack}, {"sheetBackRow", sheetBackRow}, {"hiddenPages", hiddenPages}, {"spotify", spotify}, {"switube", switube}, {"picturesAt", picturesAt}, {"achSeenAt", achSeenAt},{"intro2", introDone}, {"switchuOrder", switchuOrder}, {"forwardersOnGames", forwardersOnGames}, {"customPagesMove", customPagesMove}, {"wallpaper", wallpaper}, {"names", names},
                             {"sheetOrder", sheetOrder}, {"user", user}, {"lastGame", lastGame}, {"listsAt", listsAt}, {"perfLog", perfLog}, {"language", language},
                             {"orderGames", order[0]}, {"orderHomebrew", order[1]}, {"orderNintendo", order[2]},
                             {"orderMedia", order[3]}};
@@ -374,6 +405,9 @@ struct Settings {
             if (page.genre) p["genre"] = true;
             j["customPages"].push_back(std::move(p));
         }
+        j["gridCard"] = gridCard;
+        j["folders"] = nlohmann::json::array();
+        for (const auto& f : folders) j["folders"].push_back({{"name", f.name}, {"page", f.page}, {"titles", f.titles}});
         j["notificationCards"] = notificationCards;
         j["favourites"] = favourites;
         j["nextendoAlerts"] = nextendoAlerts;

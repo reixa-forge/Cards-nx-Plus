@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the FileProvider may hand out: only the copies made to share (cache/share/CardsNX-<key>.jpg)
+     and a downloaded update for the system installer (cache/update/CardsNX-<versionCode>.apk). -->
+<paths>
+    <cache-path name="share" path="share/" />
+    <cache-path name="update" path="update/" />
+</paths>

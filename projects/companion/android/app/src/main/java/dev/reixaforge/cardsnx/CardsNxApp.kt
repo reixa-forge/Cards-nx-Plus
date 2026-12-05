@@ -1,0 +1,122 @@
+package dev.reixaforge.cardsnx
+
+import android.app.Application
+import android.content.Context
+import android.net.Network
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.preferencesDataStoreFile
+import coil3.ImageLoader
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.reixaforge.cardsnx.connection.ConnectionKeeper
+import dev.reixaforge.cardsnx.connection.LanNetwork
+import dev.reixaforge.cardsnx.connection.LinkControl
+import dev.reixaforge.cardsnx.connection.LinkState
+import dev.reixaforge.cardsnx.connection.OkHttpProber
+import dev.reixaforge.cardsnx.pairing.PairedSwitch
+import dev.reixaforge.cardsnx.connection.SwitchConnection
+import dev.reixaforge.cardsnx.data.AlbumStore
+import dev.reixaforge.cardsnx.data.DiskCache
+import dev.reixaforge.cardsnx.data.FilesModel
+import dev.reixaforge.cardsnx.data.SwitchFiles
+import dev.reixaforge.cardsnx.data.IconLoader
+import dev.reixaforge.cardsnx.data.SwitchRepository
+import dev.reixaforge.cardsnx.pairing.Discovery
+import dev.reixaforge.cardsnx.pairing.PairingStore
+import dev.reixaforge.cardsnx.update.UpdateChecker
+import dev.reixaforge.cardsnx.update.UpdateInstaller
+import dev.reixaforge.cardsnx.ui.files.DownloadsFolder
+import dev.reixaforge.cardsnx.update.UpdateModel
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import okhttp3.OkHttpClient
+
+class CardsNxApp : Application() {
+    /** Built on first use (not in onCreate), so nothing starts in processes that never show the UI. */
+    val graph: AppGraph by lazy { AppGraph(this) }
+}
+
+/**
+ * The app's objects, by hand: the Wi-Fi network and its [OkHttpClient]s, the pairing store, the
+ * one [SwitchConnection] and the [SwitchRepository]. The repository is built right after the
+ * connection and before anything starts it, because the connection's messages are not replayed.
+ * Built on the main thread (it observes the process lifecycle).
+ */
+class AppGraph(context: Context) {
+    private val app = context.applicationContext
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The plain client, on the default network; one connection pool and thread pool for all. */
+    private val http = OkHttpClient()
+
+    /** Everything that talks to the Switch uses [LanNetwork.client]: sockets bound to the Wi-Fi. */
+    val lan = LanNetwork<Network>(http) { it.socketFactory }
+    private val network = AndroidNetworkInfo(app, lan)
+
+    val pairing = PairingStore(
+        PreferenceDataStoreFactory.create(scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)) {
+            app.preferencesDataStoreFile("pairing")
+        },
+    )
+
+    val connection = SwitchConnection(
+        clients = lan::client,
+        scope = scope,
+        discovery = Discovery(OkHttpProber(lan::client)),
+        network = network,
+        onIpChanged = { ip ->
+            val p = pairing.paired.first()
+            if (p != null && p.ip != ip) pairing.save(p.copy(ip = ip))
+        },
+    )
+
+    val repository = SwitchRepository(
+        connection,
+        DiskCache(File(app.filesDir, "cache")),
+        AlbumStore(app.filesDir),
+        scope,
+    )
+
+    val icons: ImageLoader = IconLoader.create(app, lan::client, app.cacheDir)
+
+    /** The Files screen: the Switch's SD card (read-only); downloads go on while the app lives. */
+    val files = FilesModel(
+        SwitchFiles(lan::client),
+        address = {
+            pairing.paired.first()?.let { p -> ((connection.state.value as? LinkState.Online)?.ip ?: p.ip)?.let { it to p.key } }
+        },
+        scope = scope,
+        target = DownloadsFolder(app),
+    )
+
+    /**
+     * "Check for updates" (Settings, only on the user's tap): GitHub is on the internet, so this
+     * uses [http] on the default network, never the Wi-Fi-bound Switch client.
+     */
+    val updates = UpdateModel(
+        UpdateChecker(http, currentVersionCode = BuildConfig.VERSION_CODE),
+        UpdateInstaller.dir(app),
+        scope,
+    )
+
+    /** Connects while the app is in the foreground, for as long as the process lives. */
+    val keeper = ConnectionKeeper(
+        pairing.paired,
+        object : LinkControl {
+            override fun start(paired: PairedSwitch) = connection.start(paired)
+            override fun pause() = connection.pause()
+            override fun resume() = connection.resume()
+            override fun stop() = connection.stop()
+            override fun nudge() = connection.nudge()
+        },
+        ProcessLifecycleOwner.get().lifecycle,
+        // Main: lifecycle observers are added and called on the main thread.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        // A Wi-Fi that comes up or changes while not online: retry now, not after the backoff.
+        wifi = lan.current,
+    )
+}
+
+val Context.graph: AppGraph get() = (applicationContext as CardsNxApp).graph
