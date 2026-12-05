@@ -36,6 +36,10 @@ class UsbLink(context: Context, private val scope: CoroutineScope) {
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
+    private val _status = MutableStateFlow<String?>(null)
+    /** What the cable link is doing (null: no cable), for the status pill while it isn't online. */
+    val status: StateFlow<String?> = _status.asStateFlow()
+
     private val lock = Any()
     private var relay: UsbRelay? = null
     private var fd: ParcelFileDescriptor? = null
@@ -80,6 +84,7 @@ class UsbLink(context: Context, private val scope: CoroutineScope) {
         } else {
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             val intent = Intent(ACTION_PERMISSION).setPackage(app.packageName)
+            _status.value = "asking for permission"
             try {
                 manager.requestPermission(accessory, PendingIntent.getBroadcast(app, 0, intent, flags))
             } catch (e: RuntimeException) {
@@ -97,7 +102,11 @@ class UsbLink(context: Context, private val scope: CoroutineScope) {
                 usb?.openAccessory(accessory)
             } catch (e: RuntimeException) {
                 null
-            } ?: return
+            }
+            if (pfd == null) {
+                _status.value = "couldn't open the cable"
+                return
+            }
             // The streams don't close the descriptor (the pfd owns it and closes it once, in [ended]).
             val r = UsbRelay(
                 object : FilterInputStream(FileInputStream(pfd.fileDescriptor)) {
@@ -110,12 +119,16 @@ class UsbLink(context: Context, private val scope: CoroutineScope) {
                 onEnded = { ended(pfd) },
             )
             if (!r.start()) {
+                _status.value = "port 8765 is in use on the phone"
                 closeQuietly(pfd)
                 return
             }
             relay = r
             fd = pfd
-            watch = scope.launch { r.ready.collect { _ready.value = it } }
+            watch = scope.launch {
+                launch { r.status.collect { _status.value = it } }
+                r.ready.collect { _ready.value = it }
+            }
         }
     }
 
@@ -128,11 +141,13 @@ class UsbLink(context: Context, private val scope: CoroutineScope) {
     private fun ended(pfd: ParcelFileDescriptor) {
         synchronized(lock) {
             if (fd !== pfd) return
+            val last = relay?.status?.value
             watch?.cancel()
             watch = null
             relay = null
             fd = null
             _ready.value = false
+            _status.value = "cable link ended (${last ?: "unplugged"})"
         }
         closeQuietly(pfd)
     }

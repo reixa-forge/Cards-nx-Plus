@@ -41,6 +41,13 @@ class UsbRelay(
     /** The Switch answered: connections to 127.0.0.1:[port] reach it. */
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
+    private val _status = MutableStateFlow("starting")
+    /** The link's last step, in a few words (shown while the cable isn't working, to see why). */
+    val status: StateFlow<String> = _status.asStateFlow()
+    private fun note(s: String) {
+        _status.value = s
+    }
+
     private val lock = Any()
     private val writeLock = Any()
     private val channels = HashMap<Int, Socket>()
@@ -104,7 +111,8 @@ class UsbRelay(
         }
         // (a failed Hello isn't the end: Android opens the accessory before the Switch has set it
         // up, and until then writes fail; the next try is in HELLO_RETRY_MS)
-        send(UsbMux.HELLO, 0, helloPayload(n), fatal = false)
+        note("saying hello to the Switch")
+        if (!send(UsbMux.HELLO, 0, helloPayload(n), fatal = false)) note("the cable refused hello (retrying)")
     }
 
     private fun helloPayload(n: Int) = byteArrayOf(
@@ -141,10 +149,13 @@ class UsbRelay(
                 if (n < 0) break
                 if (n == 0) continue
                 heardAt = now()
-                if (!decoder.feed(buf, n, ::onFrame)) break
+                if (!decoder.feed(buf, n, ::onFrame)) {
+                    note("the Switch sent something broken")
+                    break
+                }
             }
         } catch (e: IOException) {
-            // Unplugged, or stopped.
+            note("cable read failed: ${e.message}")
         }
         stop()
     }
@@ -155,7 +166,12 @@ class UsbRelay(
                 if (length < 5) return
                 val n = (data[offset + 1].toInt() and 0xFF) or ((data[offset + 2].toInt() and 0xFF) shl 8) or
                     ((data[offset + 3].toInt() and 0xFF) shl 16) or ((data[offset + 4].toInt() and 0xFF) shl 24)
-                synchronized(lock) { if (running && n == nonce) _ready.value = true }
+                synchronized(lock) {
+                    if (running && n == nonce) {
+                        _ready.value = true
+                        note("the Switch answered")
+                    }
+                }
             }
             UsbMux.DATA -> {
                 val s = synchronized(lock) { channels[channel] } ?: return
@@ -165,7 +181,10 @@ class UsbRelay(
                     if (forget(channel, s)) send(UsbMux.CLOSE, channel)
                 }
             }
-            UsbMux.CLOSE -> synchronized(lock) { channels[channel] }?.let { forget(channel, it) }
+            UsbMux.CLOSE -> synchronized(lock) { channels[channel] }?.let {
+                note("the Switch closed connection $channel")
+                forget(channel, it)
+            }
             else -> Unit
         }
     }
@@ -183,7 +202,9 @@ class UsbRelay(
 
     /** One local connection: waits for a free channel and the link, then relays what it sends. */
     private fun serve(s: Socket) {
+        note("app connecting")
         if (!slots.tryAcquire(WAIT_MS, TimeUnit.MILLISECONDS)) {
+            note("no free connection")
             closeQuietly(s)
             return
         }
@@ -192,7 +213,10 @@ class UsbRelay(
             val deadline = now() + WAIT_MS
             while (running && !_ready.value && now() < deadline) Thread.sleep(POLL_MS)
             id = synchronized(lock) {
-                if (!running || !_ready.value) return
+                if (!running || !_ready.value) {
+                    note("the Switch didn't answer hello")
+                    return
+                }
                 var candidate = nextId
                 while (channels.containsKey(candidate)) candidate = if (candidate >= 0xFFFF) 1 else candidate + 1
                 nextId = if (candidate >= 0xFFFF) 1 else candidate + 1
@@ -201,6 +225,7 @@ class UsbRelay(
             }
             s.tcpNoDelay = true
             send(UsbMux.OPEN, id)
+            note("connection $id open")
             val input = s.getInputStream()
             val buf = ByteArray(UsbMux.MAX_PAYLOAD)
             while (true) {
@@ -259,6 +284,7 @@ class UsbRelay(
             }
             return true
         } catch (e: IOException) {
+            if (fatal) note("cable write failed: ${e.message}")
             if (fatal) thread(isDaemon = true) { stop() } // (not on a thread that may hold the write lock's peers)
             return false
         }

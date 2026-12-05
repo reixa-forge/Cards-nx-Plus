@@ -160,6 +160,7 @@ fun CardsApp(vm: AppViewModel) {
 private fun AppShell(vm: AppViewModel) {
     val pair by vm.pairState.collectAsStateWithLifecycle()
     val link by vm.link.collectAsStateWithLifecycle()
+    val usb by vm.usbStatus.collectAsStateWithLifecycle()
     val paired = (pair as? PairState.Paired)?.switch
     val nav = rememberNavController()
     val haptics = rememberHaptics()
@@ -203,6 +204,7 @@ private fun AppShell(vm: AppViewModel) {
                 Header(
                     title = current.label,
                     link = link,
+                    usb = usb,
                     onRepair = {
                         haptics.tick()
                         repairing = true
@@ -356,12 +358,12 @@ private val HeaderEnd = 18.dp
  * title, so its text is never cut off and the title keeps its room.
  */
 @Composable
-internal fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
+internal fun Header(title: String, link: LinkState, onRepair: () -> Unit, usb: String? = null) {
     BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
         val pillMax = (maxWidth - HeaderStart - HeaderEnd) * 0.55f
         val measurer = rememberTextMeasurer()
         val style = pillTextStyle()
-        val text = pillText(link)
+        val text = pillText(link, usb)
         val textMaxPx = with(LocalDensity.current) { (pillMax - PillChrome).roundToPx() }.coerceAtLeast(0)
         val fitsBeside = remember(text, style, textMaxPx) {
             !measurer.measure(
@@ -373,7 +375,7 @@ internal fun Header(title: String, link: LinkState, onRepair: () -> Unit) {
         }
         val stacked = maxWidth < HeaderRowMin || !fitsBeside
         val pill: @Composable (Modifier) -> Unit = { modifier ->
-            StatusPill(link, modifier, onClick = if (link == LinkState.WrongKey) onRepair else null)
+            StatusPill(link, modifier, usb = usb, onClick = if (link == LinkState.WrongKey) onRepair else null)
         }
         val padded = Modifier.fillMaxWidth().padding(start = HeaderStart, end = HeaderEnd, top = 6.dp, bottom = 6.dp)
         if (stacked) {

@@ -11,6 +11,7 @@ import dev.reixaforge.cardsnx.data.Tab
 import dev.reixaforge.cardsnx.pairing.PairedSwitch
 import dev.reixaforge.cardsnx.pairing.PairingStore
 import dev.reixaforge.cardsnx.update.UpdateModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -40,6 +41,8 @@ class AppViewModel(
     val updates: UpdateModel? = null,
     /** The Files screen, the Switch's SD card (null: no Files row, as in tests). */
     val files: FilesModel? = null,
+    /** The USB cable link's step (null: no cable), shown in the pill while it isn't online. */
+    val usbStatus: StateFlow<String?> = MutableStateFlow(null),
 ) : ViewModel() {
 
     val pairState: StateFlow<PairState> = store.paired

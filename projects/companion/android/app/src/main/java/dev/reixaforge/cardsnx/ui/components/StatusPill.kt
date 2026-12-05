@@ -44,8 +44,15 @@ import androidx.compose.ui.unit.dp
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.ui.theme.Cards
 
-/** What the status pill says for each link state. */
-fun pillText(state: LinkState): String = when (state) {
+/**
+ * What the status pill says for each link state. [usb]: the cable link's step, shown instead
+ * while a cable is in but the Switch isn't online (to see where it stops).
+ */
+fun pillText(state: LinkState, usb: String? = null): String = if (usb != null && state !is LinkState.Online &&
+    state != LinkState.NotPaired
+) {
+    "USB: $usb"
+} else when (state) {
     LinkState.NotPaired -> "Not paired"
     LinkState.Connecting -> "Connecting…"
     is LinkState.Online -> if (state.ip == UsbLink.HOST) "Switch online by USB cable" else "Switch online"
@@ -79,7 +86,7 @@ val PillChrome = 40.dp
  * Text changes slide in place; the width eases to the new text. [onClick] makes it a button.
  */
 @Composable
-fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun StatusPill(state: LinkState, modifier: Modifier = Modifier, usb: String? = null, onClick: (() -> Unit)? = null) {
     val dot by animateColorAsState(dotColor(state), tween(300), label = "dot")
     val online = state is LinkState.Online
     Row(
@@ -96,7 +103,7 @@ fun StatusPill(state: LinkState, modifier: Modifier = Modifier, onClick: (() -> 
     ) {
         Dot(dot, glow = online, breathing = state == LinkState.Connecting)
         AnimatedContent(
-            targetState = pillText(state),
+            targetState = pillText(state, usb),
             transitionSpec = {
                 (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(220)) { it / 2 }) togetherWith
                     (fadeOut(tween(120)) + slideOutVertically(tween(180)) { -it / 2 })
