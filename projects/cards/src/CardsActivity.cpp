@@ -7724,6 +7724,34 @@ nxui::Rect dotsTile(const nxui::Rect& p, int i) {
 }
 } // namespace
 
+// The More panel, next to its button: under the dots (the bar), left of Signal's rail (the
+// button's on the right there), over Paper's footer. arrow: the point the little arrow touches;
+// side: where the button is (0 above, 1 right, 2 below).
+nxui::Rect CardsActivity::dotsRect(nxui::Vec2* arrow, int* side) const {
+    nxui::Rect p = dotsPanel(m_dotsTiles.size());
+    nxui::Vec2 tip{kMenuX, kDotsY - 9.f};
+    int at = 0;
+    if (themed())
+        for (const auto& [id, b] : m_themeHit) {
+            if (id != kTopMenu) continue;
+            if (signalOn()) {
+                p.x = b.x - 14.f - p.width;
+                p.y = std::clamp(b.y + b.height * 0.5f - p.height * 0.5f, 16.f, 704.f - p.height);
+                tip = {b.x - 4.f, b.y + b.height * 0.5f};
+                at = 1;
+            } else {
+                p.x = std::clamp(b.x + b.width * 0.5f - p.width * 0.5f, 16.f, 1264.f - p.width);
+                p.y = b.y - 14.f - p.height;
+                tip = {b.x + b.width * 0.5f, b.y - 4.f};
+                at = 2;
+            }
+            break;
+        }
+    if (arrow) *arrow = tip;
+    if (side) *side = at;
+    return p;
+}
+
 void CardsActivity::openDots() {
     m_dotsTiles.clear();
 #ifdef SWITCHU_MENU
@@ -7790,7 +7818,7 @@ bool CardsActivity::dotsTouch() {
     auto& in = app().input();
     if (!in.touchUp()) return in.isTouching();
     const float x = in.touchX(), y = in.touchY();
-    const nxui::Rect p = dotsPanel(m_dotsTiles.size());
+    const nxui::Rect p = dotsRect();
     m_dotsOpen = false;
     if (!p.contains(x, y)) {
         m_audio.play("hide_modal");
@@ -7817,16 +7845,25 @@ void CardsActivity::drawDots(nxui::Renderer& r) {
     const float a = easeOut(m_dotsIn);
     const float ring = 0.8f + 0.2f * std::sin(m_decoTime * 5.f);
     r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.32f * a));
-    const nxui::Rect full = dotsPanel(m_dotsTiles.size());
-    // It drops from the dots button: grows from its top-left corner.
+    nxui::Vec2 tip;
+    int side = 0;
+    const nxui::Rect full = dotsRect(&tip, &side);
+    // It comes from the More button: grows from the corner nearest it.
     const float s = 0.92f + 0.08f * easeOutBack(m_dotsIn);
-    const nxui::Rect p{full.x, full.y - 10.f * (1.f - a), full.width * s, full.height * s};
+    nxui::Rect p{full.x, full.y - 10.f * (1.f - a), full.width * s, full.height * s};
+    if (side == 1) p.x = full.x + full.width * (1.f - s);
+    if (side == 2) p.y = full.y + full.height * (1.f - s) + 10.f * (1.f - a);
     frost(r, p, 28.f, nxui::Color(0.08f, 0.09f, 0.13f, 0.86f * a));
     r.drawRoundedRectOutline(p, nxui::Color(1.f, 1.f, 1.f, 0.16f * a), 28.f, 1.5f);
     r.drawGradientRect({p.x + 2.f, p.y + 2.f, p.width - 4.f, 70.f}, nxui::Color(1.f, 1.f, 1.f, 0.05f * a),
                        nxui::Color(1.f, 1.f, 1.f, 0.f));
-    if (!m3()) r.drawTriangle({kMenuX - 10.f, kDotsY + 1.f}, {kMenuX + 10.f, kDotsY + 1.f}, {kMenuX, kDotsY - 9.f},
-                   nxui::Color(0.08f, 0.09f, 0.13f, 0.86f * a)); // pointing at the button
+    const nxui::Color arrowTone = themed() ? themeInk().surface.withAlpha(a) : nxui::Color(0.08f, 0.09f, 0.13f, 0.86f * a);
+    if (side == 1) // (Signal: the button's on the rail to the right)
+        r.drawTriangle({tip.x - 10.f, tip.y - 10.f}, {tip.x - 10.f, tip.y + 10.f}, tip, arrowTone);
+    else if (side == 2) // (Paper: the button's in the footer below)
+        r.drawTriangle({tip.x - 10.f, tip.y - 10.f}, {tip.x + 10.f, tip.y - 10.f}, tip, arrowTone);
+    else if (!m3()) r.drawTriangle({kMenuX - 10.f, kDotsY + 1.f}, {kMenuX + 10.f, kDotsY + 1.f}, {kMenuX, kDotsY - 9.f},
+                   arrowTone); // pointing at the button
     if (s < 0.999f) r.pushClipRect(p);
     textMid(r, m_fPill, "Pages", full.x + kDotsPad + 4.f, full.y + kDotsPad + 12.f - 10.f * (1.f - a), kMuted.withAlpha(a), 0.9f);
     // The pages, in your order: the one you're on filled.

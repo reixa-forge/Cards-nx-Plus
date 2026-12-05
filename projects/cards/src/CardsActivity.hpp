@@ -1487,6 +1487,7 @@ private:
     std::atomic<bool> m_deepIdleNow{false}; // the deep idle tier (read by the workers)
     std::atomic<bool> m_wantPlayers{true};  // Nextendo's counts are shown (Settings > players)
     std::string m_key;        // SteamGridDB
+    nxui::Rect dotsRect(nxui::Vec2* arrow = nullptr, int* side = nullptr) const; // the More panel, by its button
     bool realSpines() const { return m_settings.shelfReal; } // (GameTDB's case scans: no login)
     std::atomic<bool> m_netUp{false};    // worker 0 starts the network
     std::atomic<bool> m_netReady{false}; // ...the other workers wait for that first
