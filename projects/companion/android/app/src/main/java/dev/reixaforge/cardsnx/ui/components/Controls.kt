@@ -74,7 +74,7 @@ fun CardsSlider(
         enabled = enabled,
         valueRange = range.first.toFloat()..range.last.toFloat(),
         colors = SliderDefaults.colors(
-            thumbColor = Color.White,
+            thumbColor = if (Cards.Dark) Color.White else Cards.Ink,
             activeTrackColor = Cards.Teal,
             inactiveTrackColor = Cards.Panel2,
             disabledThumbColor = Cards.Muted,
@@ -96,7 +96,7 @@ fun cardsSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedBorderColor = Cards.Teal,
     uncheckedThumbColor = Cards.Muted,
     uncheckedTrackColor = Cards.Panel2,
-    uncheckedBorderColor = Color(0x33FFFFFF),
+    uncheckedBorderColor = Cards.Outline,
 )
 
 /**
@@ -107,9 +107,10 @@ fun cardsSwitchColors(): SwitchColors = SwitchDefaults.colors(
 fun Modifier.pressedOverlay(source: MutableInteractionSource, shape: Shape): Modifier {
     val pressed by source.collectIsPressedAsState()
     val a by animateFloatAsState(if (pressed) 0.06f else 0f, tween(if (pressed) 60 else 220), label = "pressed")
+    val wash = Cards.Wash
     return drawWithContent {
         drawContent()
-        if (a > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), Color.White.copy(alpha = a))
+        if (a > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), wash.copy(alpha = a))
     }
 }
 

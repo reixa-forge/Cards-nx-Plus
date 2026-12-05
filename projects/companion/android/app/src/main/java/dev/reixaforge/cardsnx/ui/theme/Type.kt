@@ -55,3 +55,28 @@ val CardsTypography = Typography(
     labelMedium = style(12, FontWeight.Bold, 16, 0.1),
     labelSmall = style(11, FontWeight.SemiBold, 14),
 )
+
+/** Paper's headings: Space Grotesk (`res/font/space_grotesk_*.ttf`, static Medium and Bold). */
+val SpaceGrotesk = FontFamily(
+    Font(R.font.space_grotesk_medium, FontWeight.Medium),
+    Font(R.font.space_grotesk_medium, FontWeight.SemiBold),
+    Font(R.font.space_grotesk_bold, FontWeight.Bold),
+)
+
+private fun heading(size: Int, line: Int, spacing: Double = -0.03) = TextStyle(
+    fontFamily = SpaceGrotesk,
+    fontWeight = FontWeight.Bold,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    letterSpacing = spacing.em,
+)
+
+/** Paper: bigger, tighter Space Grotesk headings over the same Lexend body as Halo. */
+val PaperTypography = CardsTypography.copy(
+    displaySmall = heading(38, 42),
+    headlineLarge = heading(32, 36),
+    headlineMedium = heading(28, 32),
+    headlineSmall = heading(23, 28, -0.02),
+    titleLarge = heading(20, 25, -0.01),
+    labelMedium = style(12, FontWeight.Bold, 16, 0.12),
+)

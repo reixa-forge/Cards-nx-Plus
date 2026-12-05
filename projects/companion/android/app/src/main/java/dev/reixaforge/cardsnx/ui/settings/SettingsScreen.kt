@@ -78,6 +78,9 @@ import dev.reixaforge.cardsnx.ui.components.GroupRow
 import dev.reixaforge.cardsnx.ui.components.GroupRowSkeleton
 import dev.reixaforge.cardsnx.ui.components.MutedText
 import dev.reixaforge.cardsnx.ui.components.SectionTitle
+import dev.reixaforge.cardsnx.ui.components.Segmented
+import dev.reixaforge.cardsnx.ui.theme.ThemePrefs
+import dev.reixaforge.cardsnx.ui.theme.AppTheme
 import dev.reixaforge.cardsnx.ui.components.cardsSwitchColors
 import dev.reixaforge.cardsnx.ui.components.groupShape
 import dev.reixaforge.cardsnx.ui.components.pressedOverlay
@@ -146,6 +149,7 @@ object SettingsTags {
     const val LIST = "settingsList"
     const val UPDATE = "update"
     fun knob(key: String) = "knob-$key"
+    fun theme(theme: AppTheme) = "theme-${theme.name}"
 }
 
 /** The page's note over the settings. */
@@ -156,6 +160,7 @@ internal class Licence(val name: String, val what: String, val licence: String)
 
 internal val Licences = listOf(
     Licence("Lexend", "The app's font", "SIL Open Font License 1.1"),
+    Licence("Space Grotesk", "Paper's headings", "SIL Open Font License 1.1"),
     Licence("ZXing", "Reads the pairing QR code", "Apache License 2.0"),
     Licence("OkHttp", "Talks to your Switch (and to GitHub when you check for updates)", "Apache License 2.0"),
     Licence("Coil", "Loads game icons and photos", "Apache License 2.0"),
@@ -324,6 +329,23 @@ fun SettingsScreen(
                 ActionRow(Icons.Rounded.Folder, "Files on the SD card", first = true, last = true) {
                     haptics.tick()
                     onFiles()
+                }
+            }
+        }
+        // This phone's look: Halo or Paper, kept on the phone.
+        item(key = "title-look", contentType = "title") { SectionTitle("App theme") }
+        item(key = "theme") {
+            val context = LocalContext.current
+            Segmented(
+                options = AppTheme.entries,
+                current = Cards.theme,
+                label = { it.label },
+                tag = { SettingsTags.theme(it) },
+            ) {
+                if (it != Cards.theme) {
+                    haptics.tick()
+                    Cards.theme = it
+                    ThemePrefs.save(context, it)
                 }
             }
         }
@@ -564,13 +586,8 @@ private fun ActionRow(icon: ImageVector, label: String, first: Boolean, last: Bo
 @Composable
 private fun LicencesDialog(onClose: () -> Unit) {
     val context = LocalContext.current
-    val ofl = remember(context) {
-        try {
-            context.resources.openRawResource(R.raw.lexend_license).bufferedReader().use { it.readText() }
-        } catch (e: Exception) {
-            ""
-        }
-    }
+    val ofl = remember(context) { readRaw(context, R.raw.lexend_license) }
+    val grotesk = remember(context) { readRaw(context, R.raw.space_grotesk_license) }
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = Cards.Panel2,
@@ -588,10 +605,21 @@ private fun LicencesDialog(onClose: () -> Unit) {
                     Text("Lexend's licence", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                     Text(ofl, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp), color = Cards.Muted)
                 }
+                if (grotesk.isNotEmpty()) {
+                    Text("Space Grotesk's licence", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(grotesk, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp), color = Cards.Muted)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = onClose) { Text("Done", color = Cards.Teal, style = MaterialTheme.typography.labelLarge) }
         },
     )
+}
+
+/** A bundled text file, or "" when it can't be read. */
+private fun readRaw(context: android.content.Context, id: Int): String = try {
+    context.resources.openRawResource(id).bufferedReader().use { it.readText() }
+} catch (e: Exception) {
+    ""
 }

@@ -25,12 +25,13 @@ import dev.reixaforge.cardsnx.ui.theme.Cards
 fun Modifier.shimmer(): Modifier = composed {
     val t = rememberInfiniteTransition(label = "shimmer")
     val x by t.animateFloat(-1f, 2f, infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart), label = "x")
+    val shine = Cards.Shimmer
     drawWithContent {
         drawContent()
         val w = size.width
         drawRect(
             Brush.linearGradient(
-                listOf(Color.Transparent, Color.White.copy(alpha = 0.06f), Color.Transparent),
+                listOf(Color.Transparent, shine, Color.Transparent),
                 start = Offset(w * x - w * 0.6f, 0f),
                 end = Offset(w * x, size.height),
             ),

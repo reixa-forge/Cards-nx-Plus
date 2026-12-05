@@ -2,7 +2,10 @@ package dev.reixaforge.cardsnx.ui
 
 import androidx.compose.ui.graphics.Color
 import dev.reixaforge.cardsnx.ui.theme.Cards
+import dev.reixaforge.cardsnx.ui.theme.AppTheme
 import dev.reixaforge.cardsnx.ui.theme.TextOnFills
+import dev.reixaforge.cardsnx.ui.theme.palette
+import dev.reixaforge.cardsnx.ui.theme.textOnFills
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -39,17 +42,41 @@ class ThemeContrastTest {
 
     @Test
     fun text_on_accent_meets_wcag_aa() {
-        for ((text, fill) in TextOnFills) assertAA(text, fill, "theme pair")
-        // Along the accent gradient (drawn in sRGB), not only at its ends.
-        for (i in 0..20) {
-            val t = i / 20f
-            val a = Cards.AccentStart
-            val b = Cards.AccentEnd
-            val mid = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
-            assertAA(Cards.OnAccent, mid, "accent gradient at $t")
+        for (theme in AppTheme.entries) {
+            val p = theme.palette()
+            for ((text, fill) in textOnFills(p)) assertAA(text, fill, "$theme pair")
+            // Along the accent gradient (drawn in sRGB), not only at its ends.
+            for (i in 0..20) {
+                val t = i / 20f
+                val a = p.accentStart
+                val b = p.accentEnd
+                val mid = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
+                assertAA(p.onAccent, mid, "$theme accent gradient at $t")
+            }
+            // White text on the accent, as the user asked (not near-black).
+            assertEquals(Color.White, p.onAccent)
         }
-        // White text on the accent, as the user asked (not near-black).
-        assertEquals(Color.White, Cards.OnAccent)
+    }
+
+    @Test
+    fun paper_text_reads_on_paper() {
+        val p = AppTheme.Paper.palette()
+        // Body, muted, live, good and warning text on the page, on cards and on the sunk panels.
+        for (fill in listOf(p.night, p.panel, p.panel2)) {
+            for ((name, text) in listOf("ink" to p.ink, "muted" to p.muted, "live" to p.teal, "green" to p.green, "amber" to p.amber, "red" to p.red)) {
+                assertAA(text, fill, "Paper $name")
+            }
+        }
+        // The dock's labels, picked and not.
+        assertAA(p.onPill, p.bar, "Paper dock label")
+        assertAA(p.ink, p.night, "Paper dock pill icon")
+        val dim = p.onPill.copy(alpha = 0.62f)
+        val blended = Color(
+            dim.red * dim.alpha + p.bar.red * (1 - dim.alpha),
+            dim.green * dim.alpha + p.bar.green * (1 - dim.alpha),
+            dim.blue * dim.alpha + p.bar.blue * (1 - dim.alpha),
+        )
+        assertAA(blended, p.bar, "Paper dock, unpicked")
     }
 
     @Test
@@ -64,7 +91,7 @@ class ThemeContrastTest {
                 Cards.OnMedal to Cards.Silver,
                 Cards.OnMedal to Cards.Gold,
                 Cards.Muted to Cards.Panel2, // a medal still to earn
-                Cards.Ink to Cards.Pill, // a picked segment or tab
+                Cards.OnPill to Cards.Pill, // a picked segment or tab
             ),
             TextOnFills.toSet(),
         )

@@ -80,6 +80,7 @@ import dev.reixaforge.cardsnx.protocol.ScreenOff
 import dev.reixaforge.cardsnx.ui.components.FullScreenDialogWindow
 import dev.reixaforge.cardsnx.ui.components.findActivity
 import dev.reixaforge.cardsnx.ui.theme.Cards
+import dev.reixaforge.cardsnx.ui.theme.HaloPalette
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
@@ -472,12 +473,12 @@ private fun Waiting(online: Boolean, unplayable: Boolean) {
 private fun Badge(text: String, dot: Color, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(50)
     Row(
-        modifier.background(Color(0xB3070B1D), shape).border(1.dp, Cards.Line, shape).padding(horizontal = 12.dp, vertical = 7.dp),
+        modifier.background(Color(0xB3070B1D), shape).border(1.dp, HaloPalette.line, shape).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(8.dp).background(dot, CircleShape))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = Cards.Ink)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = HaloPalette.ink)
     }
 }
 
@@ -489,11 +490,11 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
         Modifier
             .size(44.dp)
             .background(Color(0xB3070B1D), CircleShape)
-            .border(1.dp, Cards.Line, CircleShape)
+            .border(1.dp, HaloPalette.line, CircleShape)
             .clickable(source, ripple(bounded = false), role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = null, tint = Cards.Ink) }
+    ) { Icon(icon, contentDescription = null, tint = HaloPalette.ink) }
 }
 
 /**

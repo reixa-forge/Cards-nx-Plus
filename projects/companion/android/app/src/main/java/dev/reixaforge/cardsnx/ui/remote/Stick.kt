@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -67,6 +66,7 @@ fun Stick(
     val knob = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val scope = rememberCoroutineScope()
     val knobSize = size * 0.46f
+    val wash = Cards.Wash
     Box(
         modifier
             .size(size)
@@ -77,7 +77,7 @@ fun Stick(
                 drawCircle(Cards.Panel2, r)
                 drawCircle(Cards.Line, r - 0.5.dp.toPx(), style = Stroke(1.dp.toPx()))
                 // The knob's reach, faintly.
-                drawCircle(Color.White.copy(alpha = 0.04f), r * KNOB_TRAVEL, style = Stroke(1.dp.toPx()))
+                drawCircle(wash.copy(alpha = 0.04f), r * KNOB_TRAVEL, style = Stroke(1.dp.toPx()))
             }
             .pointerInput(left, pad) {
                 awaitEachGesture {

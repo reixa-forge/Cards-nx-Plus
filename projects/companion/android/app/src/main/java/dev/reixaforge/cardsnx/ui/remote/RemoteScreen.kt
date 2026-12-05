@@ -308,7 +308,7 @@ private fun ScreenCard(online: Boolean, onWatch: () -> Unit, onFullPad: () -> Un
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val shape = RoundedCornerShape(14.dp)
             Box(Modifier.size(48.dp).halo(shape, on = online, glow = 12.dp).background(Cards.Pill, shape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Tv, contentDescription = null, tint = Cards.Ink, modifier = Modifier.size(24.dp))
+                Icon(Icons.Rounded.Tv, contentDescription = null, tint = Cards.OnPill, modifier = Modifier.size(24.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text("Your Switch's screen", style = MaterialTheme.typography.titleMedium)

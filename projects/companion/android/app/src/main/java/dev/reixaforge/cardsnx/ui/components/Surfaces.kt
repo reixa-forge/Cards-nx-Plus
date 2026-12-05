@@ -43,7 +43,7 @@ fun Panel(modifier: Modifier = Modifier, padding: Int = 18, content: @Composable
         modifier
             .clip(Cards.CardShape)
             .background(Cards.CardFill)
-            .border(1.dp, Cards.Line, Cards.CardShape)
+            .border(Cards.EdgeWidth, Cards.Edge, Cards.CardShape)
             .padding(padding.dp),
         content = content,
     )

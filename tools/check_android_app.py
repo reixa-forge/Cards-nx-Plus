@@ -22,7 +22,8 @@ Exit 1 if
     and the Online tab's Nextendo base, exactly this string (paths are appended in code;
     asked only while that tab is open):
         https://nextendo.network
-    (only res/raw/lexend_license.txt, the font's OFL text, is exempt);
+    (only res/raw/lexend_license.txt and res/raw/space_grotesk_license.txt, the fonts' OFL texts,
+    are exempt);
   * app/src/main mentions WebView.
 """
 import os
@@ -68,8 +69,8 @@ UPDATE_BASE = "https://github.com/reixa-forge/homenx/releases/download/latest/"
 NEXTENDO_BASE = "https://nextendo.network"
 # XML namespace declarations (xmlns:android="http://schemas.android.com/...") are not network URLs.
 XMLNS_RE = re.compile(r"xmlns(?::\w+)?\s*=\s*\"[^\"]*\"")
-# The bundled font's OFL licence text names the OFL's own web pages.
-EXEMPT = {os.path.join("res", "raw", "lexend_license.txt")}
+# The bundled fonts' OFL licence texts name the OFL's own web pages.
+EXEMPT = {os.path.join("res", "raw", "lexend_license.txt"), os.path.join("res", "raw", "space_grotesk_license.txt")}
 
 
 def is_binary(path):
@@ -164,6 +165,7 @@ def self_test():
             'val e = "https://nextendo.network"\n',
         "AndroidManifest.xml": '<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n',
         os.path.join("res", "raw", "lexend_license.txt"): "https://openfontlicense.org\n",
+        os.path.join("res", "raw", "space_grotesk_license.txt"): "https://openfontlicense.org\n",
     }
     if run(good, good_deps):
         failures.append(f"good tree rejected: {run(good, good_deps)}")

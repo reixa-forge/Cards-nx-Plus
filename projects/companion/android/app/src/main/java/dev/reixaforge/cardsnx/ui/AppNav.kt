@@ -70,12 +70,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -217,7 +220,7 @@ private fun AppShell(vm: AppViewModel) {
         paired?.let { IconSource(vm.icons, (link as? LinkState.Online)?.ip ?: it.ip, it.key) }
     }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val contentPadding = PaddingValues(bottom = BarHeight + navInset)
+    val contentPadding = PaddingValues(bottom = barSpace() + navInset)
 
     // One shared-transition scope over the tabs and the photo viewer, so a photo flies between them.
     SharedTransitionLayout(Modifier.fillMaxSize()) {
@@ -340,7 +343,7 @@ private fun AppShell(vm: AppViewModel) {
 
             SnackbarHost(
                 snackbar,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = BarHeight + navInset + 8.dp, start = 16.dp, end = 16.dp),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = barSpace() + navInset + 8.dp, start = 16.dp, end = 16.dp),
             ) { data ->
                 Snackbar(data, shape = RoundedCornerShape(14.dp), containerColor = Cards.Panel2, contentColor = Cards.Ink)
             }
@@ -468,42 +471,78 @@ private fun HeaderText(title: String, modifier: Modifier) {
     ) { Text(it, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
+/** Room Paper's floating dock leaves under itself. */
+private val DockGap = 10.dp
+
+/** What the bottom bar takes from the page's bottom, above the system's navigation bar. */
+internal fun barSpace(): Dp = if (Cards.Dark) BarHeight else BarHeight + DockGap
+
 @Composable
 internal fun BottomBar(current: Tab, badges: Map<Tab, Int> = emptyMap(), onSelect: (Tab) -> Unit) {
-    NavigationBar(
-        containerColor = Color(0xF00A0E22),
-        tonalElevation = 0.dp,
-    ) {
-        for (spec in BarTabs) {
-            val selected = spec.tab == current
-            val count = badges[spec.tab] ?: 0
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelect(spec.tab) },
-                icon = {
-                    // The page's red count on Album: new photos since it was last open.
-                    BadgedBox(
-                        badge = {
-                            if (count > 0) {
-                                Badge(
-                                    containerColor = Cards.Red,
-                                    contentColor = Cards.OnRed,
-                                    modifier = Modifier.testTag(tabBadgeTag(spec.tab)),
-                                ) { Text(if (count > 99) "99+" else count.toString()) }
-                            }
-                        },
-                    ) { Icon(if (selected) spec.selectedIcon else spec.icon, contentDescription = null) }
-                },
-                label = { Text(spec.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                alwaysShowLabel = true,
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = Cards.Ink,
+    if (Cards.Dark) {
+        // Halo: a full-width bar in the night blue.
+        NavigationBar(containerColor = Cards.Bar, tonalElevation = 0.dp) { BarItems(current, badges, onSelect) }
+    } else {
+        // Paper: a floating ink dock with a paper-coloured pill on the tab in use.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = 14.dp, end = 14.dp, bottom = DockGap),
+        ) {
+            NavigationBar(
+                modifier = Modifier.clip(RoundedCornerShape(22.dp)),
+                containerColor = Cards.Bar,
+                tonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0),
+            ) { BarItems(current, badges, onSelect) }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.BarItems(current: Tab, badges: Map<Tab, Int>, onSelect: (Tab) -> Unit) {
+    val dark = Cards.Dark
+    for (spec in BarTabs) {
+        val selected = spec.tab == current
+        val count = badges[spec.tab] ?: 0
+        NavigationBarItem(
+            selected = selected,
+            onClick = { onSelect(spec.tab) },
+            icon = {
+                // The page's red count on Album: new photos since it was last open.
+                BadgedBox(
+                    badge = {
+                        if (count > 0) {
+                            Badge(
+                                containerColor = Cards.Red,
+                                contentColor = Cards.OnRed,
+                                modifier = Modifier.testTag(tabBadgeTag(spec.tab)),
+                            ) { Text(if (count > 99) "99+" else count.toString()) }
+                        }
+                    },
+                ) { Icon(if (selected) spec.selectedIcon else spec.icon, contentDescription = null) }
+            },
+            label = { Text(spec.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+            alwaysShowLabel = true,
+            colors = if (dark) {
+                NavigationBarItemDefaults.colors(
+                    selectedIconColor = Cards.OnPill,
                     selectedTextColor = Cards.Ink,
                     indicatorColor = Cards.Pill,
                     unselectedIconColor = Cards.Muted,
                     unselectedTextColor = Cards.Muted,
-                ),
-            )
-        }
+                )
+            } else {
+                // On the ink dock: the pill is paper with an ink icon; labels are paper.
+                NavigationBarItemDefaults.colors(
+                    selectedIconColor = Cards.Ink,
+                    selectedTextColor = Cards.OnPill,
+                    indicatorColor = Cards.Night,
+                    unselectedIconColor = Cards.OnPill.copy(alpha = 0.62f),
+                    unselectedTextColor = Cards.OnPill.copy(alpha = 0.62f),
+                )
+            },
+        )
     }
 }

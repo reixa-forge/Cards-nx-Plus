@@ -1,6 +1,9 @@
 package dev.reixaforge.cardsnx.ui
 
+import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsSelected
+import org.robolectric.RuntimeEnvironment
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,10 +25,16 @@ import dev.reixaforge.cardsnx.ui.settings.RangeKnob
 import dev.reixaforge.cardsnx.ui.settings.SettingsScreen
 import dev.reixaforge.cardsnx.ui.settings.SettingsTags
 import dev.reixaforge.cardsnx.ui.settings.ToggleKnob
+import dev.reixaforge.cardsnx.ui.theme.AppTheme
+import dev.reixaforge.cardsnx.ui.theme.Cards
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
+import dev.reixaforge.cardsnx.ui.theme.HaloPalette
+import dev.reixaforge.cardsnx.ui.theme.PaperPalette
+import dev.reixaforge.cardsnx.ui.theme.ThemePrefs
 import dev.reixaforge.cardsnx.update.UpdateResult
 import dev.reixaforge.cardsnx.update.UpdateUi
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -186,6 +195,31 @@ class SettingsScreenTest {
         compose.onNodeWithText("Licences").performClick()
         compose.onNodeWithText("ZXing").assertIsDisplayed()
         compose.onNodeWithText("Lexend").assertIsDisplayed()
+    }
+
+    @After
+    fun backToHalo() {
+        Cards.theme = AppTheme.Halo
+    }
+
+    @Test
+    fun app_theme_switches_and_is_kept_on_the_phone() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        assertEquals(AppTheme.Halo, ThemePrefs.load(context))
+        show()
+        scrollTo(SettingsTags.theme(AppTheme.Paper))
+        compose.onNodeWithTag(SettingsTags.theme(AppTheme.Halo)).assertIsSelected()
+        compose.onNodeWithTag(SettingsTags.theme(AppTheme.Paper)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(AppTheme.Paper, Cards.theme)
+        assertEquals(AppTheme.Paper, ThemePrefs.load(context))
+        assertEquals(PaperPalette.night, Cards.Night)
+        compose.onNodeWithTag(SettingsTags.theme(AppTheme.Paper)).assertIsSelected()
+
+        compose.onNodeWithTag(SettingsTags.theme(AppTheme.Halo)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(AppTheme.Halo, ThemePrefs.load(context))
+        assertEquals(HaloPalette.night, Cards.Night)
     }
 
     @Test

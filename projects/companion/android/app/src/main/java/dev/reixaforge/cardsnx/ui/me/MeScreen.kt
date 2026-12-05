@@ -281,7 +281,7 @@ private fun PlaceRow(p: Place, first: Boolean, last: Boolean) {
             .testTag(p.tag),
     ) {
         Box(Modifier.size(40.dp).background(Cards.Pill, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Icon(p.icon, contentDescription = null, tint = Cards.Ink, modifier = Modifier.size(20.dp))
+            Icon(p.icon, contentDescription = null, tint = Cards.OnPill, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

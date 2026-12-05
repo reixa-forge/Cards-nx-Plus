@@ -27,15 +27,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.reixaforge.cardsnx.ui.theme.Cards
 
-/** The Switch's Halo look: the card in focus gets a teal ring and a soft teal glow. */
-fun Modifier.halo(shape: Shape, on: Boolean = true, glow: Dp = 18.dp): Modifier =
-    if (!on) {
-        this
-    } else {
-        this
-            .shadow(glow, shape, clip = false, ambientColor = Cards.Teal, spotColor = Cards.Teal)
-            .border(2.dp, Cards.Teal, shape)
-    }
+/**
+ * The card in focus: Halo gives it a teal ring and a soft teal glow, Paper a flat 2dp ink rule.
+ * Reads [Cards.theme], so a modifier built during composition follows the look.
+ */
+fun Modifier.halo(shape: Shape, on: Boolean = true, glow: Dp = 18.dp): Modifier = when {
+    !on -> this
+    Cards.Glows -> this
+        .shadow(glow, shape, clip = false, ambientColor = Cards.Ring, spotColor = Cards.Ring)
+        .border(2.dp, Cards.Ring, shape)
+    else -> this.border(2.dp, Cards.Ring, shape)
+}
 
 /**
  * A row of pill segments, one picked (Online's Friends / Games, its game filters). Each segment
@@ -77,7 +79,7 @@ fun <T> Segmented(
                 Text(
                     label(o),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (on) Cards.Ink else Cards.Muted,
+                    color = if (on) Cards.OnPill else Cards.Muted,
                     maxLines = 1,
                 )
             }
