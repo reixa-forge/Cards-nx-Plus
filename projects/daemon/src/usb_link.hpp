@@ -338,7 +338,8 @@ inline void readerFunc(void*) {
             svcSleepThread(2'000'000ULL);
         }
         u32 xferId = 0;
-        if (R_FAILED(usbHsEpPostBufferAsync(&g_in, g_inBuf, kBuf, 0, &xferId))) {
+        if (const Result rc = usbHsEpPostBufferAsync(&g_in, g_inBuf, kBuf, 0, &xferId); R_FAILED(rc)) {
+            log("usb: read not posted (0x%x)", rc);
             g_broken.store(true);
             return;
         }
@@ -348,7 +349,8 @@ inline void readerFunc(void*) {
         eventClear(&g_in.eventXfer);
         UsbHsXferReport r{};
         u32 count = 0;
-        if (R_FAILED(usbHsEpGetXferReport(&g_in, &r, 1, &count)) || count != 1 || R_FAILED(r.res)) {
+        if (const Result rc = usbHsEpGetXferReport(&g_in, &r, 1, &count); R_FAILED(rc) || count != 1 || R_FAILED(r.res)) {
+            log("usb: read failed (0x%x, %u, 0x%x)", rc, count, count ? r.res : 0);
             g_broken.store(true);
             return;
         }
@@ -534,6 +536,7 @@ inline void service(switchu::daemon::lan::LanServer& gw) {
             c.opened = true;
             c.vid = gw.openVirtual();
             if (!c.vid) {
+                log("usb: channel %u refused (%s)", c.id, gw.listening() ? "too many connections" : "server not listening");
                 c.ended = true;
                 wake = true;
             }
