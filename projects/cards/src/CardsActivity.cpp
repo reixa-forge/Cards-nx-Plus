@@ -1991,17 +1991,23 @@ void CardsActivity::worker(int index) {
 // every new background pushed another page of icons out (74 a session).
 // spare: a picture read ahead goes only into free memory, never pushing one out, and
 // leaves a quarter free (else every picture wanted next waited on evictions, 0.1 s each).
-CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool stock, bool spare) {
+CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool stock, bool spare, int dist) {
     auto used = [&]() { return app().gpu().imageMemoryUsed(); };
     if (spare) return used() + bytes <= kArtworkBudget / 4 * 3 ? Admit::kYes : Admit::kNever;
     if (bytes <= kArtworkBudget && used() <= kArtworkBudget - bytes) return Admit::kYes;
-    if (bytes > kArtworkBudget) return Admit::kNever;
+    if (bytes > kArtworkBudget || dist == kNoEvict) return Admit::kNever;
     // One let go a moment ago: its memory frees after the frames in flight
     // (Renderer::retireImageMemory). Letting more go meanwhile emptied far too much.
     if (m_time < m_evictWait) return Admit::kLater;
     const Game* chosen = current();
+    // What wantArt's last pass didn't ask for goes first (the least recently used); then what it
+    // wanted further from the selection than the incoming picture (the furthest). Never what
+    // it wanted as near or nearer: those two would push each other out for as long as HOME
+    // stayed up (build 36's log: ~7 let go and ~10 read, decoded and uploaded again a second,
+    // with nothing pressed; the screen never left full rate).
     auto victimFor = [&](bool stockToo) {
         auto victim = m_art.end();
+        bool victimWanted = true;
         for (auto it = m_art.begin(); it != m_art.end(); ++it) {
             const auto id = it->first;
             const Art& a = it->second;
@@ -2010,7 +2016,19 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
             // (Channels' tiles kept as icons are; a real spine too: ~30 KB, and letting the ones on
             // screen go swapped them with their covers' strips over and over, build 33)
             if (!(a.card || a.bg || a.icon || (stockToo && (a.stock || a.tile || a.spine)))) continue;
-            if (victim == m_art.end() || a.lastAccess < victim->second.lastAccess) victim = it;
+            const bool wanted = a.wantPass == m_wantPass;
+            if (wanted && a.wantDist <= dist) continue;
+            if (victim == m_art.end()) {
+                victim = it;
+                victimWanted = wanted;
+            } else if (victimWanted != wanted) {
+                if (!wanted) { // (an unwanted one beats any wanted one)
+                    victim = it;
+                    victimWanted = false;
+                }
+            } else if (wanted ? a.wantDist > victim->second.wantDist : a.lastAccess < victim->second.lastAccess) {
+                victim = it;
+            }
         }
         return victim;
     };
@@ -2037,6 +2055,7 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
 
 void CardsActivity::wantArt() {
     auto& page = games();
+    ++m_wantPass; // (what this pass asks for is marked: reserveArtwork keeps it)
     std::vector<Job> jobs;
     // Everything wanted, in this order, also what an earlier call queued: that
     // stays where it was, behind what's asked now. Back from a game sorted next
@@ -2051,13 +2070,26 @@ void CardsActivity::wantArt() {
         // Real spines: a cover only for the ones turning open, and where GameTDB has no scan
         // (its strip stands in). Covers for every spine on screen overfilled picture memory.
         if (what == kCard && shelfReal() && std::abs(i - sel()) > 1 && !a.spineNone) return;
-        if (used) a.lastAccess = ++m_artAccess; // (not a prefetch: the far pages looked the most recent)
+        if (used) {
+            a.lastAccess = ++m_artAccess; // (not a prefetch: the far pages looked the most recent)
+            const int dist = std::abs(i - sel());
+            if (a.wantPass != m_wantPass) {
+                a.wantPass = m_wantPass;
+                a.wantDist = dist;
+            } else {
+                a.wantDist = std::min(a.wantDist, dist);
+            }
+        }
         bool& asked = *a.askedFor(what); // (what: never kLaunch here)
         if (asked) {
             if (used) order.emplace_back(page[(size_t)i].id, what);
             return;
         }
         if (m_time < a.retryAt) return;
+        if (what == kSpine && m_time < a.spineRetryAt) return;
+        // No room for it last time, with the selection where it is now: it waits for a move.
+        if (a.noRoomMask && (a.noRoomSel != sel() || a.noRoomPage != m_page || m_time >= a.noRoomUntil)) a.noRoomMask = 0;
+        if (a.noRoomMask & (1u << what)) return;
         if ((what == kBackground || what == kTile) && page[(size_t)i].action == "get") return; // a download glyph isn't a background
         asked = true;
         if (used) order.emplace_back(page[(size_t)i].id, what);
@@ -2314,6 +2346,12 @@ void CardsActivity::takeArt() {
             }
             continue;
         }
+        if (d.rgba.empty() && d.what == kSpine) { // GameTDB didn't answer (or rests 5 minutes after 3
+            // misses): a minute, not the 1-15 s below. Spines on screen were asked ~4 times a second.
+            if (asked) *asked = false;
+            it->second.spineRetryAt = m_time + 60.f;
+            continue;
+        }
         if (d.rgba.empty()) { // nothing came (the network not up yet?): asked again in a while
             if (asked) *asked = false;
             it->second.retryAt = m_time + (d.id == selected ? 1.f : m_time < 10.f ? 2.f : 15.f);
@@ -2330,7 +2368,13 @@ void CardsActivity::takeArt() {
 #else
         const std::uint64_t needed = static_cast<std::uint64_t>(d.w) * d.h * 4;
 #endif
-        const Admit admit = reserveArtwork(needed, d.what == kStock, d.spare);
+        int dist = 0; // (the selected game's, a launch's and the lock screen's: the nearest)
+        if (d.id != selected && d.what != kLaunch && !(m_locked && d.id == m_lockGameId)) {
+            const auto& page = games();
+            const auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == d.id; });
+            dist = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
+        }
+        const Admit admit = reserveArtwork(needed, d.what == kStock, d.spare, dist);
         if (admit != Admit::kYes && d.spare) { // read ahead, and no room: it waits until it's near
             if (asked) *asked = false;
             m_spareFullUntil = m_time + 20.f;
@@ -2343,8 +2387,18 @@ void CardsActivity::takeArt() {
         }
         if (admit == Admit::kNever) {
             if (asked) *asked = false;
-            it->second.retryAt = m_time + 0.5f;
-            m_retryIn = std::min(m_retryIn, 0.6f);
+            if (dist == 0) { // the selected game's: again soon (what's further gives way to it)
+                it->second.retryAt = m_time + 0.5f;
+                m_retryIn = std::min(m_retryIn, 0.6f);
+            } else { // everything kept is wanted as near: it waits until the selection moves
+                // (asked again every 0.6 s, it was read and decoded only to be dropped again)
+                Art& a = it->second;
+                if (a.noRoomSel != sel() || a.noRoomPage != m_page) a.noRoomMask = 0;
+                a.noRoomMask |= static_cast<std::uint8_t>(1u << d.what);
+                a.noRoomSel = sel();
+                a.noRoomPage = m_page;
+                a.noRoomUntil = m_time + 30.f;
+            }
             continue;
         }
         const auto uploadStart = armGetSystemTick();
@@ -2402,7 +2456,7 @@ void CardsActivity::takeArt() {
             // that until it's back, never a blank card.
             if (!d.small.empty() && (d.kind == ArtKind::Grid || d.kind == ArtKind::Box) && !m_thumbs.count(d.id)) {
                 auto small = std::make_unique<nxui::Texture>();
-                if (reserveArtwork(65536) == Admit::kYes && small->loadFromPixels(app().gpu(), app().renderer(), d.small.data(), d.sw, d.sh))
+                if (reserveArtwork(65536, false, false, kNoEvict) == Admit::kYes && small->loadFromPixels(app().gpu(), app().renderer(), d.small.data(), d.sw, d.sh))
                     m_thumbs[d.id] = {std::move(small), m_time, d.kind, seedOf(d.small.data(), d.sw, d.sh)};
             }
             if (!m_perfFirstCard && d.id == selected) {

@@ -140,6 +140,17 @@ private:
         std::uint64_t lastAccess = 0, selectedTick = 0;
         float cardIn = -10.f; // when it arrived (it fades in)
         float retryAt = 0.f;  // nothing came: asked again after this
+        // Wanted by wantArt's last pass (wantPass == m_wantPass), at most wantDist from the
+        // selection: never pushed out for a picture as far or further (two wanted pictures
+        // pushing each other out kept HOME loading the same ones, build 36).
+        std::uint32_t wantPass = 0;
+        int wantDist = 0;
+        // No room for it while the selection was here: not asked again until it moves (or later).
+        float noRoomUntil = 0.f;
+        int noRoomSel = -1, noRoomPage = -1;
+        std::uint8_t noRoomMask = 0; // 1 << What
+        // A spine that didn't come (GameTDB unreachable or resting): asked again after this.
+        float spineRetryAt = 0.f;
         // Whether a picture of this kind was asked for (kLaunch: none).
         bool* askedFor(int what) {
             switch (what) {
@@ -206,10 +217,14 @@ private:
 #endif
     static constexpr std::uint64_t kArtworkBudget = CARDS_ARTWORK_GPU_MB * 1024ull * 1024ull;
     std::uint64_t m_artAccess = 0;
+    std::uint32_t m_wantPass = 0; // wantArt's passes: Art::wantPass says what the last one wanted
     // Room for a picture: kYes now; kLater when one was let go and its memory
     // frees a few frames on (the picture waits for it); kNever when nothing can go.
     enum class Admit { kYes, kLater, kNever };
-    Admit reserveArtwork(std::uint64_t bytes, bool stock = false, bool spare = false);
+    // dist: how far from the selection the incoming picture is (0: the selected game's); it
+    // only pushes out what is unwanted now or wanted further away. kNoEvict: free room only.
+    static constexpr int kNoEvict = -1;
+    Admit reserveArtwork(std::uint64_t bytes, bool stock, bool spare, int dist);
     float m_spareFullUntil = 0.f; // a read-ahead picture found no room: none asked for until then
 
     // The queue is cleared (a page switch, a new order): what was asked and isn't
