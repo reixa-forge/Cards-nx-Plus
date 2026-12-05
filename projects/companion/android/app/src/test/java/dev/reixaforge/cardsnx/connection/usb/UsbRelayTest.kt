@@ -168,6 +168,27 @@ class UsbRelayTest {
         }
     }
 
+    @Test fun a_hello_the_cable_refuses_is_tried_again() {
+        // Android opens the accessory before the Switch has set up its end: writes fail at first.
+        var refuse = 1
+        val flaky = object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (refuse-- > 0) throw java.io.IOException("ENODEV")
+                fromApp.output.write(b, off, len)
+            }
+        }
+        val r = UsbRelay(toApp.input, flaky, ServerSocket(0).use { it.localPort }, onEnded = { ended++ })
+        sw.run()
+        try {
+            assertTrue(r.start())
+            waitFor(5_000) { r.ready.value }
+            assertEquals(0, ended)
+        } finally {
+            r.stop()
+        }
+    }
+
     @Test fun unplugging_ends_the_link_once() {
         sw.run()
         assertTrue(relay.start())

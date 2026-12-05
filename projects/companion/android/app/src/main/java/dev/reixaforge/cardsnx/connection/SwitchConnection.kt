@@ -269,7 +269,15 @@ class SwitchConnection(
         while (true) {
             try {
                 val via = direct()
-                val outcome = (via ?: ip)?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
+                val first = (via ?: ip)?.let { connectOnce(gen, it, p.key) } ?: Outcome.Failed
+                // The cable didn't get through (the Switch's end refused it): Wi-Fi, if it's there,
+                // rather than nothing. The cable is tried again first next time.
+                val wifi = ip
+                val outcome = if (via != null && first == Outcome.Failed && wifi != null && wifi != via) {
+                    connectOnce(gen, wifi, p.key)
+                } else {
+                    first
+                }
                 when (outcome) {
                     Outcome.Online -> {
                         // Was online: reconnect soon, same IP.

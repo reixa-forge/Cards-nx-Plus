@@ -301,19 +301,20 @@ class SwitchConnectionTest {
         pumpUntil("online by cable") { c.state.value == LinkState.Online("127.0.0.1") }
         assertEquals(listOf("127.0.0.1"), attempts.map { it.host })
 
-        // The cable refuses: it is retried, never scanned around, never saved as the Switch's IP.
+        // The cable refuses: the saved Wi-Fi address instead, never scanned around, never saved
+        // as the Switch's IP.
         cable.open.forEach { it.close(1000, null) }
         cable.close()
         pumpUntil("dropped") { c.state.value !is LinkState.Online }
-        advance(1_000)
-        settle()
+        advance(1_000) // (the reconnect's backoff)
+        pumpUntil("online on Wi-Fi") { c.state.value == LinkState.Online("192.168.1.20") }
         assertTrue(probed.isEmpty())
         assertTrue(ipChanges.isEmpty())
 
-        // Unplugged: back to the Wi-Fi address.
+        // Unplugged: stays on the Wi-Fi address.
         plugged.set(false)
         c.reroute()
-        pumpUntil("online on Wi-Fi") { c.state.value == LinkState.Online("192.168.1.20") }
+        pumpUntil("online on Wi-Fi again") { c.state.value == LinkState.Online("192.168.1.20") }
         assertTrue(ipChanges.isEmpty())
         c.stop()
     }

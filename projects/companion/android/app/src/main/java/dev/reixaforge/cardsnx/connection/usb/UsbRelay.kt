@@ -23,7 +23,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * its LAN server.
  *
  * The app speaks first: Hello with a fresh nonce, again every [HELLO_RETRY_MS] until the Switch
- * answers with that same nonce; then the link is [ready] and channels open (connections accepted
+ * answers with that same nonce (a Hello the cable refuses is only tried again: the Switch may not
+ * have set up its end yet); then the link is [ready] and channels open (connections accepted
  * meanwhile wait). An answer to an older Hello is ignored. A link silent for [SILENT_MS] while
  * channels are open (the Switch dropped it: the WebSocket pings every 10 s) starts over. At most
  * [maxChannels] channels are open at once, as the Switch allows; more connections wait for one.
@@ -101,7 +102,9 @@ class UsbRelay(
             helloAt = now()
             nonce
         }
-        send(UsbMux.HELLO, 0, helloPayload(n))
+        // (a failed Hello isn't the end: Android opens the accessory before the Switch has set it
+        // up, and until then writes fail; the next try is in HELLO_RETRY_MS)
+        send(UsbMux.HELLO, 0, helloPayload(n), fatal = false)
     }
 
     private fun helloPayload(n: Int) = byteArrayOf(
@@ -236,8 +239,15 @@ class UsbRelay(
         channels.clear()
     }
 
-    /** One frame as one USB write. False (and the link ends) if the cable refused it. */
-    private fun send(kind: Int, channel: Int, data: ByteArray = ByteArray(0), offset: Int = 0, length: Int = data.size): Boolean {
+    /** One frame as one USB write. False if the cable refused it (then the link ends, if [fatal]). */
+    private fun send(
+        kind: Int,
+        channel: Int,
+        data: ByteArray = ByteArray(0),
+        offset: Int = 0,
+        length: Int = data.size,
+        fatal: Boolean = true,
+    ): Boolean {
         if (!running) return false
         try {
             synchronized(writeLock) {
@@ -249,7 +259,7 @@ class UsbRelay(
             }
             return true
         } catch (e: IOException) {
-            thread(isDaemon = true) { stop() } // (not on a thread that may hold the write lock's peers)
+            if (fatal) thread(isDaemon = true) { stop() } // (not on a thread that may hold the write lock's peers)
             return false
         }
     }
