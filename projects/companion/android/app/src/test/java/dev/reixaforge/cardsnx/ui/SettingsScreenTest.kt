@@ -101,7 +101,7 @@ class SettingsScreenTest {
                 is ToggleKnob -> null
             }
         }
-        assertEquals(0..3, ranges["style"])
+        assertEquals(0..5, ranges["style"])
         assertEquals(0..1, ranges["layout"])
         assertEquals(0..6, ranges["accent"])
         assertEquals(0..2, ranges["glass"])

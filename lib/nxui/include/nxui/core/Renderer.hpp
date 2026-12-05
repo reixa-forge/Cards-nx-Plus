@@ -127,6 +127,9 @@ public:
     // drawTextureDisc: a picture in a circle (centre, radius), turned by `turn`
     // radians (clockwise): a disc's label.
     void drawTextureDisc(const Texture* tex, const Vec2& center, float radius, float turn, const Color& tint = Color::white());
+    // drawTextureQuad: a picture on any four corners (top-left, top-right, bottom-right,
+    // bottom-left), `uv` its part (0..1): a picture turned or leaning (CardsNX's Paper prints).
+    void drawTextureQuad(const Texture* tex, const Vec2* corners, const Rect& uv, const Color& tint = Color::white());
 #ifdef NXUI_BACKEND_DEKO3D
     void beginRoundedMask(const Rect& r, float radius) { beginShape(r, radius); }
     void endRoundedMask() { endShape(); }

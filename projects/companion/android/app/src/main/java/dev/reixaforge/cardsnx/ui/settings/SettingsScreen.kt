@@ -121,7 +121,7 @@ val KnobGroups = listOf(
     KnobGroup(
         "Look",
         listOf(
-            ChoiceKnob("style", "Style", listOf("Default", "Material 3", "Soft", "Snow")),
+            ChoiceKnob("style", "Style", listOf("Default", "Material 3", "Soft", "Snow", "Signal", "Paper")),
             ChoiceKnob("layout", "Layout", listOf("Default", "Halo")),
             ChoiceKnob("accent", "Highlight colour", listOf("White", "Blue", "Green", "Pink", "Orange", "Purple", "Gold")),
             ChoiceKnob("glass", "Glass", listOf("Clear", "Frosted", "Dark")),

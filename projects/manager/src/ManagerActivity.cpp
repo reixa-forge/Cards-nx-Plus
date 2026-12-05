@@ -305,7 +305,7 @@ bool ManagerActivity::onCreate() {
         requestUpdate();
     });
     const nlohmann::json cards = cardsSettings();
-    m_lookStyle = lookValue(cards, "style", 3);
+    m_lookStyle = lookValue(cards, "style", 5); // (4, 5: Signal, Paper, chosen in CardsNX: no button here)
     m_lookLayout = lookValue(cards, "layout", 1);
     for (int i = 0; i < 4; ++i) // CardsNX's look: the four styles, then the two layouts
         m_lookButtons[i] = createButton({637.f + 141.f * static_cast<float>(i), 199.f, 129.f, 105.f}, std::string(kStyleNames[i]),

@@ -63,7 +63,7 @@ struct Settings {
     bool bgMotion = true;     // the background art drifts
     bool gridView = false;    // Y: SwitchU's Wii U grid of icons instead of the card row
     bool xmbView = false;     // Y's third: the cross view (pages along the top, the page's games in a list)
-    int rowStyle = 0;         // the row's look (no grid, no cross view): 0 cards, 2 wheel, 3 shelf, 4 list, 5 timeline, 6 spaces (1: looks since taken out, read as cards)
+    int rowStyle = 0;         // the row's look (no grid, no cross view): 0 cards, 2 wheel, 3 shelf, 4 list, 6 spaces (1, 5: looks since taken out, read as cards)
     int gridStyle = 0;        // the grid's look: 0 icons, 1 channels
     bool wheelLeft = false;   // Settings > Wheel: the rows down the left (the cover on the right)
     int wheelSize = 1;        // its rows: 0 small, 1 medium, 2 large
@@ -73,7 +73,6 @@ struct Settings {
     bool shelfReal = true;    // real spines from ScreenScraper (with a login in Settings > Shelf)
     bool listRight = false;   // Settings > List: the rows down the right (the picture on the left)
     bool listPlayed = true;   // when each was last played, on its row
-    bool timelineSort = true; // Settings > Timeline: choosing it sorts by last played (its columns need that order)
     int spacesShown = 1;      // Settings > Spaces: pages side by side 0 three, 1 four, 2 five
     bool channelScreen = true; // Settings > Channels: A opens the channel (big picture, Start), else starts it
     bool channelDisc = true;  // the channel's turning disc
@@ -89,7 +88,7 @@ struct Settings {
     int accent = 0;           // the focus colour (see kAccents)
     int glass = 1;            // 0 clear, 1 frosted, 2 dark
     int layout = 0;           // 0 the row, 1 Halo: the chosen game in the middle (Settings > Look > Layout)
-    int style = 0;            // 0 the glass look, 1 Material 3, 2 Soft, 3 Snow (Settings > Look > Style)
+    int style = 0;            // 0 the glass look, 1 Material 3, 2 Soft, 3 Snow, 4 Signal, 5 Paper (Settings > Cards > Style)
     int gameCardDisplay = 0;
     int gameCardIcons = 0;
     bool showInsertedGameCardIcon() const { return gameCardIcons >= 1; }
@@ -258,7 +257,6 @@ struct Settings {
             shelfReal = j.value("shelfReal", shelfReal);
             listRight = j.value("listRight", listRight);
             listPlayed = j.value("listPlayed", listPlayed);
-            timelineSort = j.value("timelineSort", timelineSort);
             spacesShown = std::clamp(j.value("spacesShown", spacesShown), 0, 2);
             channelScreen = j.value("channelScreen", channelScreen);
             channelDisc = j.value("channelDisc", channelDisc);
@@ -309,7 +307,7 @@ struct Settings {
             boxArt = j.value("boxArt", boxArt);
             accent = j.value("accent", accent);
             glass = j.value("glass", glass);
-            style = std::clamp(j.value("style", style), 0, 3);
+            style = std::clamp(j.value("style", style), 0, 5);
             layout = std::clamp(j.value("layout", layout), 0, 1);
             gameCardDisplay = std::clamp(j.value("gameCardDisplay", gameCardDisplay), 0, 3);
             gameCardIcons = std::clamp(j.value("gameCardIcons", gameCardIcons), 0, 2);
@@ -449,7 +447,6 @@ struct Settings {
         j["shelfReal"] = shelfReal;
         j["listRight"] = listRight;
         j["listPlayed"] = listPlayed;
-        j["timelineSort"] = timelineSort;
         j["spacesShown"] = spacesShown;
         j["channelScreen"] = channelScreen;
         j["channelDisc"] = channelDisc;

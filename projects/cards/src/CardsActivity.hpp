@@ -278,12 +278,12 @@ private:
     bool wheelOn() const { return rowIs(layout::kRowWheel); }
     bool shelfOn() const { return rowIs(layout::kRowShelf); }
     bool listOn() const { return rowIs(layout::kRowList); }
-    bool timelineOn() const { return rowIs(layout::kRowTimeline); }
     bool spacesOn() const { return rowIs(layout::kRowSpaces); }
     bool vertical() const { return wheelOn() || listOn(); }                         // up / down go along it (and a finger drags it so)
-    bool ownLook() const { return shelfOn() || listOn() || timelineOn() || spacesOn(); } // drawn whole by drawOwnLook
+    bool ownLook() const { return shelfOn() || listOn() || spacesOn() || themed(); } // drawn whole by drawOwnLook
     int rowJump() const { // L / R: games a jump
-        return wheelOn() ? layout::wheel::kJump : shelfOn() ? layout::shelf::kJump : listOn() ? layout::list::kJump : kCardsPerScreen;
+        return wheelOn() ? layout::wheel::kJump : shelfOn() ? layout::shelf::kJump : listOn() ? layout::list::kJump
+             : themed() ? (signalOn() ? 7 : 5) : kCardsPerScreen;
     }
     bool channelsOn() const { return gridOn() && m_settings.gridStyle == layout::kGridChannels; }
     float rowPitch() const; // touch: pixels dragged per card (the wheel: down, the rest: across)
@@ -295,37 +295,23 @@ private:
         return {b.x + slide, b.y, b.w, b.h};
     }
     void setLayout(layout::Layout to);
-    bool noPanel() const { return wheelOn() || listOn() || timelineOn() || spacesOn(); } // (its name and details are drawn its own way)
+    bool noPanel() const { return wheelOn() || listOn() || spacesOn() || themed(); } // (its name and details are drawn its own way)
     void drawWheel(nxui::Renderer& r, bool rows); // false: the cover (under the glass); true: the rows (glass, over it)
-    // Shelf, List, Timeline, Spaces (Settings.rowStyle 3-6): the row's selection and
+    // Shelf, List, Spaces (Settings.rowStyle 3, 4, 6): the row's selection and
     // scroll laid out their own way, drawn over the blurred copy (drawCardExtras).
     void drawOwnLook(nxui::Renderer& r);
     void drawShelf(nxui::Renderer& r);
     void drawList(nxui::Renderer& r);
-    void drawTimeline(nxui::Renderer& r);
     void drawSpaces(nxui::Renderer& r);
     bool ownLookRect(int index, nxui::Rect& rect, float& chosen) const; // cardRectAt's part for them
     const nxui::Texture* gamePicture(const Game& g, bool cover, ArtKind* kind = nullptr) const; // its cover (else icon), or icon (else cover)
     void ownLookPicture(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float radius, float a, bool cover);
     layout::ShelfSlot shelfAt(float rel) const { return layout::shelfSlot(rel, m_settings.shelfSpine); }
     layout::ListSlot listAt(float rel) const { return layout::listSlot(rel, m_settings.listRight); }
-    // Timeline: each game's column and place in it (made again when the page or its order changes).
-    void timelineRefresh() const;
-    int timelineCol(int index) const;
-    int timelineRow(int index) const;
-    float timelineColAt(float scroll) const; // the column at a fractional place (scrolling)
-    int timelineStep(int index, int dir) const; // left / right: the next column, the same row (or its last)
-    std::string timelineName(int bucket, long day) const;
-    mutable std::vector<layout::TimelineColumn> m_tlCols;
-    mutable std::vector<int> m_tlColOf;
-    mutable std::vector<long> m_tlDay;
-    mutable std::uint64_t m_tlKey = 0;
-    mutable long m_tlToday = 0;
     // Spaces: the pages on screen and where the open one is (eases as the page changes).
     std::vector<int> spacesPages() const;
     float m_spaceAt = 0.f; // the open panel's place among those on screen
     int m_spaceFirst = 0;  // the first page on screen
-    mutable std::uint64_t m_tlMinute = ~0ull; // (today is read again once a minute)
     void toggleGrid();
     // The cross view (Y's third look): the pages side by side along the top,
     // then System; the chosen page's games in a list going down.
@@ -1015,9 +1001,37 @@ private:
     void updateM3();
     // (Soft is Material 3's layout in its own look.) Only with the Cards home layout:
     // the Wheel, Grid, Channels and the cross view (homenx) draw their own way.
-    bool m3() const { return m_settings.style >= 1 && layout::current(m_settings) == layout::Layout::Cards; }
+    bool m3() const { return m_settings.style >= 1 && m_settings.style <= 3 && layout::current(m_settings) == layout::Layout::Cards; }
     bool soft() const { return m_settings.style == 2; }
     bool snow() const { return m_settings.style == 3; } // (Snow: Material 3's layout, black and white only)
+    // Settings > Cards > Style > Signal / Paper (styles 4, 5): themes that change the whole home
+    // screen, not only the cards: their own bar, page tabs, game strip and Settings. Only with the
+    // Cards layout (the other layouts draw their own way). Drawn as an own look (drawOwnLook).
+    static constexpr int kStyleSignal = 4, kStylePaper = 5;
+    bool themed() const { return m_settings.style >= kStyleSignal && layout::current(m_settings) == layout::Layout::Cards; }
+    bool signalOn() const { return themed() && m_settings.style == kStyleSignal; }
+    bool paperOn() const { return themed() && m_settings.style == kStylePaper; }
+    struct ThemeInk {
+        nxui::Color ground, surface, raised, ink, muted, accent, onAccent, line, live;
+    };
+    const ThemeInk& themeInk() const;
+    void loadThemeFonts();
+    nxui::Font m_fSigBig, m_fSigHead, m_fSigTab, m_fSigMono, m_fPapBig, m_fPapHead, m_fPapItalic, m_fPapSmall;
+    bool m_sigFonts = false, m_papFonts = false;
+    void drawThemeBackground(nxui::Renderer& r);
+    void drawSignal(nxui::Renderer& r); // the home's own part (hero, page tabs, strip)
+    void drawPaper(nxui::Renderer& r);  // (masthead, prints, caption)
+    void drawThemeBar(nxui::Renderer& r, float a); // Signal's status rail; Paper's footer
+    void drawSheetTheme(nxui::Renderer& r);       // Settings in the theme's look (same places as drawSheet)
+    bool themeRect(int index, nxui::Rect& rect, float& chosen) const;
+    // The bar's buttons in order: kTop... ids, and these (Signal's hero buttons, Paper's Play).
+    enum ThemeHit { kThemePlay = 100, kThemeOptions = 101, kThemePage = 200 }; // (kThemePage + a page)
+    std::vector<int> themeButtons() const;
+    void navigateTheme(int move, bool fresh, bool up, bool down, bool a, bool b);
+    bool touchTheme(float x, float y);
+    void activateTheme(int what);
+    std::vector<std::pair<int, nxui::Rect>> m_themeHit; // (ThemeHit or kTop..., where it was drawn)
+    bool m_rowPaper = false; // drawRow on Paper's light page: ink, not white
     bool halo() const { return m_settings.layout == 1 && layout::current(m_settings) == layout::Layout::Cards; } // Settings > Look > Layout > Halo (the Cards layout)
     float haloFade(int index) const; // Halo: the cards further from the middle fade
     // The Album's picture growing out of its square in the grid, and back (drawPicker, drawGalleryZoom).

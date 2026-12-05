@@ -1,6 +1,6 @@
 #pragma once
 // The home screen's layouts (Y cycles them; Settings > Look > Home layout) and
-// the geometry of the newer ones: Wheel, Shelf, List, Timeline and Spaces (the
+// the geometry of the newer ones: Wheel, Shelf, List and Spaces (the
 // row's selection and scroll, laid out differently) and Channels (a grid style),
 // with Channels' screen (A on a channel). Pure (no UI): CardsActivity draws what
 // these place.
@@ -14,10 +14,10 @@
 
 namespace cards::layout {
 
-enum class Layout : int { Cards, Wheel, Grid, Channels, Cross, Shelf, List, Timeline, Spaces, Count };
+enum class Layout : int { Cards, Wheel, Grid, Channels, Cross, Shelf, List, Spaces, Count };
 
 constexpr int kRowCards = 0, kRowWheel = 2; // (1 was Flow, then another look: both gone, read as Cards)
-constexpr int kRowShelf = 3, kRowList = 4, kRowTimeline = 5, kRowSpaces = 6;
+constexpr int kRowShelf = 3, kRowList = 4, kRowSpaces = 6; // (5 was Timeline, gone: read as Cards)
 constexpr int kRowStyles = 7; // (Settings reads rowStyle as 0 .. kRowStyles - 1)
 static_assert(kRowStyles - 1 == 6, "Settings::load clamps rowStyle to 0 .. 6: keep the two the same");
 constexpr int kGridIcons = 0, kGridChannels = 1;
@@ -29,7 +29,6 @@ inline Layout current(const Settings& s) {
     case kRowWheel: return Layout::Wheel;
     case kRowShelf: return Layout::Shelf;
     case kRowList: return Layout::List;
-    case kRowTimeline: return Layout::Timeline;
     case kRowSpaces: return Layout::Spaces;
     default: return Layout::Cards;
     }
@@ -41,7 +40,6 @@ inline int rowStyleOf(Layout l) {
     case Layout::Wheel: return kRowWheel;
     case Layout::Shelf: return kRowShelf;
     case Layout::List: return kRowList;
-    case Layout::Timeline: return kRowTimeline;
     case Layout::Spaces: return kRowSpaces;
     default: return kRowCards;
     }
@@ -69,7 +67,7 @@ inline void apply(Settings& s, Layout l) {
     }
 }
 
-// Y: Cards, Wheel, Grid, Channels, Cross, Shelf, List, Timeline, Spaces, and round again.
+// Y: Cards, Wheel, Grid, Channels, Cross, Shelf, List, Spaces, and round again.
 inline Layout next(Layout l, int step = 1) {
     constexpr int n = static_cast<int>(Layout::Count);
     return static_cast<Layout>(((static_cast<int>(l) + step) % n + n) % n);
@@ -83,7 +81,6 @@ inline const char* name(Layout l) {
     case Layout::Cross: return "Cross view";
     case Layout::Shelf: return "Shelf";
     case Layout::List: return "List";
-    case Layout::Timeline: return "Timeline";
     case Layout::Spaces: return "Spaces";
     default: return "Cards";
     }
@@ -243,81 +240,6 @@ inline ListSlot listSlot(float rel, bool right = false) {
 inline Box listArt(bool right = false) {
     using namespace list;
     return {right ? 1280.f - kArtX - kArtW : kArtX, kArtY, kArtW, kArtH};
-}
-
-// ---------------------------------------------------------------- Timeline
-// The page by when each game was last played: a column a day (Today, Yesterday,
-// the days before), then longer spans; a column holds kPerCol and goes on in the
-// next. The page's order decides the columns (Timeline sorts by last played when
-// it's chosen, Settings > Timeline): a group that comes back later starts again.
-namespace timeline {
-constexpr float kX = 40.f, kColW = 228.f, kColGap = 12.f;
-constexpr float kHeadY = 126.f;                   // the column's name (middle)
-constexpr float kTop = 150.f, kTileH = 100.f, kTileGap = 10.f;
-constexpr int kPerCol = 4, kShownCols = 5;
-constexpr float kBarY = 616.f, kBarH = 84.f;      // the chosen game's bar along the bottom
-constexpr int kToday = 0, kYesterday = 1, kLastWeek = 7, kThisMonth = 8, kEarlier = 9, kLongAgo = 10, kNever = 11;
-}
-
-// Days since 1970-01-01 of a calendar date (proleptic Gregorian; Howard Hinnant's days_from_civil).
-inline long daysFromCivil(int y, int m, int d) {
-    y -= m <= 2 ? 1 : 0;
-    const long era = (y >= 0 ? y : y - 399) / 400;
-    const long yoe = static_cast<long>(y) - era * 400;
-    const long doy = (153L * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
-// A game's group by the day it was last played (both days from daysFromCivil):
-// 0 today, 1 yesterday, 2-6 that many days ago, then last week, this month,
-// earlier this year, longer ago, never.
-inline int dayBucket(long today, long day, bool played) {
-    using namespace timeline;
-    if (!played) return kNever;
-    const long ago = std::max(0L, today - day);
-    if (ago <= 6) return static_cast<int>(ago);
-    if (ago <= 13) return kLastWeek;
-    if (ago <= 30) return kThisMonth;
-    if (ago <= 365) return kEarlier;
-    return kLongAgo;
-}
-
-// Monday .. Sunday of a day (days from daysFromCivil): 0 Monday (1970-01-01 was a Thursday).
-inline int weekday(long day) { return static_cast<int>(((day % 7) + 7 + 3) % 7); }
-
-struct TimelineColumn {
-    int first = 0, count = 0, bucket = 0;
-    bool more = false; // a group's later column (its name isn't said again)
-};
-
-// Each item's group, in the page's order -> the columns.
-inline std::vector<TimelineColumn> timelineColumns(const std::vector<int>& buckets, int perCol = timeline::kPerCol) {
-    std::vector<TimelineColumn> cols;
-    perCol = std::max(1, perCol);
-    for (int i = 0; i < static_cast<int>(buckets.size()); ++i) {
-        const int b = buckets[static_cast<size_t>(i)];
-        if (cols.empty() || cols.back().bucket != b || cols.back().count >= perCol) {
-            const bool more = !cols.empty() && cols.back().bucket == b;
-            cols.push_back({i, 0, b, more});
-        }
-        ++cols.back().count;
-    }
-    return cols;
-}
-
-// The first column on screen with the chosen one's column at `col` (fractional while
-// scrolling): one column before it shows, and the last columns stop at the right.
-inline float timelineFirst(float col, int cols) {
-    using namespace timeline;
-    const float last = static_cast<float>(std::max(0, cols - kShownCols));
-    return std::clamp(col - 1.f, 0.f, last);
-}
-
-inline Box timelineTile(int col, int row, float first) {
-    using namespace timeline;
-    return {kX + (static_cast<float>(col) - first) * (kColW + kColGap), kTop + static_cast<float>(row) * (kTileH + kTileGap),
-            kColW, kTileH};
 }
 
 // ---------------------------------------------------------------- Spaces

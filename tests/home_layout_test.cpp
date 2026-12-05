@@ -24,11 +24,11 @@ int main()
     {
         Layout l = Layout::Cards;
         const Layout order[] = {Layout::Wheel, Layout::Grid, Layout::Channels, Layout::Cross, Layout::Shelf,
-                                Layout::List, Layout::Timeline, Layout::Spaces, Layout::Cards};
+                                Layout::List, Layout::Spaces, Layout::Cards};
         for (Layout want : order) assert((l = next(l)) == want);
         assert(next(Layout::Cards, -1) == Layout::Spaces);
         // The row's looks keep their own rowStyle; an unknown one reads as Cards.
-        const Layout rows[] = {Layout::Cards, Layout::Wheel, Layout::Shelf, Layout::List, Layout::Timeline, Layout::Spaces};
+        const Layout rows[] = {Layout::Cards, Layout::Wheel, Layout::Shelf, Layout::List, Layout::Spaces};
         for (Layout want : rows) {
             Settings s;
             apply(s, want);
@@ -36,6 +36,8 @@ int main()
         }
         Settings odd;
         odd.rowStyle = 99;
+        assert(current(odd) == Layout::Cards);
+        odd.rowStyle = 5; // (was Timeline: now reads as Cards)
         assert(current(odd) == Layout::Cards);
     }
     {
@@ -159,39 +161,6 @@ int main()
         assert(a.x > m.x + m.w + 20.f && a.x + a.w <= 1280.f - 40.f && a.y + a.h <= 700.f);
         const ListSlot r = listSlot(0.f, true);
         assert(b.x + b.w + 20.f < r.x && b.x >= 40.f && near(r.x + r.w, 1280.f - list::kX));
-    }
-    // Timeline: days and groups; columns per group, split at kPerCol.
-    {
-        assert(daysFromCivil(1970, 1, 1) == 0 && daysFromCivil(1970, 1, 2) == 1);
-        assert(daysFromCivil(2000, 3, 1) - daysFromCivil(2000, 2, 28) == 2); // (a leap year)
-        assert(daysFromCivil(2026, 12, 5) - daysFromCivil(2025, 12, 5) == 365);
-        assert(weekday(daysFromCivil(2026, 12, 5)) == 5); // a Saturday
-        assert(weekday(daysFromCivil(2026, 11, 30)) == 0); // a Monday
-        const long today = daysFromCivil(2026, 12, 5);
-        assert(dayBucket(today, today, true) == timeline::kToday);
-        assert(dayBucket(today, today - 1, true) == timeline::kYesterday);
-        assert(dayBucket(today, today - 6, true) == 6);
-        assert(dayBucket(today, today - 7, true) == timeline::kLastWeek);
-        assert(dayBucket(today, today - 20, true) == timeline::kThisMonth);
-        assert(dayBucket(today, today - 200, true) == timeline::kEarlier);
-        assert(dayBucket(today, today - 900, true) == timeline::kLongAgo);
-        assert(dayBucket(today, today + 3, true) == timeline::kToday); // (a clock set back: not in the future)
-        assert(dayBucket(today, 0, false) == timeline::kNever);
-        const std::vector<int> b = {0, 0, 1, 1, 1, 1, 1, 1, 11};
-        const auto cols = timelineColumns(b);
-        assert(cols.size() == 4);
-        assert(cols[0].first == 0 && cols[0].count == 2 && cols[0].bucket == 0 && !cols[0].more);
-        assert(cols[1].first == 2 && cols[1].count == 4 && !cols[1].more);
-        assert(cols[2].first == 6 && cols[2].count == 2 && cols[2].more && cols[2].bucket == 1);
-        assert(cols[3].first == 8 && cols[3].bucket == timeline::kNever);
-        assert(timelineColumns({}).empty());
-        int total = 0;
-        for (const auto& c : cols) total += c.count;
-        assert(total == static_cast<int>(b.size()));
-        assert(near(timelineFirst(0.f, 9), 0.f) && near(timelineFirst(3.f, 9), 2.f) && near(timelineFirst(8.f, 9), 4.f));
-        assert(near(timelineFirst(2.f, 3), 0.f));
-        const Box last = timelineTile(timeline::kShownCols - 1, timeline::kPerCol - 1, 0.f);
-        assert(last.x + last.w <= 1280.f - 30.f && last.y + last.h < timeline::kBarY);
     }
     // Spaces: the panels add up to the same width whatever is open, the open one
     // widest; the window keeps the current page in view.

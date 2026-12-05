@@ -469,6 +469,18 @@ void Renderer::drawTextureSubRounded(const Texture* tex, const Rect& src,
     }
 }
 
+void Renderer::drawTextureQuad(const Texture* tex, const Vec2* corners, const Rect& uv, const Color& tint) {
+    if (!tex || !tex->valid() || !corners) return;
+    flush();
+    const SDL_Color color{static_cast<Uint8>(255.f * tint.r), static_cast<Uint8>(255.f * tint.g),
+                          static_cast<Uint8>(255.f * tint.b), static_cast<Uint8>(255.f * tint.a)};
+    const float u[4] = {uv.x, uv.right(), uv.right(), uv.x}, v[4] = {uv.y, uv.y, uv.bottom(), uv.bottom()};
+    SDL_Vertex points[4]{};
+    for (int i = 0; i < 4; ++i) points[i] = {{corners[i].x, corners[i].y}, color, {u[i], v[i]}};
+    const int triangles[6] = {0, 1, 2, 0, 2, 3};
+    SDL_RenderGeometry(m_gpu.sdlRenderer(), tex->sdlTexture(), points, 4, triangles, 6);
+}
+
 void Renderer::drawTextureDisc(const Texture* tex, const Vec2& center, float radius,
                                float angle, const Color& tint) {
     if (!tex || !tex->valid() || radius <= 0.f) return;

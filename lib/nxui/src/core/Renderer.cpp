@@ -926,6 +926,14 @@ void Renderer::drawTextureDisc(const Texture* tex, const Vec2& center, float rad
     endShape();
 }
 
+void Renderer::drawTextureQuad(const Texture* tex, const Vec2* corners, const Rect& uv, const Color& tint) {
+    if (!tex || !corners) return;
+    bindTexture(tex->descriptorSlot());
+    const float u[4] = {uv.x, uv.right(), uv.right(), uv.x}, v[4] = {uv.y, uv.y, uv.bottom(), uv.bottom()};
+    if (m_vtxCount + 6 > GpuDevice::MAX_VERTICES) flush();
+    for (int i : {0, 1, 2, 0, 2, 3}) addVertex(corners[i].x, corners[i].y, u[i], v[i], tint);
+}
+
 void Renderer::drawTextureSubRounded(const Texture* tex, const Rect& src,
                                      const Rect& dest, float radius,
                                      const Color& tint) {
