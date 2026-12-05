@@ -1014,7 +1014,8 @@ bool download(const std::string& url, const std::string& path) {
     return !ec;
 }
 
-std::vector<std::uint8_t> cardArt(const Game& game, const std::string& key, bool boxArt, ArtKind& kind) {
+std::vector<std::uint8_t> cardArt(const Game& game, const std::string& key, bool boxArt, ArtKind& kind, bool stock,
+                                  bool* provisional) {
     if (!game.action.empty()) { // the Nintendo page
         kind = ArtKind::Icon;
         return readFile(systemIconPath(game.action));
@@ -1040,7 +1041,7 @@ std::vector<std::uint8_t> cardArt(const Game& game, const std::string& key, bool
     static const std::pair<const char*, const char*> kCovers[] = {
         {"link s awakening", "https://cdn2.steamgriddb.com/grid/62e42d5128071bb96fc3a269019e0504.png"},
     };
-    if (boxArt) {
+    if (boxArt && !stock) {
         const std::string name = nameKey(game.name);
         for (const auto& [words, url] : kCovers)
             if (name.find(words) != std::string::npos) {
@@ -1054,15 +1055,19 @@ std::vector<std::uint8_t> cardArt(const Game& game, const std::string& key, bool
                 break; // (no internet now: the others below meanwhile)
             }
     }
-    if (boxArt && std::filesystem::exists(grid)) return readFile(grid);
-    if (boxArt && !key.empty()) {
+    if (boxArt && !stock && std::filesystem::exists(grid)) return readFile(grid);
+    if (boxArt && !stock && !key.empty()) {
+        bool answered = false;
         const std::string got = steamGridDbPicture(game, key, "grids",
-            "dimensions=600x900&types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false");
+            "dimensions=600x900&types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false", false, &answered);
         if (!got.empty()) {
             writeFile(grid, got);
             return std::vector<std::uint8_t>(got.begin(), got.end());
         }
         if (keptBack(game.id, ".grid")) return readFile(grid); // taken down since: the one saved
+        // No answer (HOME came up before the internet): the stock one below for now, and
+        // SteamGridDB asked again next time (kept as shown, it stayed stock for good).
+        if (!answered && provisional) *provisional = true;
     }
     if (game.homebrew) { // an app as a full card, but SteamGridDB had no cover: its icon after all
         kind = ArtKind::Icon;
@@ -1099,11 +1104,13 @@ bool onlineNow() {
 }
 } // namespace
 
-std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key, ArtKind& kind) {
+std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key, ArtKind& kind, bool stock,
+                                        bool* provisional) {
     kind = ArtKind::Icon;
     if (!game.action.empty()) return readFile(systemIconPath(game.action));
     kind = ArtKind::Banner;
-    const std::string chosen = std::string(kCacheDir) + "/" + hexId(game.id) + ".bgme"; // chosen by hand (+ > Background)
+    const std::string base = std::string(kCacheDir) + "/" + hexId(game.id);
+    const std::string chosen = base + ".bgme"; // chosen by hand (+ > Background)
     if (std::filesystem::exists(chosen)) {
         const auto mine = readFile(chosen);
         if (opensHere(std::string(mine.begin(), mine.end()))) return mine; // (one saved that can't open: the usual one)
@@ -1111,8 +1118,35 @@ std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key
     kind = ArtKind::Icon;
     if (game.homebrew) return gameIcon(game); // drawn huge and soft: its colours
     kind = ArtKind::Banner;
-    const std::string path = std::string(kCacheDir) + "/" + hexId(game.id) + ".bg";
-    if (std::filesystem::exists(path)) return readFile(path);
+    // SteamGridDB's hero in .hero (empty: it has none), the eShop banner in .bg. Both
+    // were .bg before: a saved eShop banner kept the hero from ever being asked for, and
+    // Stock couldn't tell one from the other. A hero (wide: 1920x620, 1600x650) found
+    // there moves to .hero; a banner (16:9) stays.
+    const std::string hero = base + ".hero", path = base + ".bg";
+    std::error_code ec;
+    bool heroSaved = std::filesystem::exists(hero, ec);
+    bool heroNone = heroSaved && std::filesystem::file_size(hero, ec) == 0;
+    if (!stock && heroSaved && !heroNone) return readFile(hero);
+    std::vector<std::uint8_t> saved;
+    if (std::filesystem::exists(path, ec)) {
+        saved = readFile(path);
+        int w = 0, h = 0, ch = 0;
+        const bool wide = !saved.empty()
+                       && stbi_info_from_memory(saved.data(), static_cast<int>(saved.size()), &w, &h, &ch) && h > 0
+                       && static_cast<long long>(w) * 10 > static_cast<long long>(h) * 22;
+        if (wide) {
+            if (!heroSaved || heroNone) {
+                std::filesystem::remove(hero, ec);
+                std::filesystem::rename(path, hero, ec);
+                heroSaved = !ec;
+                heroNone = false;
+                if (heroSaved && !stock) return saved;
+            } else {
+                std::filesystem::remove(path, ec); // (Stock: the hero is in .hero already)
+            }
+            saved.clear();
+        }
+    }
     // One with no banner anywhere (YouTube: 1.5 s, every time it was shown) is
     // looked for online once a run; its box or icon after that.
     static std::mutex noBannerMu;
@@ -1123,13 +1157,28 @@ std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key
         lookOnline = !noBanner.count(game.id);
     }
     std::string got;
-    if (lookOnline && !key.empty()) // the usual 1920 wide first: a 3840 one takes long to open, and lags
+    if (!stock && !heroSaved && !key.empty() && lookOnline) {
+        bool answered = false; // the usual 1920 wide first: a 3840 one takes long to open, and lags
         got = steamGridDbPicture(game, key, "heroes",
-                                 "dimensions=1920x620,1600x650&types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false");
-    if (lookOnline && !key.empty() && got.empty())
-        got = steamGridDbPicture(game, key, "heroes", "types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false");
+                                 "dimensions=1920x620,1600x650&types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false",
+                                 false, &answered);
+        if (got.empty())
+            got = steamGridDbPicture(game, key, "heroes", "types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false",
+                                     false, &answered);
+        if (!got.empty()) {
+            writeFile(hero, got);
+            return std::vector<std::uint8_t>(got.begin(), got.end());
+        }
+        if (keptBack(game.id, ".hero")) return readFile(hero); // taken down since: the one saved
+        if (answered) { // none there: an empty .hero, not asked again
+            std::ofstream none(hero, std::ios::binary | std::ios::trunc);
+        } else if (provisional) {
+            *provisional = true; // no answer: the banner for now, asked again next time
+        }
+    }
+    if (!saved.empty()) return saved;
+    if (lookOnline) got = eshopBanner(game, 1280, 720);
     if (got.empty() && keptBack(game.id, ".bg")) return readFile(path); // taken down since: the one saved
-    if (lookOnline && got.empty()) got = eshopBanner(game, 1280, 720);
     if (lookOnline && got.empty() && onlineNow()) {
         std::lock_guard<std::mutex> lk(noBannerMu);
         noBanner.insert(game.id);
@@ -1140,7 +1189,7 @@ std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key
     }
     // No banner anywhere: its box cover, else its icon.
     kind = ArtKind::Box;
-    const std::string box = std::string(kCacheDir) + "/" + hexId(game.id) + ".box";
+    const std::string box = base + ".box";
     if (std::filesystem::exists(box)) return readFile(box);
     got = gametdbCover(game);
     if (!got.empty()) {
@@ -1533,7 +1582,7 @@ bool artCached(const Game& game, bool title) {
     std::error_code ec;
     auto has = [&](const char* ext) { return std::filesystem::exists(base + ext, ec); };
     const bool card = has(".coverme") || has(".grid") || has(".box") || has(".card");
-    const bool background = has(".bg") || has(".box");
+    const bool background = has(".bg") || has(".hero") || has(".box");
     const bool picture = !title || has(".titleme") || has(".titlepick") || has(".title") || has(".title2");
     return card && background && picture;
 }
@@ -1609,9 +1658,13 @@ void forgetArt(std::uint64_t id) {
     std::error_code ec;
     const std::string kept = std::string(kCacheDir) + "/kept";
     std::filesystem::create_directories(kept, ec);
-    for (const char* ext : {".grid", ".box", ".card", ".bg", ".title2"}) {
+    for (const char* ext : {".grid", ".box", ".card", ".bg", ".hero", ".title2"}) {
         const std::string path = std::string(kCacheDir) + "/" + hexId(id) + ext;
-        if (!std::filesystem::exists(path, ec) || std::filesystem::file_size(path, ec) == 0) continue;
+        if (!std::filesystem::exists(path, ec)) continue;
+        if (std::filesystem::file_size(path, ec) == 0) { // "none there": asked again, as promised
+            std::filesystem::remove(path, ec);
+            continue;
+        }
         const std::string aside = kept + "/" + hexId(id) + ext;
         std::filesystem::remove(aside, ec);
         std::filesystem::rename(path, aside, ec);
@@ -2146,7 +2199,9 @@ void scaleDown(std::vector<std::uint8_t>& rgba, int& w, int& h, int maxW) {
 
 void forgetPicture(std::uint64_t id, bool background) {
     std::error_code ec;
-    std::filesystem::remove(std::string(kCacheDir) + "/" + hexId(id) + (background ? ".bg" : ".grid"), ec);
+    const std::string base = std::string(kCacheDir) + "/" + hexId(id);
+    std::filesystem::remove(base + (background ? ".bg" : ".grid"), ec);
+    if (background) std::filesystem::remove(base + ".hero", ec);
 }
 
 // Over 80% of it within a few steps of one colour: art has more going on.

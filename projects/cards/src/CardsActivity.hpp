@@ -1531,6 +1531,11 @@ private:
     std::uint64_t m_perfShownAt = 0; // app().presentedFrames() at the window's start
     bool m_perfFirstCard = false;
     std::atomic<bool> m_boxArt{true};
+    std::atomic<bool> m_stockArt{false}; // Settings > Pictures > Pictures from: Stock
+    // Covers, backgrounds and their small copies are kept as shown per source: "" no key,
+    // "g" SteamGridDB (was "k": those could hold a stock picture kept while SteamGridDB
+    // didn't answer, or an eShop banner from before the key), "s" Stock. (Not "K": FAT32.)
+    const char* artSource() const { return m_stockArt.load() ? "s" : m_key.empty() ? "" : "g"; }
     std::atomic<bool> m_titleArt{true}; // Settings > Look > Title pictures
     std::atomic<bool> m_clock24{true};
     std::atomic<bool> m_downloading{false}; // BrowseNX

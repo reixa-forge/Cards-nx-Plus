@@ -830,6 +830,7 @@ bool CardsActivity::onCreate() {
     setLanguage(g_safeStart ? std::string("en") : m_settings.language);
     startStep("language table read");
     m_boxArt = m_settings.boxArt;
+    m_stockArt = m_settings.stockArt;
     m_titleArt = m_settings.titlePics;
     applyTheme();
     m_clock24 = m_settings.clock24;
@@ -1073,7 +1074,8 @@ bool CardsActivity::onCreate() {
     // each card shows its cover at once, the full one fades in over it.
     std::vector<std::uint64_t> thumbIds;
     for (const Game& g : games()) thumbIds.push_back(g.id);
-    m_thumbsJob = std::async(std::launch::async, [thumbIds]() {
+    const std::string thumbSource = artSource(); // (m_key is read above)
+    m_thumbsJob = std::async(std::launch::async, [thumbIds, thumbSource]() {
         offScreenCore();
         std::vector<ThumbPixels> out;
         for (std::uint64_t id : thumbIds) {
@@ -1081,7 +1083,7 @@ bool CardsActivity::onCreate() {
             ArtKind kind = ArtKind::Grid;
             std::vector<std::uint8_t> rgba;
             // (not an eShop banner's: that card is glass, see glassCard)
-            if (readShown(thumbPath(id), rgba, w, h, kind) && kind != ArtKind::Banner)
+            if (readShown(thumbPath(id, thumbSource.c_str()), rgba, w, h, kind) && kind != ArtKind::Banner)
                 out.push_back({id, std::move(rgba), w, h, kind});
         }
         threadDone();
@@ -1661,6 +1663,7 @@ void CardsActivity::worker(int index) {
 
         Job job;
         std::string key;
+        const char* source = ""; // artSource() as the job was taken
         bool haveJob = false;
         {
             std::unique_lock<std::mutex> lk(m_mu);
@@ -1697,6 +1700,7 @@ void CardsActivity::worker(int index) {
                 from.pop_front();
                 haveJob = true;
                 key = m_key; // (Settings > Pictures can change it: copied under the lock)
+                source = artSource();
             }
         }
         // Nextendo's players every 3 minutes, when they're shown and awake, even
@@ -1787,6 +1791,8 @@ void CardsActivity::worker(int index) {
         const Game look = forLookup(job.game); // (renamed: its pictures are found by its real name)
         std::vector<std::uint8_t> data;
         bool wrap = false; // kSpine: the case's whole wrap came (its spine cut out below)
+        const bool stock = source[0] == 's'; // Pictures from: Stock
+        bool provisional = false;           // SteamGridDB didn't answer: a stand-in, not kept as shown
         // Covers, backgrounds and icons as shown last time (by size, box art, SteamGridDB or not).
         // (backgrounds and tiles: the screen's size in the name, "v2": kept by height too since)
         const int spineH = static_cast<int>(360.f * m_pictureScale); // (the Shelf's open cover is 340 tall)
@@ -1805,7 +1811,7 @@ void CardsActivity::worker(int index) {
                                              : job.what == kCard ? (m_boxArt.load() ? "c1" : "c0")
                                              : job.what == kIcon ? (m_titleArt ? (forwarder ? "if" : "it") : "ip")
                                              : job.what == kTile ? "t2" : "b2")
-                                             + (key.empty() ? "" : "k") + "." + std::to_string(shownW))
+                                             + (job.what == kIcon || job.what == kSpine ? (key.empty() ? "" : "k") : source) + "." + std::to_string(shownW))
                 : std::string();
         // A cover's very small copy: on the SD card (read for every card at once when HOME
         // starts) and kept under the cover (one let go shows that until it's back, not a blank).
@@ -1822,8 +1828,8 @@ void CardsActivity::worker(int index) {
             if (job.what == kCard) {
                 makeSmall();
                 std::error_code ec;
-                if (!std::filesystem::exists(thumbPath(job.game.id), ec))
-                    writeShown(thumbPath(job.game.id), done.small, done.sw, done.sh, done.kind);
+                if (!std::filesystem::exists(thumbPath(job.game.id, source), ec))
+                    writeShown(thumbPath(job.game.id, source), done.small, done.sw, done.sh, done.kind);
             }
         } else if (job.what == kSpine) { // the Shelf's real spine: GameTDB's case scan, its middle strip
             done.kind = ArtKind::Box;
@@ -1846,9 +1852,9 @@ void CardsActivity::worker(int index) {
             done.none = none;
             data.assign(got.begin(), got.end());
         } else if (job.what == kBackground || job.what == kLaunch || job.what == kTile) {
-            data = backgroundArt(look, key, done.kind);
+            data = backgroundArt(look, stock ? std::string() : key, done.kind, stock, &provisional);
         } else if (job.what == kCard) {
-            data = cardArt(look, key, m_boxArt.load(), done.kind);
+            data = cardArt(look, stock ? std::string() : key, m_boxArt.load(), done.kind, stock, &provisional);
         } else if (job.what == kStock) {
             // The console's own icon (HomeNX keeps it from the title's control
             // data); a Nintendo page entry's picture; a .nro's own icon.
@@ -1926,7 +1932,7 @@ void CardsActivity::worker(int index) {
                 const bool appIcon = job.game.homebrew && done.kind == ArtKind::Icon
                                   && (job.what == kBackground || (job.what == kCard && !job.game.fullCard));
                 const bool forGood = appIcon || job.what == kSpine
-                                  || (job.what == kCard ? done.kind == ArtKind::Grid || done.kind == ArtKind::Box
+                                  || (provisional ? false : job.what == kCard ? done.kind == ArtKind::Grid || done.kind == ArtKind::Box
                                                               || (done.kind == ArtKind::Banner && !m_boxArt.load())
                                       : job.what == kIcon ? !done.again && (done.kind == ArtKind::Title || !m_titleArt
                                                                             || (job.game.homebrew && !forwarder))
@@ -1935,7 +1941,7 @@ void CardsActivity::worker(int index) {
                     writeShown(shown, done.rgba, w, h, done.kind);
                     if (job.what == kCard) {
                         makeSmall();
-                        writeShown(thumbPath(job.game.id), done.small, done.sw, done.sh, done.kind);
+                        writeShown(thumbPath(job.game.id, source), done.small, done.sw, done.sh, done.kind);
                     }
                 }
             }
@@ -10491,6 +10497,18 @@ void CardsActivity::buildSettings() {
             save();
             forgetAllArt();
         }));
+    // With a SteamGridDB key its covers and backgrounds replace the stock ones; Stock keeps
+    // the console's (GameTDB box covers, eShop banners) and the key for the pickers.
+    MenuItem from = choice("Pictures from",
+        [this]() { return std::string(m_stockArt.load() ? "Stock" : "SteamGridDB"); },
+        [this, save](int) {
+            m_settings.stockArt = !m_settings.stockArt;
+            m_stockArt = m_settings.stockArt;
+            save();
+            forgetAllArt(false); // (each source's pictures stay on the SD card: switching back is instant)
+        });
+    from.detail = "Covers and backgrounds: SteamGridDB's (with a key) or the stock ones";
+    pictures.rows.push_back(std::move(from));
     pictures.rows.push_back(toggle("Title pictures", [this]() { return m_settings.titlePics; }, [this, save]() {
         m_settings.titlePics = !m_settings.titlePics;
         m_titleArt = m_settings.titlePics;
@@ -10527,6 +10545,7 @@ void CardsActivity::buildSettings() {
             setSteamGridDbKey(k);
             if (k.empty()) {
                 say("SteamGridDB key removed.");
+                forgetAllArt(false); // (the stock pictures again, unless SteamGridDB's are kept on the SD card)
                 return;
             }
             say("Checking the key with SteamGridDB...");
@@ -10702,8 +10721,8 @@ void CardsActivity::saveAllPictures(bool quiet) {
     m_saveAllDone = 0;
     m_saveAllStop = false;
     const std::string key = m_key;
-    const bool boxArt = m_boxArt, title = m_titleArt;
-    m_saveAllJob = std::async(std::launch::async, [this, games, key, boxArt, title, quiet]() {
+    const bool boxArt = m_boxArt, title = m_titleArt, stock = m_stockArt;
+    m_saveAllJob = std::async(std::launch::async, [this, games, key, boxArt, title, stock, quiet]() {
         offScreenCore();
         // A copy of each you can open on a computer: pictures/<game>/cover, background, title.
         auto folderOf = [](std::string name) {
@@ -10729,8 +10748,8 @@ void CardsActivity::saveAllPictures(bool quiet) {
                 continue;
             }
             ArtKind kind = ArtKind::Icon, bgKind = ArtKind::Icon;
-            const std::vector<std::uint8_t> card = cardArt(look, key, boxArt, kind);
-            const std::vector<std::uint8_t> bg = backgroundArt(look, key, bgKind);
+            const std::vector<std::uint8_t> card = cardArt(look, stock ? std::string() : key, boxArt, kind, stock);
+            const std::vector<std::uint8_t> bg = backgroundArt(look, stock ? std::string() : key, bgKind, stock);
             const std::vector<std::uint8_t> pic = title ? titleArt(look, key) : std::vector<std::uint8_t>();
             if (kind != ArtKind::Icon) ++m_saveAllGot;
             if (!quiet) {

@@ -140,10 +140,15 @@ bool download(const std::string& url, const std::string& path);
 // the card's box art (SteamGridDB 600x900 with a key, else GameTDB's box cover
 // matched by name, else the eShop banner from nlib.cc) and the background
 // (SteamGridDB hero or the banner).
+// stock (Settings > Pictures > Pictures from: Stock): no SteamGridDB picture at all,
+// also none saved before. provisional: SteamGridDB didn't answer, so what came
+// stands in for now (not to be kept as shown for good: asked again next time).
 enum class ArtKind { Grid, Box, Banner, Icon, Title }; // Icon: a homebrew app's own icon; Title: see titleArt
-std::vector<std::uint8_t> cardArt(const Game& game, const std::string& key, bool boxArt, ArtKind& kind);
-// The background: SteamGridDB hero, the eShop banner, the box cover, the icon.
-std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key, ArtKind& kind);
+std::vector<std::uint8_t> cardArt(const Game& game, const std::string& key, bool boxArt, ArtKind& kind, bool stock = false,
+                                  bool* provisional = nullptr);
+// The background: SteamGridDB hero (kept as .hero), the eShop banner (.bg), the box cover, the icon.
+std::vector<std::uint8_t> backgroundArt(const Game& game, const std::string& key, ArtKind& kind, bool stock = false,
+                                        bool* provisional = nullptr);
 // Its card, background (and title picture) are on the SD card already (only the names are looked at).
 bool artCached(const Game& game, bool title);
 // stb_image's decode (RGBA), refusing pictures too big to hold (over 4096 on a side or 9 MP)
@@ -219,7 +224,9 @@ void forgetArt(std::uint64_t id); // the next ask downloads them again
 std::string shownPath(std::uint64_t id, const std::string& what);
 // A game's cover as a very small picture (a few KB): read for every card at
 // once when HOME starts, so no card shows its name instead of its cover.
-inline std::string thumbPath(std::uint64_t id) { return shownPath(id, "t96"); } // (".t": the 64-wide ones before)
+// One per picture source (no key, a SteamGridDB key, Stock: CardsActivity::artSource): the old source's small cover
+// stood in while the new one loaded, and the stock cover showed before SteamGridDB's.
+inline std::string thumbPath(std::uint64_t id, const char* source = "") { return shownPath(id, std::string("t96") + source); } // (".t": the 64-wide ones before)
 bool readShown(const std::string& path, std::vector<std::uint8_t>& rgba, int& w, int& h, ArtKind& kind);
 void writeShown(const std::string& path, const std::vector<std::uint8_t>& rgba, int w, int h, ArtKind kind);
 void forgetShown(std::uint64_t id); // its picture changed (chosen, downloaded again, a full card)
