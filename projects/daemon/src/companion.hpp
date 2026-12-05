@@ -171,11 +171,11 @@ inline int today() {
     return t.year * 10000 + t.month * 100 + t.day;
 }
 
-// Who's using the Switch, for the profile, friends and the state's "user": the account selected in
-// the menu (its locked launch profile in home.json: the menu always keeps one, and games start as
-// it), else the account the running game opened (ListOpenUsers, acc cmd 3: libnx has no wrapper),
-// else the one the last game was started with (main.cpp: noteLaunchUser), else the account last
-// opened, else the first. The launch user is written by the main thread.
+// Who's using the Switch, for the profile, friends and the state's "user": the account picked on
+// HOME (see menuUser; games start as it), else the account the running game opened (ListOpenUsers,
+// acc cmd 3: libnx has no wrapper), else the one the last game was started with (main.cpp:
+// noteLaunchUser), else the account last opened, else the first. The launch user is written by the
+// main thread.
 inline std::mutex g_userMu;
 inline AccountUid g_launchUser{};
 
@@ -193,7 +193,7 @@ inline bool openUser(AccountUid& out) {
     return false;
 }
 
-// "0123...": 32 hex digits, uid[0] first (the menu's accountUidToHex).
+// "0123...": 32 hex digits, uid[0] first (how both menus save it).
 inline bool uidFromHex(const std::string& s, AccountUid& out) {
     if (s.size() != 32) return false;
     for (const char c : s)
@@ -206,41 +206,64 @@ inline bool uidFromHex(const std::string& s, AccountUid& out) {
     return true;
 }
 
-// The menu's selected (locked) profile: home.json is read again whenever it changes (its time or
-// size), so a new pick shows on the phone within a state tick. Companion thread only.
-inline bool lockedUser(AccountUid& out) {
-    constexpr const char* kHome = "sdmc:/config/CardsNX/home.json";
-    static bool known = false, have = false;
-    static time_t mtime = 0;
-    static off_t size = 0;
-    static AccountUid locked{};
-    struct stat st{};
-    if (stat(kHome, &st) != 0) {
-        known = have = false;
-        return false;
-    }
-    if (!known || st.st_mtime != mtime || st.st_size != size) {
-        known = true;
-        mtime = st.st_mtime;
-        size = st.st_size;
-        have = false;
-        try {
-            std::ifstream f(kHome);
-            const auto j = f ? nlohmann::json::parse(f, nullptr, false) : nlohmann::json();
-            if (j.is_object() && j.contains("defaultProfileEnabled") && j["defaultProfileEnabled"].is_boolean()
-                && j["defaultProfileEnabled"].get<bool>() && j.contains("defaultProfileUid") && j["defaultProfileUid"].is_string())
-                have = uidFromHex(j["defaultProfileUid"].get<std::string>(), locked);
-        } catch (...) {
-            have = false;
+// One menu's saved pick, read again whenever its file changes (time or size). Companion thread only.
+struct SavedUser {
+    const char* path;
+    const char* key;     // the uid's key
+    const char* enabled; // a bool key that must be true, or null
+    bool known = false, have = false;
+    time_t mtime = 0;
+    off_t size = 0;
+    AccountUid uid{};
+
+    // Reads the file again if it changed; false when it isn't there. [have]/[uid]: its pick.
+    bool refresh() {
+        struct stat st{};
+        if (stat(path, &st) != 0) {
+            known = have = false;
+            mtime = 0;
+            return false;
         }
-        if (!have) known = false; // (half-written by the menu, or no pick: read again next time)
+        if (!known || st.st_mtime != mtime || st.st_size != size) {
+            known = true;
+            mtime = st.st_mtime;
+            size = st.st_size;
+            have = false;
+            bool whole = false;
+            try {
+                std::ifstream f(path);
+                const auto j = f ? nlohmann::json::parse(f, nullptr, false) : nlohmann::json();
+                whole = j.is_object();
+                const bool on = !enabled || (whole && j.contains(enabled) && j[enabled].is_boolean() && j[enabled].get<bool>());
+                if (on && whole && j.contains(key) && j[key].is_string()) have = uidFromHex(j[key].get<std::string>(), uid);
+            } catch (...) {
+                have = false;
+            }
+            if (!whole) known = false; // (half-written: read again next time)
+        }
+        return true;
     }
-    if (have) out = locked;
-    return have;
+};
+
+// The account picked on HOME. CardsNX's Cards screen keeps it as settings.json "user" (its user
+// pill; with none saved it shows the account last opened, else the first); the other layout's menu
+// keeps a locked launch profile in home.json. Each menu writes only its own file, so the newer file
+// is the menu in use: a file left from a layout no longer used is older and loses. False when the
+// menu in use has no pick saved (the caller falls back as the Cards screen does).
+inline bool menuUser(AccountUid& out) {
+    static SavedUser cards{"sdmc:/config/CardsNX/settings.json", "user", nullptr};
+    static SavedUser home{"sdmc:/config/CardsNX/home.json", "defaultProfileUid", "defaultProfileEnabled"};
+    const bool haveCards = cards.refresh(), haveHome = home.refresh();
+    SavedUser* in = nullptr;
+    if (haveCards && (!haveHome || cards.mtime >= home.mtime)) in = &cards;
+    else if (haveHome) in = &home;
+    if (!in || !in->have) return false;
+    out = in->uid;
+    return true;
 }
 
 inline const char* userSource(int i) {
-    static constexpr const char* kNames[] = {"none", "menu", "game", "launch", "last opened", "first"};
+    static constexpr const char* kNames[] = {"none", "home screen", "game", "launch", "last opened", "first"};
     return kNames[i];
 }
 
@@ -250,7 +273,7 @@ inline AccountUid user(int* source = nullptr) {
         if (source) *source = s;
         return uid;
     };
-    if (lockedUser(uid)) return from(1);
+    if (menuUser(uid)) return from(1);
     if (openUser(uid)) return from(2);
     {
         std::lock_guard<std::mutex> lk(g_userMu);
