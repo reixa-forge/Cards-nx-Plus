@@ -151,7 +151,37 @@ int main()
     }
     // A real spine is a Switch case's side: 11 by 170.
     assert(near(shelfSpineW(1, true) / shelf::kSpineH, 11.f / 170.f, 0.001f));
-    assert(shelf::kBaseY + shelf::kPlankH < 503.f); // clear of the panel under the row
+    // No panel under the Shelf: its name and details fit under the plank, the open case clear of the top bar.
+    assert(shelf::kBaseY + shelf::kPlankH < shelf::kNameY - 14.f && shelf::kFactsY + 14.f < 704.f);
+    assert(shelf::kBaseY - shelf::kOpenH > 100.f && shelf::kOpenW > 300.f && shelf::kSpineH < shelf::kOpenH);
+    // The 3D case: unturned, its front is exactly the flat cover; turned, the right faces show.
+    {
+        using namespace box;
+        const float w = shelf::kOpenW, h = shelf::kOpenH, d = depth(h), cx = 640.f, cy = 300.f;
+        const P2 tl = onScreen({-w * 0.5f, -h * 0.5f, d * 0.5f}, 0.f, 0.f, cx, cy, d);
+        const P2 br = onScreen({w * 0.5f, h * 0.5f, d * 0.5f}, 0.f, 0.f, cx, cy, d);
+        assert(near(tl.x, cx - w * 0.5f, 0.01f) && near(tl.y, cy - h * 0.5f, 0.01f));
+        assert(near(br.x, cx + w * 0.5f, 0.01f) && near(br.y, cy + h * 0.5f, 0.01f));
+        const P3 front{0.f, 0.f, 1.f}, back{0.f, 0.f, -1.f}, spine{-1.f, 0.f, 0.f}, side{1.f, 0.f, 0.f};
+        const P3 top{0.f, -1.f, 0.f}, bottom{0.f, 1.f, 0.f};
+        auto at = [&](P3 n) { return P3{n.x * w * 0.5f, n.y * h * 0.5f, n.z * d * 0.5f}; };
+        auto sees = [&](P3 n, float yaw, float pitch) { return facing(n, at(n), yaw, pitch, d); };
+        assert(sees(front, 0.f, 0.f) && !sees(back, 0.f, 0.f) && !sees(spine, 0.f, 0.f) && !sees(side, 0.f, 0.f));
+        assert(sees(front, 0.6f, 0.f) && sees(spine, 0.6f, 0.f) && !sees(side, 0.6f, 0.f)); // right: the spine
+        assert(sees(side, -0.6f, 0.f) && !sees(spine, -0.6f, 0.f));
+        assert(sees(back, 3.1f, 0.f) && !sees(front, 3.1f, 0.f));
+        assert(sees(top, 0.f, -0.3f) && !sees(bottom, 0.f, -0.3f) && sees(bottom, 0.f, 0.3f));
+        // Turned a quarter, the spine faces you, as wide as the case is deep (nearer: a little bigger).
+        const P2 s0 = onScreen({-w * 0.5f, 0.f, -d * 0.5f}, kQuarter, 0.f, cx, cy, d);
+        const P2 s1 = onScreen({-w * 0.5f, 0.f, d * 0.5f}, kQuarter, 0.f, cx, cy, d);
+        assert(near(std::abs(s1.x - s0.x), d * kEye / (kEye - (w - d) * 0.5f), 0.1f));
+        const WrapParts p = wrapParts(1000.f, 600.f);
+        assert(near(p.back0, 0.f) && near(p.front1, 1.f) && p.back1 < p.front0);
+        assert(near((p.spine1 - p.spine0) * 1000.f, 600.f * 11.f / 170.f, 0.01f) && near(p.back1, 1.f - p.front0, 0.0001f));
+        assert(near(settle(0.3f), 0.f) && near(settle(1.2f), kQuarter) && near(settle(-2.9f), -2.f * kQuarter));
+        assert(near(settle(3.3f), 2.f * kQuarter)); // (the short way: not round to -pi)
+        assert(near(wrapTurn(4.f * kQuarter), 0.f, 0.001f) && near(wrapTurn(5.f * kQuarter), kQuarter, 0.001f));
+    }
     // List: rows a pitch apart, the chosen one in the middle; the far ones fade
     // and go; the panel beside them is clear of the rows on either side.
     {

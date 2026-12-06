@@ -122,8 +122,9 @@ private:
                kTopCount };
     // kLaunch: the art at full size, for the launch; kStock: the console's own icon (the grid);
     // kTile: the background picture at a card's size (Channels' tiles: a whole page of them);
-    // kSpine: the Shelf's case spine (GameTDB's case scan).
-    enum What { kCard, kBackground, kIcon, kLaunch, kStock, kTile, kSpine };
+    // kSpine: the Shelf's case spine (GameTDB's case scan); kWrap: that scan whole (back, spine
+    // and front), the chosen case's box (Settings > Shelf > 3D cases).
+    enum What { kCard, kBackground, kIcon, kLaunch, kStock, kTile, kSpine, kWrap };
     struct Art {
         std::unique_ptr<nxui::Texture> card, bg, icon;
         ArtKind kind = ArtKind::Banner, bgKind = ArtKind::Banner, iconKind = ArtKind::Icon;
@@ -137,6 +138,8 @@ private:
         std::unique_ptr<nxui::Texture> spine; // kSpine
         bool spineAsked = false;
         bool spineNone = false; // GameTDB has no case scan for it: its cover's strip stands in
+        std::unique_ptr<nxui::Texture> wrap; // kWrap
+        bool wrapAsked = false;
         float bgIn = -10.f;                    // when its background arrived (it sharpens in)
         std::uint64_t lastAccess = 0, selectedTick = 0;
         float cardIn = -10.f; // when it arrived (it fades in)
@@ -161,6 +164,7 @@ private:
             case kStock: return &stockAsked;
             case kTile: return &tileAsked;
             case kSpine: return &spineAsked;
+            case kWrap: return &wrapAsked;
             default: return nullptr;
             }
         }
@@ -311,7 +315,7 @@ private:
         return {b.x + slide, b.y, b.w, b.h};
     }
     void setLayout(layout::Layout to);
-    bool noPanel() const { return wheelOn() || listOn() || spacesOn() || themed(); } // (its name and details are drawn its own way)
+    bool noPanel() const { return wheelOn() || shelfOn() || listOn() || spacesOn() || themed(); } // (its name and details are drawn its own way)
     void drawWheel(nxui::Renderer& r, bool rows); // false: the cover (under the glass); true: the rows (glass, over it)
     // Shelf, List, Spaces (Settings.rowStyle 3, 4, 6): the row's selection and
     // scroll laid out their own way, drawn over the blurred copy (drawCardExtras).
@@ -1505,6 +1509,15 @@ private:
     std::string m_key;        // SteamGridDB
     nxui::Rect dotsRect(nxui::Vec2* arrow = nullptr, int* side = nullptr) const; // the More panel, by its button
     bool realSpines() const { return m_settings.shelfReal; } // (GameTDB's case scans: no login)
+    // Settings > Shelf > 3D cases: the chosen case a box; the right stick turns it (not the row).
+    bool case3d() const { return shelfOn() && m_settings.shelf3d; }
+    bool caseSpin() const;
+    void updateCaseSpin(float dt);
+    void drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float a, float open);
+    float m_spinYaw = 0.f, m_spinPitch = 0.f; // the chosen case's turn (HomeLayout.hpp box::)
+    std::uint64_t m_spinId = 0;               // whose (another chosen: it faces you again)
+    bool m_spinMoving = false;                // turning or settling: drawn at full rate
+    bool m_spinStick = false;                 // last frame reached the row (no screen over it): the stick turns it
     std::atomic<bool> m_netUp{false};    // worker 0 starts the network
     std::atomic<bool> m_netReady{false}; // ...the other workers wait for that first
     int m_startStage = 0;                // what the first frame doesn't need starts after it

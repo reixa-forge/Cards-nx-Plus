@@ -71,6 +71,7 @@ struct Settings {
     bool shelfPlank = true;   // the plank they stand on
     bool shelfIcons = true;   // each spine's icon at its foot
     bool shelfReal = true;    // real spines from GameTDB's case scans (Settings > Shelf)
+    bool shelf3d = true;      // the chosen case as a box the right stick turns (Settings > Shelf)
     bool listRight = false;   // Settings > List: the rows down the right (the picture on the left)
     bool listPlayed = true;   // when each was last played, on its row
     int spacesShown = 1;      // Settings > Spaces: pages side by side 0 three, 1 four, 2 five
@@ -257,6 +258,7 @@ struct Settings {
             shelfPlank = j.value("shelfPlank", shelfPlank);
             shelfIcons = j.value("shelfIcons", shelfIcons);
             shelfReal = j.value("shelfReal", shelfReal);
+            shelf3d = j.value("shelf3d", shelf3d);
             listRight = j.value("listRight", listRight);
             listPlayed = j.value("listPlayed", listPlayed);
             spacesShown = std::clamp(j.value("spacesShown", spacesShown), 0, 2);
@@ -450,6 +452,7 @@ struct Settings {
         j["shelfPlank"] = shelfPlank;
         j["shelfIcons"] = shelfIcons;
         j["shelfReal"] = shelfReal;
+        j["shelf3d"] = shelf3d;
         j["listRight"] = listRight;
         j["listPlayed"] = listPlayed;
         j["spacesShown"] = spacesShown;

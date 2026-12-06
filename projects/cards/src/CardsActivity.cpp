@@ -1294,6 +1294,7 @@ bool CardsActivity::wantsFullRate() const {
     // seconds after the last press, the frames thin out and the disc stutters).
     if (m_chanOpen ? m_chanIn < 1.f || m_chanSwap < 1.f || m_settings.channelDisc : m_chanIn > 0.f) return true;
     if (m_wakeStart && m_wakePresentedFrames < 3) return true; // (LockFramePresented counts real frames)
+    if (m_spinMoving) return true; // the 3D case turning or settling (still: nothing, as before)
     for (float v : {m_intro, m_pageIn, m_detailIn, m_sheen, m_menuIn, m_taskIn, m_logIn, m_pressT, m_bgFade,
                     m_sheetIn, m_sheetRowsIn, m_quickIn, m_powerIn, m_dotsIn, m_optIn, m_optLevelIn, m_pickIn, m_musicIn,
                     m_quickListIn})
@@ -1791,13 +1792,15 @@ void CardsActivity::worker(int index) {
         const std::uint64_t jobStart = armGetSystemTick();
         const Game look = forLookup(job.game); // (renamed: its pictures are found by its real name)
         std::vector<std::uint8_t> data;
-        bool wrap = false; // kSpine: the case's whole wrap came (its spine cut out below)
+        bool wrap = false; // kSpine, kWrap: the case's whole wrap came (its spine cut out below)
         const bool stock = source[0] == 's'; // Pictures from: Stock
         bool provisional = false;           // SteamGridDB didn't answer: a stand-in, not kept as shown
         // Covers, backgrounds and icons as shown last time (by size, box art, SteamGridDB or not).
         // (backgrounds and tiles: the screen's size in the name, "v2": kept by height too since)
-        const int spineH = static_cast<int>(360.f * m_pictureScale); // (the Shelf's open cover is 340 tall)
+        const int spineH = static_cast<int>(360.f * m_pictureScale); // (halved from the scan: ~575 tall, the Shelf's spines are 420)
+        const int wrapH = static_cast<int>(560.f * m_pictureScale);  // (the 3D case: 466 tall, turned and nearer a little more)
         const int shownW = job.what == kSpine ? spineH // (a spine: kept by its height)
+                         : job.what == kWrap ? wrapH
                          : job.what == kCard ? static_cast<int>(300.f * m_pictureScale)
                          : job.what == kIcon ? static_cast<int>(160.f * m_pictureScale)
                          : job.what == kTile ? static_cast<int>((m_settings.channelTiles == 1 ? 352.f : 268.f) * m_pictureScale)
@@ -1806,14 +1809,22 @@ void CardsActivity::worker(int index) {
         // games do; ".if": its plain icon was kept for good under ".it" before (#13).
         const bool forwarder = job.game.homebrew && job.game.path.empty() && job.game.action.empty();
         const std::string shown =
-            (job.what == kCard || job.what == kBackground || job.what == kIcon || job.what == kTile || job.what == kSpine)
+            (job.what == kCard || job.what == kBackground || job.what == kIcon || job.what == kTile || job.what == kSpine
+             || job.what == kWrap)
                     && job.game.action.empty()
                 ? shownPath(job.game.id, std::string(job.what == kSpine ? "s1"
+                                             : job.what == kWrap ? "w1"
                                              : job.what == kCard ? (m_boxArt.load() ? "c1" : "c0")
                                              : job.what == kIcon ? (m_titleArt ? (forwarder ? "if" : "it") : "ip")
                                              : job.what == kTile ? "t2" : "b2")
-                                             + (job.what == kIcon || job.what == kSpine ? (key.empty() ? "" : "k") : source) + "." + std::to_string(shownW))
+                                             + (job.what == kIcon || job.what == kSpine || job.what == kWrap ? (key.empty() ? "" : "k") : source)
+                                             + "." + std::to_string(shownW))
                 : std::string();
+        // One download of a case's scan keeps both: its spine (the shelf) and its whole wrap (the 3D case).
+        const std::string spineShown = job.game.action.empty()
+            ? shownPath(job.game.id, std::string("s1") + (key.empty() ? "" : "k") + "." + std::to_string(spineH)) : std::string();
+        const std::string wrapShown = job.game.action.empty()
+            ? shownPath(job.game.id, std::string("w1") + (key.empty() ? "" : "k") + "." + std::to_string(wrapH)) : std::string();
         // A cover's very small copy: on the SD card (read for every card at once when HOME
         // starts) and kept under the cover (one let go shows that until it's back, not a blank).
         auto makeSmall = [&]() {
@@ -1832,13 +1843,13 @@ void CardsActivity::worker(int index) {
                 if (!std::filesystem::exists(thumbPath(job.game.id, source), ec))
                     writeShown(thumbPath(job.game.id, source), done.small, done.sw, done.sh, done.kind);
             }
-        } else if (job.what == kSpine) { // the Shelf's real spine: GameTDB's case scan, its middle strip
-            done.kind = ArtKind::Box;
+        } else if (job.what == kSpine || job.what == kWrap) { // the Shelf's real spine (GameTDB's case scan, its
+            done.kind = ArtKind::Box;                        // middle strip), or the whole scan (the 3D case)
             bool none = !job.game.action.empty() || job.game.homebrew; // (a game's only: no page entry's or app's)
             std::string got;
             // GameTDB had none: noted on the SD card for a week, not asked again at every start
-            // (each was a trip to GameTDB while HOME came up).
-            const std::string noneMark = shown.empty() ? std::string() : shown + ".none";
+            // (each was a trip to GameTDB while HOME came up). (One mark for both: the same scan.)
+            const std::string noneMark = spineShown.empty() ? std::string() : spineShown + ".none";
             if (!none && !noneMark.empty()) {
                 struct stat st{};
                 none = ::stat(noneMark.c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime < 7 * 24 * 3600;
@@ -1893,14 +1904,29 @@ void CardsActivity::worker(int index) {
             int w = 0, h = 0;
             stbi_uc* px = decodePicture(data.data(), static_cast<int>(data.size()), w, h);
             if (px) {
-                if (wrap) { // a wrap: only its spine, the middle strip
+                if (wrap) { // a wrap: its spine, the middle strip; the whole of it kept too (or, for the 3D case, the strip)
                     int x = 0, sw = w;
                     wrapSpine(w, h, x, sw);
-                    done.rgba.resize(static_cast<size_t>(sw) * h * 4);
+                    std::vector<std::uint8_t> strip(static_cast<size_t>(sw) * h * 4);
                     for (int y = 0; y < h; ++y)
-                        std::memcpy(done.rgba.data() + static_cast<size_t>(y) * sw * 4, px + (static_cast<size_t>(y) * w + x) * 4,
+                        std::memcpy(strip.data() + static_cast<size_t>(y) * sw * 4, px + (static_cast<size_t>(y) * w + x) * 4,
                                     static_cast<size_t>(sw) * 4);
-                    w = sw;
+                    std::vector<std::uint8_t> whole(px, px + static_cast<size_t>(w) * h * 4);
+                    int ww = w, wh = h;
+                    scaleDown(whole, ww, wh, std::max(8, static_cast<int>(static_cast<long long>(w) * wrapH / std::max(1, h))));
+                    int stripW = sw, stripH = h;
+                    shrink(strip, stripW, stripH, std::max(8, static_cast<int>(static_cast<long long>(sw) * spineH / std::max(1, h))));
+                    if (job.what == kSpine) {
+                        if (!wrapShown.empty()) writeShown(wrapShown, whole, ww, wh, ArtKind::Box);
+                        done.rgba = std::move(strip);
+                        w = stripW;
+                        h = stripH;
+                    } else {
+                        if (!spineShown.empty()) writeShown(spineShown, strip, stripW, stripH, ArtKind::Box);
+                        done.rgba = std::move(whole);
+                        w = ww;
+                        h = wh;
+                    }
                 } else {
                     done.rgba.assign(px, px + static_cast<size_t>(w) * h * 4);
                 }
@@ -1909,7 +1935,7 @@ void CardsActivity::worker(int index) {
                 // before, a fixed width: ultra-wide heroes came out too short and were stretched,
                 // and earlier still halving a 1280 banner to 640 was the blur); an icon a wash of
                 // its colours; cards as drawn.
-                const int maxW = job.what == kSpine ? std::max(8, static_cast<int>(static_cast<long long>(w) * spineH / std::max(1, h)))
+                const int maxW = job.what == kSpine || job.what == kWrap ? w // (made above: as it is)
                                : job.what == kLaunch ? coverW(w, h, false)
                                : job.what == kIcon || job.what == kStock ? static_cast<int>(160.f * m_pictureScale)
                                : job.what == kCard ? static_cast<int>(300.f * m_pictureScale) // drawn ~250 wide
@@ -1932,7 +1958,7 @@ void CardsActivity::worker(int index) {
                 // decoded from the .nro each time it scrolled in (from upstream aa7ec35).
                 const bool appIcon = job.game.homebrew && done.kind == ArtKind::Icon
                                   && (job.what == kBackground || (job.what == kCard && !job.game.fullCard));
-                const bool forGood = appIcon || job.what == kSpine
+                const bool forGood = appIcon || job.what == kSpine || job.what == kWrap
                                   || (provisional ? false : job.what == kCard ? done.kind == ArtKind::Grid || done.kind == ArtKind::Box
                                                               || (done.kind == ArtKind::Banner && !m_boxArt.load())
                                       : job.what == kIcon ? !done.again && (done.kind == ArtKind::Title || !m_titleArt
@@ -1969,7 +1995,8 @@ void CardsActivity::worker(int index) {
         if (took > 800.f) { // a picture that took long (the internet, mostly)
             char line[160];
             std::snprintf(line, sizeof(line), "%s for %.60s took %.0f ms%s",
-                          job.what == kBackground ? "background" : job.what == kIcon ? "icon" : job.what == kTile ? "tile" : "card", job.game.name.c_str(),
+                          job.what == kBackground ? "background" : job.what == kIcon ? "icon" : job.what == kTile ? "tile"
+                          : job.what == kSpine ? "spine" : job.what == kWrap ? "case" : "card", job.game.name.c_str(),
                           took, done.rgba.empty() ? " (nothing came)" : "");
             perfLine(line);
         }
@@ -2021,9 +2048,14 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
             if ((chosen && chosen->id == id) || (m_locked && id == m_lockGameId) || id == m_bgId || id == m_bgPrevId
                 || id == m_bgShowId || id == m_bgFromId) continue; // (the backgrounds on screen)
             // (Channels' tiles kept as icons are; a real spine too: ~30 KB, and letting the ones on
-            // screen go swapped them with their covers' strips over and over, build 33)
-            if (!(a.card || a.bg || a.icon || (stockToo && (a.stock || a.tile || a.spine)))) continue;
+            // screen go swapped them with their covers' strips over and over, build 33.) The small
+            // ones (icons, tiles, spines) go only when nothing wants them now: build 39 let the
+            // shelf's far spines go one by one (~100 KB each) to make room for a 3.7 MB
+            // background, and they were fetched again a moment later: dark cases at both ends
+            // and spines flicking in and out as you moved.
             const bool wanted = a.wantPass == m_wantPass;
+            const bool big = a.card || a.bg || a.icon || a.wrap;
+            if (!big && !(stockToo && !wanted && (a.stock || a.tile || a.spine))) continue;
             if (wanted && a.wantDist <= dist) continue;
             if (victim == m_art.end()) {
                 victim = it;
@@ -2044,8 +2076,8 @@ CardsActivity::Admit CardsActivity::reserveArtwork(std::uint64_t bytes, bool sto
     if (stockGoes && !stock) victim = victimFor(true); // (a grid icon never pushes out another)
     if (victim == m_art.end()) return Admit::kNever;
     auto& a = victim->second;
-    a.card.reset(); a.bg.reset(); a.icon.reset();
-    a.cardAsked = a.bgAsked = a.iconAsked = false;
+    a.card.reset(); a.bg.reset(); a.icon.reset(); a.wrap.reset();
+    a.cardAsked = a.bgAsked = a.iconAsked = a.wrapAsked = false;
     if (stockGoes) {
         a.spine.reset();
         a.spineAsked = false;
@@ -2093,7 +2125,8 @@ void CardsActivity::wantArt() {
             return;
         }
         if (m_time < a.retryAt) return;
-        if (what == kSpine && m_time < a.spineRetryAt) return;
+        if ((what == kSpine || what == kWrap) && m_time < a.spineRetryAt) return;
+        if (what == kWrap && a.spineNone) return; // (GameTDB has no scan of it: the box has its cover)
         // No room for it last time, with the selection where it is now: it waits for a move.
         if (a.noRoomMask && (a.noRoomSel != sel() || a.noRoomPage != m_page || m_time >= a.noRoomUntil)) a.noRoomMask = 0;
         if (a.noRoomMask & (1u << what)) return;
@@ -2157,6 +2190,8 @@ void CardsActivity::wantArt() {
             add(s + d, kSpine);
             add(s - d, kSpine);
         }
+    if (case3d()) // the chosen case's whole scan (its box), and its neighbours' (the next one turns at once)
+        for (int d : {0, 1, -1}) add(s + d, kWrap);
     if (gridOn()) {
         // The grid shows the console's own icons: the whole page, then the
         // pages either side; and the backgrounds of the tiles around the cursor.
@@ -2206,7 +2241,8 @@ void CardsActivity::wantArt() {
         for (auto it = m_jobs.begin(); it != m_jobs.end();) {
             auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == it->game.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - s);
-            const int radius = it->what == kCard ? 12 : it->what == kSpine ? shelfReach() : it->what == kStock || it->what == kTile ? 2 * m_gridPer
+            const int radius = it->what == kCard ? 12 : it->what == kSpine ? shelfReach() : it->what == kWrap ? 2
+                             : it->what == kStock || it->what == kTile ? 2 * m_gridPer
                              : it->what == kBackground ? (gridOn() ? m_gridCols : 3) : 2;
             if (it->what != kLaunch && !(m_locked && it->game.id == m_lockGameId) && distance > radius) {
                 if (bool* asked = m_art[it->game.id].askedFor(it->what)) *asked = false;
@@ -2340,20 +2376,21 @@ void CardsActivity::takeArt() {
             const auto& page = games();
             const auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == d.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
-            if (distance > (d.what == kSpine ? shelfReach() : d.what == kCard ? 14 : d.what == kStock || d.what == kTile ? 2 * m_gridPer
+            if (distance > (d.what == kSpine ? shelfReach() : d.what == kWrap ? 2 : d.what == kCard ? 14
+                            : d.what == kStock || d.what == kTile ? 2 * m_gridPer
                             : d.what == kBackground ? (gridOn() ? m_gridCols : 3) : 2)) {
                 if (asked) *asked = false;
                 continue;
             }
         }
         if (d.rgba.empty() && d.none) { // there's none (a spine GameTDB hasn't): not asked again
-            if (d.what == kSpine) {
+            if (d.what == kSpine || d.what == kWrap) { // (the same scan: neither is there)
                 it->second.spineNone = true;
                 wantCovers = true; // (its cover's strip stands in)
             }
             continue;
         }
-        if (d.rgba.empty() && d.what == kSpine) { // GameTDB didn't answer (or rests 5 minutes after 3
+        if (d.rgba.empty() && (d.what == kSpine || d.what == kWrap)) { // GameTDB didn't answer (or rests 5 minutes after 3
             // misses): a minute, not the 1-15 s below. Spines on screen were asked ~4 times a second.
             if (asked) *asked = false;
             it->second.spineRetryAt = m_time + 60.f;
@@ -2381,7 +2418,12 @@ void CardsActivity::takeArt() {
             const auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == d.id; });
             dist = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
         }
-        const Admit admit = reserveArtwork(needed, d.what == kStock, d.spare, dist);
+        // A spine (~30-100 KB) on screen never waits for room: a few MB past the budget hold a whole
+        // shelf of them, and one that waited stayed a dark case until the selection moved.
+        constexpr std::uint64_t kSpineSlack = 6ull << 20;
+        const Admit admit = d.what == kSpine && !d.spare && app().gpu().imageMemoryUsed() + needed <= kArtworkBudget + kSpineSlack
+                                ? Admit::kYes
+                                : reserveArtwork(needed, d.what == kStock, d.spare, dist);
         if (admit != Admit::kYes && d.spare) { // read ahead, and no room: it waits until it's near
             if (asked) *asked = false;
             m_spareFullUntil = m_time + 20.f;
@@ -2430,6 +2472,8 @@ void CardsActivity::takeArt() {
             it->second.stock = std::move(tex);
         } else if (d.what == kSpine) {
             it->second.spine = std::move(tex);
+        } else if (d.what == kWrap) {
+            it->second.wrap = std::move(tex);
         } else if (d.what == kTile) {
             it->second.tile = std::move(tex);
             it->second.tileKind = d.kind;
@@ -2718,6 +2762,7 @@ void CardsActivity::requeueArt() {
         if (!art.stock) art.stockAsked = false;
         if (!art.tile) art.tileAsked = false;
         if (!art.spine) art.spineAsked = false;
+        if (!art.wrap) art.wrapAsked = false;
     }
     wantArt();
 }
@@ -5893,8 +5938,10 @@ CardsActivity::MenuItem CardsActivity::plusItem(plus::Entry e, const Game& g) {
             auto it = m_art.find(id);
             if (it != m_art.end()) {
                 it->second.cardAsked = it->second.bgAsked = it->second.tileAsked = it->second.spineAsked = false;
+                it->second.wrapAsked = it->second.spineNone = false;
                 app().gpu().waitIdle(); // they may still be drawing
                 it->second.spine.reset();
+                it->second.wrap.reset();
                 it->second.card.reset();
                 it->second.bg.reset();
                 it->second.tile.reset();
@@ -10004,6 +10051,12 @@ void CardsActivity::buildSettings() {
             save();
             if (realSpines()) wantArt();
         }, "Each case's real spine, from GameTDB's case scans (nothing to sign up for). None found: cut from its cover"));
+    shelfTab.rows.push_back(toggle("3D cases", [this]() { return m_settings.shelf3d; },
+        [this, save]() {
+            m_settings.shelf3d = !m_settings.shelf3d;
+            save();
+            if (m_settings.shelf3d) wantArt();
+        }, "The chosen game as a real case: its spine and back from GameTDB's case scans. The right stick turns it round"));
     m_sheet.push_back(std::move(shelfTab));
 
     Section listTab{"List", "menu", {}};
@@ -13085,6 +13138,7 @@ void CardsActivity::onUpdate(float dt) {
     }
     m_time += dt;
     if (!app().deepIdle()) m_decoTime += dt;
+    updateCaseSpin(dt);
     updateNotices(dt);
     updateStorage();
     perfMark("start-up");
@@ -13785,10 +13839,13 @@ void CardsActivity::onUpdate(float dt) {
     auto& in = app().input();
     using B = nxui::Button;
     const bool aDown = in.isDown(B::A), bDown = in.isDown(B::B);
-    const bool upDown = in.isDown(B::DUp) || in.isDown(B::LStickU) || in.isDown(B::RStickU);
-    const bool downDown = in.isDown(B::DDown) || in.isDown(B::LStickD) || in.isDown(B::RStickD);
-    const bool leftDown = in.isDown(B::DLeft) || in.isDown(B::LStickL) || in.isDown(B::RStickL);
-    const bool rightDown = in.isDown(B::DRight) || in.isDown(B::LStickR) || in.isDown(B::RStickR);
+    // (3D cases: the right stick turns the chosen case, it doesn't move along the row.)
+    const bool rs = !caseSpin();
+    const bool upDown = in.isDown(B::DUp) || in.isDown(B::LStickU) || (rs && in.isDown(B::RStickU));
+    const bool downDown = in.isDown(B::DDown) || in.isDown(B::LStickD) || (rs && in.isDown(B::RStickD));
+    const bool leftDown = in.isDown(B::DLeft) || in.isDown(B::LStickL) || (rs && in.isDown(B::RStickL));
+    const bool rightDown = in.isDown(B::DRight) || in.isDown(B::LStickR) || (rs && in.isDown(B::RStickR));
+    m_spinStick = false; // (set again below once no screen is over the row)
 
     if (m_logOpen) {
         updateLog();
@@ -13877,10 +13934,11 @@ void CardsActivity::onUpdate(float dt) {
         return;
     }
     if (m_settings.xmbView && !m_moving && m_zone != Zone::Top && updateCross(dt)) return;
+    m_spinStick = true;
 
     // Left / right: repeating while held.
-    const bool left = in.isHeld(B::DLeft) || in.isHeld(B::LStickL) || in.isHeld(B::RStickL);
-    const bool right = in.isHeld(B::DRight) || in.isHeld(B::LStickR) || in.isHeld(B::RStickR);
+    const bool left = in.isHeld(B::DLeft) || in.isHeld(B::LStickL) || (rs && in.isHeld(B::RStickL));
+    const bool right = in.isHeld(B::DRight) || in.isHeld(B::LStickR) || (rs && in.isHeld(B::RStickR));
     int move = 0;
     if (leftDown) {
         move = -1;
@@ -13897,8 +13955,8 @@ void CardsActivity::onUpdate(float dt) {
     // The wheel: up / down go along it too, repeating while held.
     int wheelMove = 0;
     if (vertical() && (m_zone == Zone::Cards || m_moving)) { // (Wheel, List)
-        const bool up = in.isHeld(B::DUp) || in.isHeld(B::LStickU) || in.isHeld(B::RStickU);
-        const bool down = in.isHeld(B::DDown) || in.isHeld(B::LStickD) || in.isHeld(B::RStickD);
+        const bool up = in.isHeld(B::DUp) || in.isHeld(B::LStickU) || (rs && in.isHeld(B::RStickU));
+        const bool down = in.isHeld(B::DDown) || in.isHeld(B::LStickD) || (rs && in.isHeld(B::RStickD));
         if (upDown || downDown) {
             wheelMove = upDown ? -1 : 1;
             m_wheelRepeat = 0.32f;
@@ -17755,13 +17813,16 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             ArtKind kind = ArtKind::Icon;
             gamePicture(g, true, &kind);
             const float spine = 1.f - t;
+            const bool box = i == s && case3d(); // (Settings > Shelf > 3D cases)
+            if (box) drawCase3d(r, g, rc, a, t);
             // Its real spine (GameTDB's case scan, Settings > Shelf), turning into the cover as it opens.
             const auto art = m_art.find(g.id);
             const nxui::Texture* real = art != m_art.end() && art->second.spine && art->second.spine->valid() ? art->second.spine.get() : nullptr;
             // (Real spines: one not here yet is a plain case, not its cover's strip first and the
             // scan a moment later; the strip only where GameTDB has none.)
             const bool pending = !real && shelfReal() && !(art != m_art.end() && art->second.spineNone);
-            if (real && realSpines()) {
+            if (box) {
+            } else if (real && realSpines()) {
                 if (t > 0.01f) ownLookPicture(r, g, rc, radius, a * t, true);
                 if (spine > 0.01f) r.drawTextureRounded(real, rc, radius, kWhite.withAlpha(a * spine));
             } else if (pending) {
@@ -17770,7 +17831,7 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             } else {
                 ownLookPicture(r, g, rc, radius, a, true);
             }
-            if (spine > 0.01f && !(real && realSpines())) { // (a real one has its own sides and logo)
+            if (spine > 0.01f && !box && !(real && realSpines())) { // (a real one has its own sides and logo)
                 // A case's side: darker toward its edges, a light line down the front.
                 const float edge = std::min(8.f, rc.width * 0.18f);
                 r.drawRoundedRect({rc.x, rc.y, edge, rc.height}, nxui::Color(0.f, 0.f, 0.f, 0.32f * spine * a), radius);
@@ -17786,11 +17847,161 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             if (isRunning(g.id)) r.drawCircle({rc.x + rc.width * 0.5f, rc.y - 12.f}, 6.f, kGreen.withAlpha(a), 16);
             if (isFavourite(g.id) && spine > 0.5f)
                 icon(r, "star", rc.x + rc.width * 0.5f, rc.y + 16.f, 16.f, nxui::Color(1.f, 0.8f, 0.2f, a * spine));
-            if (t > 0.01f) {
+            if (t > 0.01f && !box) {
                 const float ring = m_zone == Zone::Cards ? 0.85f + 0.15f * std::sin(m_decoTime * 4.f) : 0.55f;
                 r.drawRoundedRectOutline(rc, accent(ring * t * a), radius, 3.5f);
             }
         }
+    // The chosen one's name and details, one line each under the plank (no panel: the cases
+    // are the screen's, bigger and easier to read).
+    const Game* gp = s >= 0 && s < n ? &page[(size_t)s] : nullptr;
+    const float da = base * easeOut(m_detailIn);
+    if (gp && da > 0.01f) {
+        using namespace layout::shelf;
+        const Game& g = *gp;
+        const float room = 1100.f, dy = 8.f * (1.f - easeOut(m_detailIn));
+        const float ts = fitScale(m_fTitle, g.name, room);
+        const std::string name = fit(m_fTitle, g.name, room, ts);
+        textMid(r, m_fTitle, name, kMidX - measured(m_fTitle, name).x * ts * 0.5f, kNameY + dy, kWhite.withAlpha(da), ts);
+        std::string about;
+        if (!g.action.empty()) about = g.author;
+        else if (g.homebrew && !g.path.empty()) about = g.author.empty() ? tr("Homebrew") : trf("Homebrew by {author}", {g.author});
+        else if (isRunning(g.id)) about = playTime(g.playSeconds) + "   " + tr("Open now: Resume carries on");
+        else about = playTime(g.playSeconds) + "   " + lastPlayed(g.lastPlayed);
+        if (!g.version.empty()) {
+            const std::string vn = versionName(g.version);
+            about += "   " + (vn.empty() ? g.version : vn);
+        }
+        const std::string facts = fit(m_fBody, about, room);
+        textMid(r, m_fBody, facts, kMidX - measured(m_fBody, facts).x * 0.5f, kFactsY + dy, kMuted.withAlpha(da));
+    }
+}
+
+// Settings > Shelf > 3D cases: the chosen case as a box, a little turned so its spine shows;
+// the right stick turns it round (and tips it, a look at its top or bottom), and let go it
+// settles on the nearest face. Its front is its cover as chosen (SteamGridDB or stock); its
+// spine and back come from GameTDB's scan of the case (kWrap), a plain case's sides until then
+// (or where there's none). `open`: how far it has turned from a spine to face you (drawShelf's t).
+void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float a, float open) {
+    using namespace layout::box;
+    if (a <= 0.01f || at.width <= 1.f || at.height <= 1.f) return;
+    auto ok = [](const auto& t) { return t && t->valid(); };
+    const auto it = m_art.find(g.id);
+    const Art* art = it != m_art.end() ? &it->second : nullptr;
+    const nxui::Texture* wrap = art && ok(art->wrap) ? art->wrap.get() : nullptr;
+    const nxui::Texture* spineTex = art && ok(art->spine) && realSpines() ? art->spine.get() : nullptr;
+    ArtKind kind = ArtKind::Icon;
+    const nxui::Texture* cover = gamePicture(g, true, &kind);
+    // An icon (or a wide banner) is no case's front: on glass as always, unless the scan has one.
+    const bool coverFront = cover && kind != ArtKind::Icon && kind != ArtKind::Banner;
+    if (!coverFront && !wrap) {
+        ownLookPicture(r, g, at, 5.f + (kCardRadius - 5.f) * open, a, true);
+        return;
+    }
+    const WrapParts parts = wrap ? wrapParts(static_cast<float>(wrap->width()), static_cast<float>(wrap->height())) : WrapParts{};
+    nxui::Rect frontUv{parts.front0, 0.f, parts.front1 - parts.front0, 1.f};
+    const nxui::Texture* front = wrap;
+    if (coverFront) { // cropped to the case's shape as drawCover does (a box cover's red band left out)
+        const float tw = static_cast<float>(std::max(1, cover->width())), th0 = static_cast<float>(std::max(1, cover->height()));
+        const float trim = kind == ArtKind::Box ? 0.125f : 0.f, th = th0 * (1.f - trim);
+        const float scale = std::max(at.width / tw, at.height / th);
+        const float sw = at.width / scale, sh = at.height / scale;
+        frontUv = {(tw - sw) * 0.5f / tw, (th0 * trim + (th - sh) * 0.5f) / th0, sw / tw, sh / th0};
+        front = cover;
+    }
+    const float hw = at.width * 0.5f, hh = at.height * 0.5f, d = depth(at.height), hd = d * 0.5f;
+    const float cx = at.x + hw, cy = at.y + hh;
+    const float yaw = m_spinYaw + kRestYaw * open, pitch = m_spinPitch * open;
+    const float lx = -0.25f / 0.9975f, ly = -0.35f / 0.9975f, lz = 0.9f / 0.9975f; // (light: from the top left, in front)
+    const nxui::Color plastic(0.80f, 0.10f, 0.08f, 1.f); // (a Switch case's red)
+    auto face = [&](const P3 (&c)[4], P3 n, const nxui::Texture* tex, const nxui::Rect& uv, const nxui::Color& col, float alpha,
+                    int cols, int rows) {
+        if (alpha <= 0.01f) return;
+        const P3 mid{(c[0].x + c[2].x) * 0.5f, (c[0].y + c[2].y) * 0.5f, (c[0].z + c[2].z) * 0.5f};
+        if (!facing(n, mid, yaw, pitch, d)) return;
+        const P3 tn = turn(n, yaw, pitch);
+        const float k = std::clamp(0.55f + 0.55f * (tn.x * lx + tn.y * ly + tn.z * lz), 0.4f, 1.f);
+        const nxui::Color tint(col.r * k, col.g * k, col.b * k, col.a * alpha);
+        auto point = [&](float fu, float fv) {
+            const P3 p{c[0].x + (c[1].x - c[0].x) * fu + (c[3].x - c[0].x) * fv,
+                       c[0].y + (c[1].y - c[0].y) * fu + (c[3].y - c[0].y) * fv,
+                       c[0].z + (c[1].z - c[0].z) * fu + (c[3].z - c[0].z) * fv};
+            const P2 q = onScreen(p, yaw, pitch, cx, cy, d);
+            return nxui::Vec2(q.x, q.y);
+        };
+        // In strips: each piece is drawn flat (affine), so a big face turned away bends less.
+        for (int j = 0; j < rows; ++j)
+            for (int i = 0; i < cols; ++i) {
+                const float u0 = static_cast<float>(i) / cols, u1 = static_cast<float>(i + 1) / cols;
+                const float v0 = static_cast<float>(j) / rows, v1 = static_cast<float>(j + 1) / rows;
+                const nxui::Vec2 q[4] = {point(u0, v0), point(u1, v0), point(u1, v1), point(u0, v1)};
+                if (tex) {
+                    r.drawTextureQuad(tex, q, {uv.x + uv.width * u0, uv.y + uv.height * v0, uv.width / cols, uv.height / rows}, tint);
+                } else {
+                    r.drawTriangle(q[0], q[1], q[2], tint);
+                    r.drawTriangle(q[0], q[2], q[3], tint);
+                }
+            }
+    };
+    const nxui::Rect whole{0.f, 0.f, 1.f, 1.f};
+    // Front (z toward you), back, spine (left), the opening side (right), top, bottom: corners
+    // top left, top right, bottom right, bottom left as each is seen from outside.
+    const P3 cFront[4] = {{-hw, -hh, hd}, {hw, -hh, hd}, {hw, hh, hd}, {-hw, hh, hd}};
+    const P3 cBack[4] = {{hw, -hh, -hd}, {-hw, -hh, -hd}, {-hw, hh, -hd}, {hw, hh, -hd}};
+    const P3 cSpine[4] = {{-hw, -hh, -hd}, {-hw, -hh, hd}, {-hw, hh, hd}, {-hw, hh, -hd}};
+    const P3 cSide[4] = {{hw, -hh, hd}, {hw, -hh, -hd}, {hw, hh, -hd}, {hw, hh, hd}};
+    const P3 cTop[4] = {{-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, -hh, hd}, {-hw, -hh, hd}};
+    const P3 cBottom[4] = {{-hw, hh, hd}, {hw, hh, hd}, {hw, hh, -hd}, {-hw, hh, -hd}};
+    if (wrap) face(cBack, {0.f, 0.f, -1.f}, wrap, {parts.back0, 0.f, parts.back1 - parts.back0, 1.f}, kWhite, a, 8, 4);
+    else face(cBack, {0.f, 0.f, -1.f}, nullptr, whole, plastic, a, 1, 1);
+    if (wrap) face(cSpine, {-1.f, 0.f, 0.f}, wrap, {parts.spine0, 0.f, parts.spine1 - parts.spine0, 1.f}, kWhite, a, 1, 4);
+    else if (spineTex) face(cSpine, {-1.f, 0.f, 0.f}, spineTex, whole, kWhite, a, 1, 4);
+    else face(cSpine, {-1.f, 0.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
+    face(cSide, {1.f, 0.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
+    face(cTop, {0.f, -1.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
+    face(cBottom, {0.f, 1.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
+    // The front: while it turns from a spine to face you, its spine (or a plain case) under the cover.
+    const float rest = 1.f - open;
+    const bool pending = !spineTex && shelfReal() && !(art && art->spineNone);
+    if (rest > 0.01f && spineTex) face(cFront, {0.f, 0.f, 1.f}, spineTex, whole, kWhite, a * rest, 1, 4);
+    else if (rest > 0.01f && pending) face(cFront, {0.f, 0.f, 1.f}, nullptr, whole, nxui::Color(0.16f, 0.16f, 0.18f, 1.f), a * rest, 1, 1);
+    face(cFront, {0.f, 0.f, 1.f}, front, frontUv, kWhite, a * (spineTex || pending ? open : 1.f), 8, 4);
+}
+
+bool CardsActivity::caseSpin() const {
+    return case3d() && m_zone == Zone::Cards && !m_moving && !m_settings.xmbView;
+}
+
+// The 3D case's turn, every frame: the right stick turns it (only with no screen over the
+// row); let go, it settles on its nearest face; another case chosen faces you again. Drawn at
+// full rate only while it moves (still, HOME idles as before).
+void CardsActivity::updateCaseSpin(float dt) {
+    using namespace layout::box;
+    const Game* g = case3d() ? current() : nullptr;
+    const std::uint64_t id = g ? g->id : 0;
+    if (id != m_spinId) {
+        m_spinId = id;
+        m_spinYaw = m_spinPitch = 0.f;
+    }
+    const bool stick = m_spinStick && id != 0 && caseSpin();
+    auto& in = app().input();
+    constexpr float kDead = 0.22f;
+    const float rx = stick ? std::clamp(in.rightStickX(), -1.f, 1.f) : 0.f, ry = stick ? std::clamp(in.rightStickY(), -1.f, 1.f) : 0.f;
+    const float step = std::min(dt, 0.05f);
+    const float wasYaw = m_spinYaw, wasPitch = m_spinPitch;
+    if (std::abs(rx) > kDead) { // (squared: slow near the middle, for a careful look)
+        const float push = (std::abs(rx) - kDead) / (1.f - kDead);
+        m_spinYaw += std::copysign(push * push, rx) * kSpinSpeed * step;
+    } else {
+        const float to = settle(m_spinYaw);
+        m_spinYaw += (to - m_spinYaw) * std::min(1.f, step * 12.f);
+        if (std::abs(to - m_spinYaw) < 0.002f) m_spinYaw = wrapTurn(to);
+    }
+    const float pitchTo = std::abs(ry) > kDead ? ry * kMaxPitch : 0.f; // (up: its front up, the bottom shows)
+    m_spinPitch += (pitchTo - m_spinPitch) * std::min(1.f, step * 12.f);
+    if (std::abs(pitchTo - m_spinPitch) < 0.002f) m_spinPitch = pitchTo;
+    m_spinMoving = m_spinYaw != wasYaw || m_spinPitch != wasPitch;
+    if (m_spinMoving) app().requestRedraw();
 }
 
 // List (Settings.rowStyle 4): the page as plain rows down one side, the chosen one

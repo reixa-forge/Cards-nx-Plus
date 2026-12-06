@@ -172,11 +172,13 @@ inline Crop wideCrop(float w, float h, float aspect = 16.f / 9.f) {
 // apart and nothing overlaps.
 namespace shelf {
 constexpr float kMidX = 640.f;
-constexpr float kBaseY = 470.f;                   // where they stand (the plank's top)
-constexpr float kOpenW = 240.f, kOpenH = 340.f;   // the chosen one: a case cover's shape (as the cards)
-constexpr float kSpineH = 300.f;
+// Big and legible: no panel under it (its name and details are one line under the plank).
+constexpr float kBaseY = 600.f;                   // where they stand (the plank's top)
+constexpr float kOpenH = 466.f, kOpenW = kOpenH * 240.f / 340.f; // the chosen one: a case cover's shape (as the cards)
+constexpr float kSpineH = 420.f;
 constexpr float kGap = 8.f;
 constexpr float kPlankH = 12.f;
+constexpr float kNameY = 638.f, kFactsY = 672.f;  // the chosen one's name and details, under the plank
 constexpr int kJump = 8;                          // L / R: spines a jump
 // Real spines (GameTDB's case scans) keep a Switch case's own shape, 11 mm deep by 170 tall:
 // stretched to the made-up widths they looked squashed.
@@ -211,6 +213,65 @@ inline ShelfSlot shelfSlot(float rel, int size = 1, bool real = false) {
     s.shown = s.x < 1290.f && s.x + s.w > -10.f;
     return s;
 }
+
+// The chosen case as a box (Settings > Shelf > 3D cases): its front where the flat cover
+// was (z 0, facing you), as deep as a Switch case (11 by 170) behind it, turned about its
+// own middle (yaw: about the upright, positive turns its front to the right and shows the
+// spine; pitch: about the level, negative tips its top toward you). Seen in perspective
+// from kEye in front of the screen. The wrap (GameTDB's case scan) is back | spine | front.
+namespace box {
+constexpr float kEye = 1700.f;
+constexpr float kMaxPitch = 0.42f;   // the right stick's up / down: a look at the top or the bottom
+constexpr float kSpinSpeed = 3.6f;   // radians a second at the stick's edge
+constexpr float kRestYaw = 0.2f;     // at rest a little turned: its spine shows (a box, not a picture)
+constexpr float kQuarter = 1.5707963f;
+struct P3 {
+    float x = 0.f, y = 0.f, z = 0.f;
+};
+struct P2 {
+    float x = 0.f, y = 0.f;
+};
+inline P3 turn(P3 p, float yaw, float pitch) {
+    const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+    const P3 a{p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy};
+    return {a.x, a.y * cp - a.z * sp, a.y * sp + a.z * cp};
+}
+inline float depth(float h) { return h * 11.f / 170.f; }
+// A point of the box (from its middle; x right, y down, z toward you) on the screen: the
+// front's middle at (cx, cy). The middle sits half the depth behind the screen.
+inline P2 onScreen(P3 p, float yaw, float pitch, float cx, float cy, float d) {
+    P3 q = turn(p, yaw, pitch);
+    q.z -= d * 0.5f;
+    const float k = kEye / std::max(1.f, kEye - q.z);
+    return {cx + q.x * k, cy + q.y * k};
+}
+// Whether a face with outward normal n through point c (both before turning) faces the eye.
+inline bool facing(P3 n, P3 c, float yaw, float pitch, float d) {
+    const P3 tn = turn(n, yaw, pitch);
+    P3 tc = turn(c, yaw, pitch);
+    tc.z -= d * 0.5f;
+    return tn.x * -tc.x + tn.y * -tc.y + tn.z * (kEye - tc.z) > 0.f;
+}
+// The wrap's parts (u from 0 to 1): back, spine, front, for a wrap w by h.
+struct WrapParts {
+    float back0 = 0.f, back1 = 0.f, spine0 = 0.f, spine1 = 0.f, front0 = 0.f, front1 = 1.f;
+};
+inline WrapParts wrapParts(float w, float h) {
+    WrapParts p;
+    if (w <= 0.f) return p;
+    const float sw = std::min(w, h * 11.f / 170.f);
+    p.back1 = p.spine0 = (w - sw) * 0.5f / w;
+    p.spine1 = p.front0 = (w + sw) * 0.5f / w;
+    return p;
+}
+// Where a let-go spin settles: the nearest face (front, a side, the back), the short way.
+inline float settle(float yaw) { return std::round(yaw / kQuarter) * kQuarter; }
+// The same turn in -pi..pi (once settled: no spin back the long way).
+inline float wrapTurn(float yaw) {
+    const float twoPi = 4.f * kQuarter;
+    return yaw - twoPi * std::round(yaw / twoPi);
+}
+} // namespace box
 
 // ---------------------------------------------------------------- List
 // A plain list of the page down one side, the chosen row in the middle, and a
