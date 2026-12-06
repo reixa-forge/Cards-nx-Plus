@@ -831,6 +831,8 @@ bool CardsActivity::onCreate() {
     startStep("language table read");
     m_boxArt = m_settings.boxArt;
     m_stockArt = m_settings.stockArt;
+    for (const std::string& id : m_settings.stockGames) m_stockIds.insert(std::strtoull(id.c_str(), nullptr, 16));
+    for (const std::string& id : m_settings.steamGames) m_steamIds.insert(std::strtoull(id.c_str(), nullptr, 16));
     m_titleArt = m_settings.titlePics;
     applyTheme();
     m_clock24 = m_settings.clock24;
@@ -1072,18 +1074,17 @@ bool CardsActivity::onCreate() {
     // Every game's very small cover, read and decoded off the screen's thread
     // while HOME starts (a few KB each, all together one card transaction):
     // each card shows its cover at once, the full one fades in over it.
-    std::vector<std::uint64_t> thumbIds;
-    for (const Game& g : games()) thumbIds.push_back(g.id);
-    const std::string thumbSource = artSource(); // (m_key is read above)
-    m_thumbsJob = std::async(std::launch::async, [thumbIds, thumbSource]() {
+    std::vector<std::pair<std::uint64_t, const char*>> thumbIds; // (and each one's source: m_key is read above)
+    for (const Game& g : games()) thumbIds.emplace_back(g.id, artSource(g.id));
+    m_thumbsJob = std::async(std::launch::async, [thumbIds]() {
         offScreenCore();
         std::vector<ThumbPixels> out;
-        for (std::uint64_t id : thumbIds) {
+        for (const auto& [id, thumbSource] : thumbIds) {
             int w = 0, h = 0;
             ArtKind kind = ArtKind::Grid;
             std::vector<std::uint8_t> rgba;
             // (not an eShop banner's: that card is glass, see glassCard)
-            if (readShown(thumbPath(id, thumbSource.c_str()), rgba, w, h, kind) && kind != ArtKind::Banner)
+            if (readShown(thumbPath(id, thumbSource), rgba, w, h, kind) && kind != ArtKind::Banner)
                 out.push_back({id, std::move(rgba), w, h, kind});
         }
         threadDone();
@@ -1700,7 +1701,7 @@ void CardsActivity::worker(int index) {
                 from.pop_front();
                 haveJob = true;
                 key = m_key; // (Settings > Pictures can change it: copied under the lock)
-                source = artSource();
+                source = artSource(job.game.id);
             }
         }
         // Nextendo's players every 3 minutes, when they're shown and awake, even
@@ -5695,6 +5696,35 @@ void CardsActivity::moveCardTo(const Game& g, int from, int to) {
     say(trf("{game} moved to {page}", {game.name, pageName(to)}));
 }
 
+// One game's pictures from SteamGridDB or Stock, over Settings > Pictures > Pictures from
+// (the same as that: no pick kept). Each source's pictures stay on the SD card.
+void CardsActivity::setPictureSource(std::uint64_t id, bool stock) {
+    const std::string hex = idText(id);
+    auto drop = [&](std::vector<std::string>& list) { list.erase(std::remove(list.begin(), list.end(), hex), list.end()); };
+    drop(m_settings.stockGames);
+    drop(m_settings.steamGames);
+    {
+        std::lock_guard<std::mutex> lk(m_mu); // (the workers read them)
+        m_stockIds.erase(id);
+        m_steamIds.erase(id);
+        if (stock != m_stockArt.load()) (stock ? m_stockIds : m_steamIds).insert(id);
+    }
+    if (stock != m_stockArt.load()) (stock ? m_settings.stockGames : m_settings.steamGames).push_back(hex);
+    m_settings.save();
+    auto it = m_art.find(id);
+    if (it != m_art.end()) { // its card and background again, from the other source
+        it->second.cardAsked = it->second.bgAsked = it->second.tileAsked = false;
+        app().gpu().waitIdle(); // they may still be drawing
+        it->second.card.reset();
+        it->second.bg.reset();
+        it->second.tile.reset();
+    }
+    m_thumbs.erase(id); // (the other source's small copy)
+    wantArt();
+    m_audio.play("toggle_on");
+    say(stock ? "This game uses stock pictures." : "This game uses SteamGridDB's pictures.");
+}
+
 // One entry of the + sheet (plus::entries says which, and when).
 CardsActivity::MenuItem CardsActivity::plusItem(plus::Entry e, const Game& g) {
     using E = plus::Entry;
@@ -5846,6 +5876,14 @@ CardsActivity::MenuItem CardsActivity::plusItem(plus::Entry e, const Game& g) {
             wantArt();
         });
         item.glyph = "copy";
+        break;
+    }
+    case E::PictureSource: {
+        const std::uint64_t id = g.id;
+        const bool stock = stockFor(id);
+        item = action(stock ? "Use SteamGridDB pictures" : "Use stock pictures", [this, id, stock]() { setPictureSource(id, !stock); });
+        item.glyph = "copy";
+        item.detail = "This game's card and background only (Settings > Pictures: every game)";
         break;
     }
     case E::DownloadPictures: {
@@ -10721,8 +10759,11 @@ void CardsActivity::saveAllPictures(bool quiet) {
     m_saveAllDone = 0;
     m_saveAllStop = false;
     const std::string key = m_key;
-    const bool boxArt = m_boxArt, title = m_titleArt, stock = m_stockArt;
-    m_saveAllJob = std::async(std::launch::async, [this, games, key, boxArt, title, stock, quiet]() {
+    const bool boxArt = m_boxArt, title = m_titleArt;
+    std::set<std::uint64_t> stockIds; // (each game's source, read here: the screen's thread changes them)
+    for (const Game& g : games)
+        if (stockFor(g.id)) stockIds.insert(g.id);
+    m_saveAllJob = std::async(std::launch::async, [this, games, key, boxArt, title, stockIds, quiet]() {
         offScreenCore();
         // A copy of each you can open on a computer: pictures/<game>/cover, background, title.
         auto folderOf = [](std::string name) {
@@ -10748,6 +10789,7 @@ void CardsActivity::saveAllPictures(bool quiet) {
                 continue;
             }
             ArtKind kind = ArtKind::Icon, bgKind = ArtKind::Icon;
+            const bool stock = stockIds.count(g.id) > 0;
             const std::vector<std::uint8_t> card = cardArt(look, stock ? std::string() : key, boxArt, kind, stock);
             const std::vector<std::uint8_t> bg = backgroundArt(look, stock ? std::string() : key, bgKind, stock);
             const std::vector<std::uint8_t> pic = title ? titleArt(look, key) : std::vector<std::uint8_t>();

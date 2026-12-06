@@ -38,6 +38,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1535,7 +1536,14 @@ private:
     // Covers, backgrounds and their small copies are kept as shown per source: "" no key,
     // "g" SteamGridDB (was "k": those could hold a stock picture kept while SteamGridDB
     // didn't answer, or an eShop banner from before the key), "s" Stock. (Not "K": FAT32.)
-    const char* artSource() const { return m_stockArt.load() ? "s" : m_key.empty() ? "" : "g"; }
+    // A game's own pick (+ > Appearance) over Settings > Pictures > Pictures from. The sets are
+    // changed on the screen's thread under m_mu; workers read them under m_mu.
+    std::set<std::uint64_t> m_stockIds, m_steamIds;
+    bool stockFor(std::uint64_t id) const {
+        return m_stockIds.count(id) ? true : m_steamIds.count(id) ? false : m_stockArt.load();
+    }
+    const char* artSource(std::uint64_t id) const { return stockFor(id) ? "s" : m_key.empty() ? "" : "g"; }
+    void setPictureSource(std::uint64_t id, bool stock); // + > Appearance > Use stock / SteamGridDB pictures
     std::atomic<bool> m_titleArt{true}; // Settings > Look > Title pictures
     std::atomic<bool> m_clock24{true};
     std::atomic<bool> m_downloading{false}; // BrowseNX

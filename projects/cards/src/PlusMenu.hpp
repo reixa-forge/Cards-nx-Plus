@@ -13,7 +13,8 @@ enum class Entry : std::uint8_t {
     Rename, CardPicture, BackgroundPicture, TitlePicture, IconPicture, FullCard, DownloadPictures,
     Details, AboutGame, Note, CopyMusic,
     SearchGames, PanelButton, Hide,
-    OpenApplet, Achievements // (from CardsNX: a .nro in applet mode; a game's achievements)
+    OpenApplet, Achievements, // (from CardsNX: a .nro in applet mode; a game's achievements)
+    PictureSource // Use stock / SteamGridDB pictures, this game only
 };
 
 enum class Level : std::uint8_t { Top, MoveTo, Appearance, Info, More };
@@ -46,6 +47,7 @@ inline std::vector<Entry> entries(Level level, const Card& c)
         add(!c.get, Entry::Rename);
         add(c.installed, Entry::CardPicture);
         add(c.installed, Entry::BackgroundPicture);
+        add(c.installed, Entry::PictureSource);
         add(c.installed, Entry::TitlePicture);
         add(c.installed, Entry::IconPicture);
         add(c.installed && c.homebrew, Entry::FullCard);

@@ -104,6 +104,7 @@ struct Settings {
     std::vector<std::string> mediaIn, mediaOut;
     std::vector<std::string> gamesIn, gamesOut; // moved by hand onto / off the Games page (ports, ...)
     std::vector<std::string> fullCards;         // homebrew drawn as games' cards (+ > Show as a full card)
+    std::vector<std::string> stockGames, steamGames; // + > Appearance > Use stock / SteamGridDB pictures: one game's own pick over Settings > Pictures (16-hex ids)
     std::uint64_t nroHash = 0;  // the .nro files at the last full read (homebrewHash)
     int titles = -1;            // the installed titles then (installedTitleCount)
     bool askUser = false;       // starting a game asks who's playing, as Nintendo's HOME does
@@ -323,6 +324,8 @@ struct Settings {
             gamesIn = j.value("gamesIn", gamesIn);
             gamesOut = j.value("gamesOut", gamesOut);
             fullCards = j.value("fullCards", fullCards);
+            stockGames = j.value("stockGames", stockGames);
+            steamGames = j.value("steamGames", steamGames);
             nroHash = j.value("nroHash", nroHash);
             titles = j.value("titles", titles);
             askUser = j.value("askUser", askUser);
@@ -410,7 +413,7 @@ struct Settings {
                             {"sounds", sounds}, {"soundVolume", soundVolume}, {"players", players},
                             {"motion", motion}, {"bgMotion", bgMotion}, {"gridView", gridView}, {"xmbView", xmbView}, {"startPage", startPage}, {"pageOrder", pageOrder},
                             {"sortOrder", sort}, {"haze", haze}, {"boxArt", boxArt}, {"stockArt", stockArt}, {"accent", accent},
-                            {"glass", glass}, {"style", style}, {"layout", layout}, {"launchStyle", launchStyle}, {"clock24", clock24}, {"showFree", showFree}, {"showTemp", showTemp}, {"titlePics", titlePics}, {"mediaIn", mediaIn}, {"mediaOut", mediaOut}, {"gamesIn", gamesIn}, {"gamesOut", gamesOut}, {"fullCards", fullCards}, {"nroHash", nroHash}, {"titles", titles}, {"askUser", askUser}, {"panelApp", panelApp},
+                            {"glass", glass}, {"style", style}, {"layout", layout}, {"launchStyle", launchStyle}, {"clock24", clock24}, {"showFree", showFree}, {"showTemp", showTemp}, {"titlePics", titlePics}, {"mediaIn", mediaIn}, {"mediaOut", mediaOut}, {"gamesIn", gamesIn}, {"gamesOut", gamesOut}, {"fullCards", fullCards}, {"stockGames", stockGames}, {"steamGames", steamGames}, {"nroHash", nroHash}, {"titles", titles}, {"askUser", askUser}, {"panelApp", panelApp},
                             {"lockScreen", lockScreen}, {"lockMusic", lockMusic}, {"keepHomebrew", keepHomebrew}, {"hbPath", hbPath}, {"hbHost", hbHost}, {"hiddenCards", hiddenCards}, {"sheetBack", sheetBack}, {"sheetBackRow", sheetBackRow}, {"hiddenPages", hiddenPages}, {"spotify", spotify}, {"switube", switube}, {"picturesAt", picturesAt}, {"achSeenAt", achSeenAt},{"intro2", introDone}, {"switchuOrder", switchuOrder}, {"forwardersOnGames", forwardersOnGames}, {"customPagesMove", customPagesMove}, {"wallpaper", wallpaper}, {"names", names},
                             {"sheetOrder", sheetOrder}, {"user", user}, {"lastGame", lastGame}, {"listsAt", listsAt}, {"perfLog", perfLog}, {"language", language},
                             {"orderGames", order[0]}, {"orderHomebrew", order[1]}, {"orderNintendo", order[2]},
