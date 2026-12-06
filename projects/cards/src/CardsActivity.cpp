@@ -1798,7 +1798,7 @@ void CardsActivity::worker(int index) {
         // Covers, backgrounds and icons as shown last time (by size, box art, SteamGridDB or not).
         // (backgrounds and tiles: the screen's size in the name, "v2": kept by height too since)
         const int spineH = static_cast<int>(360.f * m_pictureScale); // (halved from the scan: ~575 tall, the Shelf's spines are 420)
-        const int wrapH = static_cast<int>(560.f * m_pictureScale);  // (the 3D case: 466 tall, turned and nearer a little more)
+        const int wrapH = static_cast<int>(640.f * m_pictureScale);  // (the 3D case: 466 tall, turned and nearer a little more)
         const int shownW = job.what == kSpine ? spineH // (a spine: kept by its height)
                          : job.what == kWrap ? wrapH
                          : job.what == kCard ? static_cast<int>(300.f * m_pictureScale)
@@ -1812,8 +1812,8 @@ void CardsActivity::worker(int index) {
             (job.what == kCard || job.what == kBackground || job.what == kIcon || job.what == kTile || job.what == kSpine
              || job.what == kWrap)
                     && job.game.action.empty()
-                ? shownPath(job.game.id, std::string(job.what == kSpine ? "s1"
-                                             : job.what == kWrap ? "w1"
+                ? shownPath(job.game.id, std::string(job.what == kSpine ? "s2"
+                                             : job.what == kWrap ? "w2"
                                              : job.what == kCard ? (m_boxArt.load() ? "c1" : "c0")
                                              : job.what == kIcon ? (m_titleArt ? (forwarder ? "if" : "it") : "ip")
                                              : job.what == kTile ? "t2" : "b2")
@@ -1822,9 +1822,10 @@ void CardsActivity::worker(int index) {
                 : std::string();
         // One download of a case's scan keeps both: its spine (the shelf) and its whole wrap (the 3D case).
         const std::string spineShown = job.game.action.empty()
-            ? shownPath(job.game.id, std::string("s1") + (key.empty() ? "" : "k") + "." + std::to_string(spineH)) : std::string();
+            ? shownPath(job.game.id, std::string("s2") + (key.empty() ? "" : "k") + "." + std::to_string(spineH)) : std::string();
         const std::string wrapShown = job.game.action.empty()
-            ? shownPath(job.game.id, std::string("w1") + (key.empty() ? "" : "k") + "." + std::to_string(wrapH)) : std::string();
+            ? shownPath(job.game.id, std::string("w2") + (key.empty() ? "" : "k") + "." + std::to_string(wrapH)) : std::string();
+        // ("s2", "w2": from GameTDB's HQ scans; "s1"/"w1" were its small 340 x 262 ones, left to go.)
         // A cover's very small copy: on the SD card (read for every card at once when HOME
         // starts) and kept under the cover (one let go shows that until it's back, not a blank).
         auto makeSmall = [&]() {
@@ -1911,9 +1912,11 @@ void CardsActivity::worker(int index) {
                     for (int y = 0; y < h; ++y)
                         std::memcpy(strip.data() + static_cast<size_t>(y) * sw * 4, px + (static_cast<size_t>(y) * w + x) * 4,
                                     static_cast<size_t>(sw) * 4);
-                    std::vector<std::uint8_t> whole(px, px + static_cast<size_t>(w) * h * 4);
+                    // (GameTDB's HQ scan is 2454 x 1888: made smaller straight from the decoded pixels, no full-size copy)
                     int ww = w, wh = h;
-                    scaleDown(whole, ww, wh, std::max(8, static_cast<int>(static_cast<long long>(w) * wrapH / std::max(1, h))));
+                    const int wrapW = std::max(8, static_cast<int>(static_cast<long long>(w) * wrapH / std::max(1, h)));
+                    std::vector<std::uint8_t> whole = w > wrapW ? scaledDown(px, ww, wh, wrapW)
+                                                                : std::vector<std::uint8_t>(px, px + static_cast<size_t>(w) * h * 4);
                     int stripW = sw, stripH = h;
                     shrink(strip, stripW, stripH, std::max(8, static_cast<int>(static_cast<long long>(sw) * spineH / std::max(1, h))));
                     if (job.what == kSpine) {
@@ -2174,13 +2177,13 @@ void CardsActivity::wantArt() {
             add(s + d, kCard);
             if (d <= 9) add(s - d, kCard);
         }
-    for (int d = 1; d <= std::min(2, m_artRadius); ++d) {
+    for (int d = 1; d <= std::min(wheelOn() ? 9 : 2, m_artRadius); ++d) { // (the Wheel: a title picture each row)
         add(s + d, kIcon);
         add(s - d, kIcon);
     }
     if (m_settings.xmbView) // the cross view's list: the console's icons, the rows on screen
         for (int d = -2; d <= 6; ++d) add(s + d, kStock);
-    if (ownLook() || wheelOn()) // Shelf, List, Spaces, the Wheel's rows: the console's icons on screen (and where no cover's come yet)
+    if (ownLook()) // Shelf, List, Spaces: the console's icons on screen (and where no cover's come yet)
         for (int d = 0; d <= 12; ++d) {
             add(s + d, kStock);
             add(s - d, kStock);
@@ -2243,7 +2246,7 @@ void CardsActivity::wantArt() {
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - s);
             const int radius = it->what == kCard ? 12 : it->what == kSpine ? shelfReach() : it->what == kWrap ? 2
                              : it->what == kStock || it->what == kTile ? 2 * m_gridPer
-                             : it->what == kBackground ? (gridOn() ? m_gridCols : 3) : 2;
+                             : it->what == kBackground ? (gridOn() ? m_gridCols : 3) : it->what == kIcon && wheelOn() ? 9 : 2;
             if (it->what != kLaunch && !(m_locked && it->game.id == m_lockGameId) && distance > radius) {
                 if (bool* asked = m_art[it->game.id].askedFor(it->what)) *asked = false;
                 it = m_jobs.erase(it);
@@ -2378,7 +2381,7 @@ void CardsActivity::takeArt() {
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
             if (distance > (d.what == kSpine ? shelfReach() : d.what == kWrap ? 2 : d.what == kCard ? 14
                             : d.what == kStock || d.what == kTile ? 2 * m_gridPer
-                            : d.what == kBackground ? (gridOn() ? m_gridCols : 3) : 2)) {
+                            : d.what == kBackground ? (gridOn() ? m_gridCols : 3) : d.what == kIcon && wheelOn() ? 9 : 2)) {
                 if (asked) *asked = false;
                 continue;
             }
@@ -2623,6 +2626,19 @@ void CardsActivity::select(int index) {
     if (page.empty()) return;
     index = std::clamp(index, 0, static_cast<int>(page.size()) - 1);
     if (index == sel()) return;
+    if (shelfOn() && m_settings.perfLog) { // (what moved the shelf: the right stick should only turn the case)
+        auto& in = app().input();
+        using B = nxui::Button;
+        auto held = [&](B b) { return in.isHeld(b) ? '1' : '0'; };
+        char line[200];
+        std::snprintf(line, sizeof(line),
+                      "[SHELF] move %d -> %d: dpad %c%c lstick %c%c rstick %c%c L/R %c%c ZL/ZR %c%c touch %c"
+                      " lx %.2f ly %.2f rx %.2f ry %.2f",
+                      sel(), index, held(B::DLeft), held(B::DRight), held(B::LStickL), held(B::LStickR), held(B::RStickL),
+                      held(B::RStickR), held(B::L), held(B::R), held(B::ZL), held(B::ZR), in.isTouching() ? '1' : '0',
+                      in.leftStickX(), in.leftStickY(), in.rightStickX(), in.rightStickY());
+        perfLine(line);
+    }
     sel() = index;
     m_audio.play("navigation");
     m_detailIn = m_settings.motion ? 0.f : 1.f;
@@ -12910,7 +12926,9 @@ void CardsActivity::onUpdate(float dt) {
     checkGameMusicJob();
     // Either stick moves through the games and every CardsNX menu (HomeNX's screens
     // in CardsNX already read their buttons before this).
-    app().input().mergeRightStick();
+    // (Not on the Shelf with 3D cases: the right stick turns the case there. Merged, its pushes were
+    // the left stick's too and moved the row, builds 41-42.)
+    if (!(caseSpin() && m_spinStick)) app().input().mergeRightStick(); // (m_spinStick: no screen over the row last frame)
     static const bool firstUpdate = (startStep("first update"), true);
     (void)firstUpdate;
     updateSpotify();
@@ -17648,12 +17666,12 @@ void CardsActivity::drawWheel(nxui::Renderer& r, bool rows) {
         auto it = m_art.find(g.id);
         const Art* art = it != m_art.end() ? &it->second : nullptr;
         const auto th = m_thumbs.find(g.id);
-        // (The console's icon first, asked for every row on screen: the title picture or the
-        // cover's small copy stood in until it came, and the rows flicked between them.)
-        const nxui::Texture* tex = art && art->stock && art->stock->valid() ? art->stock.get()
-                                 : art && art->icon && art->icon->valid() && art->iconKind != ArtKind::Title ? art->icon.get()
-                                 : glassCard(g) && art && art->card && art->card->valid() ? art->card.get()
-                                 : th != m_thumbs.end() && th->second.tex && th->second.tex->valid() ? th->second.tex.get() : nullptr;
+        // (Its title picture, asked for every row on screen: asked only near the selection, the
+        // console's icon or the cover's small copy stood in until it came, and the rows flicked.)
+        // (Nothing else stands in while it comes: a cover's small copy first was the flick.)
+        (void)th;
+        const nxui::Texture* tex = art && art->icon && art->icon->valid() ? art->icon.get()
+                                 : glassCard(g) && art && art->card && art->card->valid() ? art->card.get() : nullptr;
         if (tex) drawCover(r, tex, pic, side * 0.3f, kWhite.withAlpha(a));
         else r.drawRoundedRect(pic, nxui::Color(1.f, 1.f, 1.f, 0.08f * a), side * 0.3f);
         const float scale = 0.95f * w.scale;

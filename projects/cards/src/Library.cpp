@@ -409,18 +409,28 @@ std::string gametdbFull(const Game& game, bool& missing) {
     }
     std::string body;
     bool answered = true;
+    // The HQ scan first (2454 x 1888; decodePicture opens up to 9 MP), else the small one (340 x 262:
+    // stretched to the Shelf's 466-tall case it was a blur).
+    auto fits = [](const std::string& b) {
+        int w = 0, h = 0, ch = 0;
+        return stbi_info_from_memory(reinterpret_cast<const stbi_uc*>(b.data()), static_cast<int>(b.size()), &w, &h, &ch)
+            && w > 0 && h > 0 && w <= 4096 && h <= 4096 && static_cast<long long>(w) * h <= 9LL * 1024 * 1024;
+    };
     for (int k = 0; k < 3 && answered; ++k)
-        for (const char* ext : {".jpg", ".png"}) {
-            const long status = get(std::string("https://art.gametdb.com/switch/coverfull/") + order[k] + "/" + id + ext, body);
-            if (status == 200 && isPicture(body) && opensHere(body)) {
-                unreachable = 0;
-                return body;
+        for (const char* kind : {"coverfullHQ/", "coverfull/"}) {
+            for (const char* ext : {".jpg", ".png"}) {
+                const long status = get(std::string("https://art.gametdb.com/switch/") + kind + order[k] + "/" + id + ext, body);
+                if (status == 200 && isPicture(body) && fits(body)) {
+                    unreachable = 0;
+                    return body;
+                }
+                if (status == 0 || status >= 500) {
+                    ++unreachable;
+                    answered = false;
+                    break;
+                }
             }
-            if (status == 0 || status >= 500) {
-                ++unreachable;
-                answered = false;
-                break;
-            }
+            if (!answered) break;
         }
     missing = answered;
     return {};
