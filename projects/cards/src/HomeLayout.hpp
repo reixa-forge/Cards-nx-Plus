@@ -214,16 +214,18 @@ inline ShelfSlot shelfSlot(float rel, int size = 1, bool real = false) {
     return s;
 }
 
-// The chosen case as a box (Settings > Shelf > 3D cases): its front where the flat cover
-// was (z 0, facing you), as deep as a Switch case (11 by 170) behind it, turned about its
-// own middle (yaw: about the upright, positive turns its front to the right and shows the
-// spine; pitch: about the level, negative tips its top toward you). Seen in perspective
-// from kEye in front of the screen. The wrap (GameTDB's case scan) is back | spine | front.
+// The chosen case as a box (Settings > Shelf > 3D cases), a Switch case's shape (105 by 170,
+// 11 deep), turned about its own middle (yaw: about the upright, positive turns its front to
+// the right and shows the spine; pitch: about the level, positive lifts its front and shows
+// the bottom). Its nearest corner touches the screen (`back`: how far its middle sits behind),
+// seen in perspective from kEye in front. Chosen, it turns out of the row: from its spine
+// facing you (a quarter turn) to its front. The wrap (GameTDB's case scan) is back | spine | front.
 namespace box {
 constexpr float kEye = 1700.f;
 constexpr float kMaxPitch = 0.42f;   // the right stick's up / down: a look at the top or the bottom
 constexpr float kSpinSpeed = 3.6f;   // radians a second at the stick's edge
-constexpr float kRestYaw = 0.2f;     // at rest a little turned: its spine shows (a box, not a picture)
+constexpr float kRestYaw = 0.42f;    // at rest turned a little: its spine shows (a box, not a picture)
+constexpr float kAspect = 105.f / 170.f; // a Switch case's front, width by height
 constexpr float kQuarter = 1.5707963f;
 struct P3 {
     float x = 0.f, y = 0.f, z = 0.f;
@@ -237,21 +239,31 @@ inline P3 turn(P3 p, float yaw, float pitch) {
     return {a.x, a.y * cp - a.z * sp, a.y * sp + a.z * cp};
 }
 inline float depth(float h) { return h * 11.f / 170.f; }
-// A point of the box (from its middle; x right, y down, z toward you) on the screen: the
-// front's middle at (cx, cy). The middle sits half the depth behind the screen.
-inline P2 onScreen(P3 p, float yaw, float pitch, float cx, float cy, float d) {
+// How far the box's middle sits behind the screen so its nearest corner touches it.
+inline float backOf(float hw, float hh, float hd, float yaw, float pitch) {
+    float most = -1e9f;
+    for (float x : {-hw, hw})
+        for (float y : {-hh, hh})
+            for (float z : {-hd, hd}) most = std::max(most, turn({x, y, z}, yaw, pitch).z);
+    return most;
+}
+// A point of the box (from its middle; x right, y down, z toward you) on the screen, its
+// middle at (cx, cy), `back` behind the screen.
+inline P2 onScreen(P3 p, float yaw, float pitch, float cx, float cy, float back) {
     P3 q = turn(p, yaw, pitch);
-    q.z -= d * 0.5f;
+    q.z -= back;
     const float k = kEye / std::max(1.f, kEye - q.z);
     return {cx + q.x * k, cy + q.y * k};
 }
 // Whether a face with outward normal n through point c (both before turning) faces the eye.
-inline bool facing(P3 n, P3 c, float yaw, float pitch, float d) {
+inline bool facing(P3 n, P3 c, float yaw, float pitch, float back) {
     const P3 tn = turn(n, yaw, pitch);
     P3 tc = turn(c, yaw, pitch);
-    tc.z -= d * 0.5f;
+    tc.z -= back;
     return tn.x * -tc.x + tn.y * -tc.y + tn.z * (kEye - tc.z) > 0.f;
 }
+// Its turn as it's chosen (open 0: its spine faces you, as the rest; 1: its front, a little turned).
+inline float openYaw(float open, float spin) { return kQuarter * (1.f - open) + (kRestYaw + spin) * open; }
 // The wrap's parts (u from 0 to 1): back, spine, front, for a wrap w by h.
 struct WrapParts {
     float back0 = 0.f, back1 = 0.f, spine0 = 0.f, spine1 = 0.f, front0 = 0.f, front1 = 1.f;

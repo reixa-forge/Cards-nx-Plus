@@ -1513,11 +1513,15 @@ private:
     bool case3d() const { return shelfOn() && m_settings.shelf3d; }
     bool caseSpin() const;
     void updateCaseSpin(float dt);
-    void drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float a, float open);
+    void drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float a, float open, bool chosen);
     float m_spinYaw = 0.f, m_spinPitch = 0.f; // the chosen case's turn (HomeLayout.hpp box::)
     std::uint64_t m_spinId = 0;               // whose (another chosen: it faces you again)
     bool m_spinMoving = false;                // turning or settling: drawn at full rate
     bool m_spinStick = false;                 // last frame reached the row (no screen over it): the stick turns it
+    // Spaces: the chosen game's details (eShop facts asked once a game; its description wrapped once).
+    std::uint64_t m_spacesInfoId = 0, m_spacesWrapId = 0;
+    float m_spacesWrapW = 0.f;
+    std::vector<std::string> m_spacesLines;
     std::atomic<bool> m_netUp{false};    // worker 0 starts the network
     std::atomic<bool> m_netReady{false}; // ...the other workers wait for that first
     int m_startStage = 0;                // what the first frame doesn't need starts after it

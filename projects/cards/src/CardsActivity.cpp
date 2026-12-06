@@ -2180,7 +2180,7 @@ void CardsActivity::wantArt() {
     }
     if (m_settings.xmbView) // the cross view's list: the console's icons, the rows on screen
         for (int d = -2; d <= 6; ++d) add(s + d, kStock);
-    if (ownLook()) // Shelf, List, Spaces: the console's icons on screen (and where no cover's come yet)
+    if (ownLook() || wheelOn()) // Shelf, List, Spaces, the Wheel's rows: the console's icons on screen (and where no cover's come yet)
         for (int d = 0; d <= 12; ++d) {
             add(s + d, kStock);
             add(s - d, kStock);
@@ -13846,6 +13846,8 @@ void CardsActivity::onUpdate(float dt) {
     const bool leftDown = in.isDown(B::DLeft) || in.isDown(B::LStickL) || (rs && in.isDown(B::RStickL));
     const bool rightDown = in.isDown(B::DRight) || in.isDown(B::LStickR) || (rs && in.isDown(B::RStickR));
     m_spinStick = false; // (set again below once no screen is over the row)
+    if (shelfOn() && (in.isDown(B::RStickL) || in.isDown(B::RStickR)))
+        perfLine(rs ? "[SHELF] right stick: moves the row (3D cases off)" : "[SHELF] right stick: turns the case");
 
     if (m_logOpen) {
         updateLog();
@@ -17646,8 +17648,10 @@ void CardsActivity::drawWheel(nxui::Renderer& r, bool rows) {
         auto it = m_art.find(g.id);
         const Art* art = it != m_art.end() ? &it->second : nullptr;
         const auto th = m_thumbs.find(g.id);
-        const nxui::Texture* tex = art && art->icon && art->icon->valid() ? art->icon.get()
-                                 : art && art->stock && art->stock->valid() ? art->stock.get()
+        // (The console's icon first, asked for every row on screen: the title picture or the
+        // cover's small copy stood in until it came, and the rows flicked between them.)
+        const nxui::Texture* tex = art && art->stock && art->stock->valid() ? art->stock.get()
+                                 : art && art->icon && art->icon->valid() && art->iconKind != ArtKind::Title ? art->icon.get()
                                  : glassCard(g) && art && art->card && art->card->valid() ? art->card.get()
                                  : th != m_thumbs.end() && th->second.tex && th->second.tex->valid() ? th->second.tex.get() : nullptr;
         if (tex) drawCover(r, tex, pic, side * 0.3f, kWhite.withAlpha(a));
@@ -17809,12 +17813,14 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
             if (a <= 0.01f) continue;
             const Game& g = page[(size_t)i];
             const float radius = 5.f + (kCardRadius - 5.f) * t;
-            r.drawRoundedRect({rc.x - 2.f, rc.y + 5.f + 5.f * t, rc.width + 4.f, rc.height}, nxui::Color(0.f, 0.f, 0.f, (0.22f + 0.18f * t) * a), radius + 2.f);
+            // (Settings > Shelf > 3D cases: the chosen one, and the one just left turning back into the row)
+            const bool box = case3d() && t > 0.001f;
+            if (!box)
+                r.drawRoundedRect({rc.x - 2.f, rc.y + 5.f + 5.f * t, rc.width + 4.f, rc.height}, nxui::Color(0.f, 0.f, 0.f, (0.22f + 0.18f * t) * a), radius + 2.f);
             ArtKind kind = ArtKind::Icon;
             gamePicture(g, true, &kind);
             const float spine = 1.f - t;
-            const bool box = i == s && case3d(); // (Settings > Shelf > 3D cases)
-            if (box) drawCase3d(r, g, rc, a, t);
+            if (box) drawCase3d(r, g, rc, a, t, i == s);
             // Its real spine (GameTDB's case scan, Settings > Shelf), turning into the cover as it opens.
             const auto art = m_art.find(g.id);
             const nxui::Texture* real = art != m_art.end() && art->second.spine && art->second.spine->valid() ? art->second.spine.get() : nullptr;
@@ -17877,19 +17883,20 @@ void CardsActivity::drawShelf(nxui::Renderer& r) {
     }
 }
 
-// Settings > Shelf > 3D cases: the chosen case as a box, a little turned so its spine shows;
-// the right stick turns it round (and tips it, a look at its top or bottom), and let go it
-// settles on the nearest face. Its front is its cover as chosen (SteamGridDB or stock); its
-// spine and back come from GameTDB's scan of the case (kWrap), a plain case's sides until then
-// (or where there's none). `open`: how far it has turned from a spine to face you (drawShelf's t).
-void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float a, float open) {
+// Settings > Shelf > 3D cases: the chosen case as a box. Chosen, it turns out of the row from
+// its spine to its front (box and pictures one, growing together) and rests a little turned
+// so its spine shows; the right stick turns it round (and tips it), let go it settles on the
+// nearest face. Front, spine and back: GameTDB's scan of the whole case (kWrap); until it
+// comes (or where there's none) its cover, its spine and a plain case's sides.
+// `open`: how far it has come out of the row (drawShelf's t).
+void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rect& at, float a, float open, bool chosen) {
     using namespace layout::box;
     if (a <= 0.01f || at.width <= 1.f || at.height <= 1.f) return;
     auto ok = [](const auto& t) { return t && t->valid(); };
     const auto it = m_art.find(g.id);
     const Art* art = it != m_art.end() ? &it->second : nullptr;
     const nxui::Texture* wrap = art && ok(art->wrap) ? art->wrap.get() : nullptr;
-    const nxui::Texture* spineTex = art && ok(art->spine) && realSpines() ? art->spine.get() : nullptr;
+    const nxui::Texture* spineTex = art && ok(art->spine) ? art->spine.get() : nullptr;
     ArtKind kind = ArtKind::Icon;
     const nxui::Texture* cover = gamePicture(g, true, &kind);
     // An icon (or a wide banner) is no case's front: on glass as always, unless the scan has one.
@@ -17899,37 +17906,39 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
         return;
     }
     const WrapParts parts = wrap ? wrapParts(static_cast<float>(wrap->width()), static_cast<float>(wrap->height())) : WrapParts{};
+    // The case's own shape at the slot's height (not the slot's width: that's the row's).
+    const float hh = at.height * 0.5f, hw = hh * kAspect, hd = depth(at.height) * 0.5f;
+    const float cx = at.x + at.width * 0.5f, cy = at.y + hh;
+    const float yaw = openYaw(open, chosen ? m_spinYaw : 0.f), pitch = chosen ? m_spinPitch * open : 0.f;
+    const float back = backOf(hw, hh, hd, yaw, pitch);
     nxui::Rect frontUv{parts.front0, 0.f, parts.front1 - parts.front0, 1.f};
     const nxui::Texture* front = wrap;
-    if (coverFront) { // cropped to the case's shape as drawCover does (a box cover's red band left out)
+    if (!wrap) { // its cover, cropped to the case's shape as drawCover does (a box cover's red band left out)
         const float tw = static_cast<float>(std::max(1, cover->width())), th0 = static_cast<float>(std::max(1, cover->height()));
         const float trim = kind == ArtKind::Box ? 0.125f : 0.f, th = th0 * (1.f - trim);
-        const float scale = std::max(at.width / tw, at.height / th);
-        const float sw = at.width / scale, sh = at.height / scale;
+        const float scale = std::max(2.f * hw / tw, 2.f * hh / th);
+        const float sw = 2.f * hw / scale, sh = 2.f * hh / scale;
         frontUv = {(tw - sw) * 0.5f / tw, (th0 * trim + (th - sh) * 0.5f) / th0, sw / tw, sh / th0};
         front = cover;
     }
-    const float hw = at.width * 0.5f, hh = at.height * 0.5f, d = depth(at.height), hd = d * 0.5f;
-    const float cx = at.x + hw, cy = at.y + hh;
-    const float yaw = m_spinYaw + kRestYaw * open, pitch = m_spinPitch * open;
     const float lx = -0.25f / 0.9975f, ly = -0.35f / 0.9975f, lz = 0.9f / 0.9975f; // (light: from the top left, in front)
     const nxui::Color plastic(0.80f, 0.10f, 0.08f, 1.f); // (a Switch case's red)
-    auto face = [&](const P3 (&c)[4], P3 n, const nxui::Texture* tex, const nxui::Rect& uv, const nxui::Color& col, float alpha,
-                    int cols, int rows) {
-        if (alpha <= 0.01f) return;
+    const nxui::Color edge(0.f, 0.f, 0.f, 0.35f * a);    // (its edges drawn in: a box, not a picture)
+    auto face = [&](const P3 (&c)[4], P3 n, const nxui::Texture* tex, const nxui::Rect& uv, const nxui::Color& col, int cols,
+                    int rows) {
         const P3 mid{(c[0].x + c[2].x) * 0.5f, (c[0].y + c[2].y) * 0.5f, (c[0].z + c[2].z) * 0.5f};
-        if (!facing(n, mid, yaw, pitch, d)) return;
+        if (!facing(n, mid, yaw, pitch, back)) return;
         const P3 tn = turn(n, yaw, pitch);
         const float k = std::clamp(0.55f + 0.55f * (tn.x * lx + tn.y * ly + tn.z * lz), 0.4f, 1.f);
-        const nxui::Color tint(col.r * k, col.g * k, col.b * k, col.a * alpha);
+        const nxui::Color tint(col.r * k, col.g * k, col.b * k, col.a * a);
         auto point = [&](float fu, float fv) {
             const P3 p{c[0].x + (c[1].x - c[0].x) * fu + (c[3].x - c[0].x) * fv,
                        c[0].y + (c[1].y - c[0].y) * fu + (c[3].y - c[0].y) * fv,
                        c[0].z + (c[1].z - c[0].z) * fu + (c[3].z - c[0].z) * fv};
-            const P2 q = onScreen(p, yaw, pitch, cx, cy, d);
+            const P2 q = onScreen(p, yaw, pitch, cx, cy, back);
             return nxui::Vec2(q.x, q.y);
         };
-        // In strips: each piece is drawn flat (affine), so a big face turned away bends less.
+        // In strips: each piece is drawn flat (affine), so a face turned away bends less.
         for (int j = 0; j < rows; ++j)
             for (int i = 0; i < cols; ++i) {
                 const float u0 = static_cast<float>(i) / cols, u1 = static_cast<float>(i + 1) / cols;
@@ -17942,6 +17951,8 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
                     r.drawTriangle(q[0], q[2], q[3], tint);
                 }
             }
+        const nxui::Vec2 e[4] = {point(0.f, 0.f), point(1.f, 0.f), point(1.f, 1.f), point(0.f, 1.f)};
+        for (int i = 0; i < 4; ++i) r.drawLine(e[i], e[(i + 1) % 4], edge, 1.5f);
     };
     const nxui::Rect whole{0.f, 0.f, 1.f, 1.f};
     // Front (z toward you), back, spine (left), the opening side (right), top, bottom: corners
@@ -17952,25 +17963,19 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
     const P3 cSide[4] = {{hw, -hh, hd}, {hw, -hh, -hd}, {hw, hh, -hd}, {hw, hh, hd}};
     const P3 cTop[4] = {{-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, -hh, hd}, {-hw, -hh, hd}};
     const P3 cBottom[4] = {{-hw, hh, hd}, {hw, hh, hd}, {hw, hh, -hd}, {-hw, hh, -hd}};
-    if (wrap) face(cBack, {0.f, 0.f, -1.f}, wrap, {parts.back0, 0.f, parts.back1 - parts.back0, 1.f}, kWhite, a, 8, 4);
-    else face(cBack, {0.f, 0.f, -1.f}, nullptr, whole, plastic, a, 1, 1);
-    if (wrap) face(cSpine, {-1.f, 0.f, 0.f}, wrap, {parts.spine0, 0.f, parts.spine1 - parts.spine0, 1.f}, kWhite, a, 1, 4);
-    else if (spineTex) face(cSpine, {-1.f, 0.f, 0.f}, spineTex, whole, kWhite, a, 1, 4);
-    else face(cSpine, {-1.f, 0.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
-    face(cSide, {1.f, 0.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
-    face(cTop, {0.f, -1.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
-    face(cBottom, {0.f, 1.f, 0.f}, nullptr, whole, plastic, a, 1, 1);
-    // The front: while it turns from a spine to face you, its spine (or a plain case) under the cover.
-    const float rest = 1.f - open;
-    const bool pending = !spineTex && shelfReal() && !(art && art->spineNone);
-    if (rest > 0.01f && spineTex) face(cFront, {0.f, 0.f, 1.f}, spineTex, whole, kWhite, a * rest, 1, 4);
-    else if (rest > 0.01f && pending) face(cFront, {0.f, 0.f, 1.f}, nullptr, whole, nxui::Color(0.16f, 0.16f, 0.18f, 1.f), a * rest, 1, 1);
-    face(cFront, {0.f, 0.f, 1.f}, front, frontUv, kWhite, a * (spineTex || pending ? open : 1.f), 8, 4);
+    if (wrap) face(cBack, {0.f, 0.f, -1.f}, wrap, {parts.back0, 0.f, parts.back1 - parts.back0, 1.f}, kWhite, 8, 4);
+    else face(cBack, {0.f, 0.f, -1.f}, nullptr, whole, plastic, 1, 1);
+    if (wrap) face(cSpine, {-1.f, 0.f, 0.f}, wrap, {parts.spine0, 0.f, parts.spine1 - parts.spine0, 1.f}, kWhite, 1, 4);
+    else if (spineTex) face(cSpine, {-1.f, 0.f, 0.f}, spineTex, whole, kWhite, 1, 4);
+    else if (shelfReal() && !(art && art->spineNone)) face(cSpine, {-1.f, 0.f, 0.f}, nullptr, whole, nxui::Color(0.16f, 0.16f, 0.18f, 1.f), 1, 1);
+    else face(cSpine, {-1.f, 0.f, 0.f}, cover, {frontUv.x + frontUv.width * 0.46f, frontUv.y, frontUv.width * 0.08f, frontUv.height}, kWhite, 1, 4);
+    face(cSide, {1.f, 0.f, 0.f}, nullptr, whole, plastic, 1, 1);
+    face(cTop, {0.f, -1.f, 0.f}, nullptr, whole, plastic, 1, 1);
+    face(cBottom, {0.f, 1.f, 0.f}, nullptr, whole, plastic, 1, 1);
+    face(cFront, {0.f, 0.f, 1.f}, front, frontUv, kWhite, 8, 4);
 }
 
-bool CardsActivity::caseSpin() const {
-    return case3d() && m_zone == Zone::Cards && !m_moving && !m_settings.xmbView;
-}
+bool CardsActivity::caseSpin() const { return case3d() && !m_moving; } // (the bar chosen too: the stick never moves it)
 
 // The 3D case's turn, every frame: the right stick turns it (only with no screen over the
 // row); let go, it settles on its nearest face; another case chosen faces you again. Drawn at
@@ -18129,21 +18134,81 @@ void CardsActivity::drawSpaces(nxui::Renderer& r) {
             const float da = oa * easeOut(m_detailIn);
             const nxui::Rect cover{box.x + kPad, box.y + kPad, kCoverW, kCoverH};
             ownLookPicture(r, g, cover, 22.f, da, true);
+            // Its details as the PS4's and the XMB's info: beside the cover who made it and the facts
+            // in columns, the Play pill at the cover's foot; under the cover what it's about.
+            if (m_spacesInfoId != g.id) { // (asked once a game, not every frame)
+                m_spacesInfoId = g.id;
+                if (!g.homebrew && g.action.empty()) wantInfo(g.id);
+            }
+            const auto infoIt = m_infos.find(g.id);
+            const GameInfo* info = infoIt != m_infos.end() && infoIt->second.found ? &infoIt->second : nullptr;
             const float tx = cover.x + cover.width + 24.f, room = box.x + box.width - kPad - tx;
             if (room > 60.f) {
                 textMid(r, m_fBody, fit(m_fBody, pageName(p), room), tx, cover.y + 14.f, accent(oa));
-                textMid(r, m_fTitle, fit(m_fTitle, g.name, room), tx, cover.y + 52.f, kWhite.withAlpha(da));
-                const std::string played = g.path.empty() && g.action.empty() ? trf("{time} played", {playTime(g.playSeconds)})
-                                         : !g.author.empty() ? g.author : tr("Homebrew");
-                textMid(r, m_fBody, fit(m_fBody, played, room), tx, cover.y + 90.f, kMuted.withAlpha(da));
-                textMid(r, m_fBody, fit(m_fBody, lastPlayed(g.lastPlayed), room), tx, cover.y + 116.f, kMuted.withAlpha(da));
+                textMid(r, m_fTitle, fit(m_fTitle, g.name, room), tx, cover.y + 50.f, kWhite.withAlpha(da));
+                std::string by = info && !info->publisher.empty() ? info->publisher : g.author;
+                if (info && !info->developer.empty() && info->developer != by) by += (by.empty() ? "" : " / ") + info->developer;
+                if (!g.version.empty()) {
+                    const std::string vn = versionName(g.version);
+                    by += (by.empty() ? "" : "  ·  ") + (vn.empty() ? g.version : vn);
+                }
+                if (by.empty() && g.homebrew) by = tr("Homebrew");
+                textMid(r, m_fBody, fit(m_fBody, by, room), tx, cover.y + 84.f, kMuted.withAlpha(da));
+                struct Fact { std::string label, value; };
+                std::vector<Fact> facts;
+                if (g.path.empty() && g.action.empty()) facts.push_back({tr("Played"), playTime(g.playSeconds)});
+                if (g.lastPlayed) {
+                    std::string when = lastPlayed(g.lastPlayed);
+                    const std::string head = tr("Last played") + " ";
+                    if (when.rfind(head, 0) == 0) when = when.substr(head.size()); // ("3 days ago": its label says the rest)
+                    facts.push_back({tr("Last played"), when});
+                }
+                if (g.launches) facts.push_back({tr("Times started"), std::to_string(g.launches)});
+                if (info && !info->genres.empty()) facts.push_back({tr("Genre"), info->genres.front()});
+                if (info && !info->released.empty()) facts.push_back({tr("Released"), info->released.substr(0, 10)});
+                if (info && !info->players.empty()) facts.push_back({tr("Players"), info->players});
+                if (info && !info->size.empty()) facts.push_back({tr("Size"), info->size});
+                if (info && !info->rating.empty()) facts.push_back({tr("Rating"), info->rating});
+                const int cols = room >= 420.f ? 3 : 2;
+                if (facts.size() > static_cast<size_t>(2 * cols)) facts.resize(static_cast<size_t>(2 * cols));
+                const float colW = room / static_cast<float>(cols);
+                for (size_t i = 0; i < facts.size(); ++i) {
+                    const float fx = tx + static_cast<float>(i % static_cast<size_t>(cols)) * colW;
+                    const float fy = cover.y + 122.f + static_cast<float>(i / static_cast<size_t>(cols)) * 50.f;
+                    textMid(r, m_fBadge, fit(m_fBadge, facts[i].label, colW - 12.f), fx, fy, kMuted.withAlpha(0.8f * da));
+                    textMid(r, m_fPill, fit(m_fPill, facts[i].value, colW - 12.f), fx, fy + 21.f, kWhite.withAlpha(da));
+                }
                 const std::string play = tr("A  Play");
                 const float pw = measured(m_fPill, play).x + 44.f;
-                const nxui::Rect pill{tx, cover.y + cover.height - 54.f, pw, 52.f};
+                const nxui::Rect pill{tx, cover.y + cover.height - 52.f, pw, 52.f};
                 r.drawRoundedRect(pill, accent(0.95f * oa), 26.f);
                 textMid(r, m_fPill, play, pill.x + 22.f, pill.y + 26.f, kWhite.withAlpha(oa));
                 const std::string more = tr("ZL / ZR  Next space");
-                textMid(r, m_fBody, fit(m_fBody, more, room, 0.82f), tx, pill.y - 22.f, kMuted.withAlpha(oa * 0.8f), 0.82f);
+                const float mx = pill.x + pill.width + 18.f;
+                if (box.x + box.width - kPad - mx > 80.f)
+                    textMid(r, m_fBody, fit(m_fBody, more, box.x + box.width - kPad - mx, 0.82f), mx, pill.y + 26.f, kMuted.withAlpha(oa * 0.8f), 0.82f);
+            }
+            // Under the cover, down to the strip: what it's about (the eShop's words).
+            const float dy0 = cover.y + cover.height + 16.f, dy1 = box.y + box.height - kPad - kTile - 14.f;
+            const float dw = box.width - 2.f * kPad;
+            const int room2 = static_cast<int>((dy1 - dy0) / 23.f);
+            if (info && !info->description.empty() && room2 > 0 && dw > 120.f) {
+                if (m_spacesWrapId != g.id || std::abs(m_spacesWrapW - dw) > 1.f) { // (wrapped once a game and width)
+                    std::string text = info->description;
+                    for (char& c : text) if (c == '\n' || c == '\r') c = ' ';
+                    m_spacesLines = wrap(m_fBody, text, dw);
+                    m_spacesWrapId = g.id;
+                    m_spacesWrapW = dw;
+                }
+                const int shownLines = std::min(room2, static_cast<int>(m_spacesLines.size()));
+                for (int l = 0; l < shownLines; ++l) {
+                    std::string line = m_spacesLines[(size_t)l];
+                    if (l == shownLines - 1 && shownLines < static_cast<int>(m_spacesLines.size()))
+                        line = fit(m_fBody, line + " ...", dw); // (more than fits: it trails off)
+                    textMid(r, m_fBody, line, box.x + kPad, dy0 + 11.f + static_cast<float>(l) * 23.f, nxui::Color(1.f, 1.f, 1.f, 0.78f * da));
+                }
+            } else if (!m_infos.count(g.id) && !g.homebrew && g.action.empty() && g.id && room2 > 0) {
+                textMid(r, m_fBody, "Looking up this game...", box.x + kPad, dy0 + 11.f, kMuted.withAlpha(0.7f * da));
             }
         }
         const int n = static_cast<int>(list.size());

@@ -158,23 +158,31 @@ int main()
     {
         using namespace box;
         const float w = shelf::kOpenW, h = shelf::kOpenH, d = depth(h), cx = 640.f, cy = 300.f;
-        const P2 tl = onScreen({-w * 0.5f, -h * 0.5f, d * 0.5f}, 0.f, 0.f, cx, cy, d);
-        const P2 br = onScreen({w * 0.5f, h * 0.5f, d * 0.5f}, 0.f, 0.f, cx, cy, d);
+        assert(near(backOf(w * 0.5f, h * 0.5f, d * 0.5f, 0.f, 0.f), d * 0.5f));
+        const P2 tl = onScreen({-w * 0.5f, -h * 0.5f, d * 0.5f}, 0.f, 0.f, cx, cy, d * 0.5f);
+        const P2 br = onScreen({w * 0.5f, h * 0.5f, d * 0.5f}, 0.f, 0.f, cx, cy, d * 0.5f);
         assert(near(tl.x, cx - w * 0.5f, 0.01f) && near(tl.y, cy - h * 0.5f, 0.01f));
         assert(near(br.x, cx + w * 0.5f, 0.01f) && near(br.y, cy + h * 0.5f, 0.01f));
         const P3 front{0.f, 0.f, 1.f}, back{0.f, 0.f, -1.f}, spine{-1.f, 0.f, 0.f}, side{1.f, 0.f, 0.f};
         const P3 top{0.f, -1.f, 0.f}, bottom{0.f, 1.f, 0.f};
         auto at = [&](P3 n) { return P3{n.x * w * 0.5f, n.y * h * 0.5f, n.z * d * 0.5f}; };
-        auto sees = [&](P3 n, float yaw, float pitch) { return facing(n, at(n), yaw, pitch, d); };
+        auto sees = [&](P3 n, float yaw, float pitch) {
+            return facing(n, at(n), yaw, pitch, backOf(w * 0.5f, h * 0.5f, d * 0.5f, yaw, pitch));
+        };
         assert(sees(front, 0.f, 0.f) && !sees(back, 0.f, 0.f) && !sees(spine, 0.f, 0.f) && !sees(side, 0.f, 0.f));
         assert(sees(front, 0.6f, 0.f) && sees(spine, 0.6f, 0.f) && !sees(side, 0.6f, 0.f)); // right: the spine
         assert(sees(side, -0.6f, 0.f) && !sees(spine, -0.6f, 0.f));
         assert(sees(back, 3.1f, 0.f) && !sees(front, 3.1f, 0.f));
         assert(sees(top, 0.f, -0.3f) && !sees(bottom, 0.f, -0.3f) && sees(bottom, 0.f, 0.3f));
-        // Turned a quarter, the spine faces you, as wide as the case is deep (nearer: a little bigger).
-        const P2 s0 = onScreen({-w * 0.5f, 0.f, -d * 0.5f}, kQuarter, 0.f, cx, cy, d);
-        const P2 s1 = onScreen({-w * 0.5f, 0.f, d * 0.5f}, kQuarter, 0.f, cx, cy, d);
-        assert(near(std::abs(s1.x - s0.x), d * kEye / (kEye - (w - d) * 0.5f), 0.1f));
+        // Just chosen (a quarter turn), its spine faces you on the screen: as wide and tall as
+        // the spines beside it.
+        assert(near(openYaw(0.f, 0.f), kQuarter) && near(openYaw(1.f, 0.f), kRestYaw));
+        const float behind = backOf(w * 0.5f, h * 0.5f, d * 0.5f, kQuarter, 0.f);
+        assert(near(behind, w * 0.5f, 0.05f));
+        const P2 s0 = onScreen({-w * 0.5f, -h * 0.5f, -d * 0.5f}, kQuarter, 0.f, cx, cy, behind);
+        const P2 s1 = onScreen({-w * 0.5f, h * 0.5f, d * 0.5f}, kQuarter, 0.f, cx, cy, behind);
+        assert(near(std::abs(s1.x - s0.x), d, 0.1f) && near(s1.y - s0.y, h, 0.1f) && near((s0.x + s1.x) * 0.5f, cx, 0.1f));
+        assert(sees(spine, kQuarter, 0.f) && !sees(front, kQuarter + 0.01f, 0.f));
         const WrapParts p = wrapParts(1000.f, 600.f);
         assert(near(p.back0, 0.f) && near(p.front1, 1.f) && p.back1 < p.front0);
         assert(near((p.spine1 - p.spine0) * 1000.f, 600.f * 11.f / 170.f, 0.01f) && near(p.back1, 1.f - p.front0, 0.0001f));
