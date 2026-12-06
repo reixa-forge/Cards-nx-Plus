@@ -1798,7 +1798,9 @@ void CardsActivity::worker(int index) {
         // Covers, backgrounds and icons as shown last time (by size, box art, SteamGridDB or not).
         // (backgrounds and tiles: the screen's size in the name, "v2": kept by height too since)
         const int spineH = static_cast<int>(360.f * m_pictureScale); // (halved from the scan: ~575 tall, the Shelf's spines are 420)
-        const int wrapH = static_cast<int>(640.f * m_pictureScale);  // (the 3D case: 466 tall, turned and nearer a little more)
+        // (The 3D case: 466 tall at most, so ~1 texel a pixel. It was 640: 4.8 MB a case docked, three
+        // at a time, and each landing waited on reading and inflating one; "images reload", build 43.)
+        const int wrapH = static_cast<int>(480.f * m_pictureScale);
         const int shownW = job.what == kSpine ? spineH // (a spine: kept by its height)
                          : job.what == kWrap ? wrapH
                          : job.what == kCard ? static_cast<int>(300.f * m_pictureScale)
@@ -1835,8 +1837,21 @@ void CardsActivity::worker(int index) {
             shrink(done.small, done.sw, done.sh, 96); // (64 was a blur on a 240-wide card while scrolling)
         };
         const bool cached = !shown.empty() && (decodeLock.lock(), readShown(shown, done.rgba, done.w, done.h, done.kind));
-        if (!cached && decodeLock.owns_lock()) decodeLock.unlock(); // (the fetches below run without it)
-        if (cached) {
+        bool cachedNow = cached;
+        if (!cached && job.what == kWrap && job.game.action.empty()) {
+            // Kept at build 42-43's size (640): made smaller and kept at this one, no new download.
+            const std::string older = shownPath(job.game.id, std::string("w2") + (key.empty() ? "" : "k") + "."
+                                                                 + std::to_string(static_cast<int>(640.f * m_pictureScale)));
+            if (older != shown && readShown(older, done.rgba, done.w, done.h, done.kind) && done.h > 0) {
+                shrink(done.rgba, done.w, done.h, std::max(8, static_cast<int>(static_cast<long long>(done.w) * wrapH / done.h)));
+                writeShown(shown, done.rgba, done.w, done.h, done.kind);
+                std::error_code ec;
+                std::filesystem::remove(older, ec);
+                cachedNow = true;
+            }
+        }
+        if (!cachedNow && decodeLock.owns_lock()) decodeLock.unlock(); // (the fetches below run without it)
+        if (cachedNow) {
             // (ready as it is; a cover kept before the small copies existed gets its own now)
             if (job.what == kCard) {
                 makeSmall();
@@ -2157,6 +2172,9 @@ void CardsActivity::wantArt() {
         jobs.resize(before);
     };
     add(s, kCard);
+    // The chosen case's whole scan straight after its cover (it was asked after every spine and
+    // icon on screen, and the case showed its cover, then turned into the scan: build 43).
+    if (case3d()) add(s, kWrap);
     add(s, kBackground);
     add(s, kIcon); // (a title picture can mean a search online: after the pictures you see)
     // Covers come in by degrees after HOME is up (m_artRadius widens on the
@@ -2193,8 +2211,8 @@ void CardsActivity::wantArt() {
             add(s + d, kSpine);
             add(s - d, kSpine);
         }
-    if (case3d()) // the chosen case's whole scan (its box), and its neighbours' (the next one turns at once)
-        for (int d : {0, 1, -1}) add(s + d, kWrap);
+    if (case3d()) // its neighbours' (the next one turns at once), two either side: one step doesn't let go of one
+        for (int d : {1, -1, 2, -2}) add(s + d, kWrap);
     if (gridOn()) {
         // The grid shows the console's own icons: the whole page, then the
         // pages either side; and the backgrounds of the tiles around the cursor.
@@ -2244,7 +2262,7 @@ void CardsActivity::wantArt() {
         for (auto it = m_jobs.begin(); it != m_jobs.end();) {
             auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == it->game.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - s);
-            const int radius = it->what == kCard ? 12 : it->what == kSpine ? shelfReach() : it->what == kWrap ? 2
+            const int radius = it->what == kCard ? 12 : it->what == kSpine ? shelfReach() : it->what == kWrap ? 3
                              : it->what == kStock || it->what == kTile ? 2 * m_gridPer
                              : it->what == kBackground ? (gridOn() ? m_gridCols : 3) : it->what == kIcon && wheelOn() ? 9 : 2;
             if (it->what != kLaunch && !(m_locked && it->game.id == m_lockGameId) && distance > radius) {
@@ -2379,7 +2397,7 @@ void CardsActivity::takeArt() {
             const auto& page = games();
             const auto found = std::find_if(page.begin(), page.end(), [&](const Game& g) { return g.id == d.id; });
             const int distance = found == page.end() ? 10000 : std::abs(static_cast<int>(found - page.begin()) - sel());
-            if (distance > (d.what == kSpine ? shelfReach() : d.what == kWrap ? 2 : d.what == kCard ? 14
+            if (distance > (d.what == kSpine ? shelfReach() : d.what == kWrap ? 3 : d.what == kCard ? 14
                             : d.what == kStock || d.what == kTile ? 2 * m_gridPer
                             : d.what == kBackground ? (gridOn() ? m_gridCols : 3) : d.what == kIcon && wheelOn() ? 9 : 2)) {
                 if (asked) *asked = false;
@@ -2477,6 +2495,7 @@ void CardsActivity::takeArt() {
             it->second.spine = std::move(tex);
         } else if (d.what == kWrap) {
             it->second.wrap = std::move(tex);
+            it->second.wrapIn = m_time; // (it fades in over the plain case)
         } else if (d.what == kTile) {
             it->second.tile = std::move(tex);
             it->second.tileKind = d.kind;
@@ -12193,10 +12212,23 @@ void CardsActivity::keepTextCachesSmall() {
         f.trimCache(124, 3u << 20); // (trimCache scales its byte limit too)
     };
     for (nxui::Font* f : {&m_fTitle, &m_fPlay, &m_fLabel, &m_fPill, &m_fBody, &m_fBadge, &m_fCount}) keep(*f);
-    if (m_headFont) { // Material 3's big title: a game's name each, so a short memory (1 MB)
-        const float scale2 = m_fHead.pixelScale() * m_fHead.pixelScale();
-        if (m_fHead.cacheEntryCount() > 40 || m_fHead.cacheBytes() > static_cast<std::size_t>((1u << 20) * scale2))
-            m_fHead.trimCache(28, 3u << 18);
+    // The big titles: a game's name each (~0.2-0.3 MB at 64 pt), so a short memory (1 MB).
+    auto keepNames = [&](nxui::Font& f) {
+        const float scale2 = f.pixelScale() * f.pixelScale();
+        if (f.maintenanceRequested() || f.cacheEntryCount() > 40 || f.cacheBytes() > static_cast<std::size_t>((1u << 20) * scale2))
+            f.trimCache(28, 3u << 18);
+    };
+    if (m_headFont) keepNames(m_fHead); // Material 3's
+    // Signal's and Paper's own fonts: nothing trimmed them, so once ~15 names had filled the big
+    // one's 4 MB every other name was turned away and never drawn ("Signal doesn't load game
+    // names reliably", build 43); the rest the same, later.
+    if (m_sigFonts) {
+        keepNames(m_fSigBig);
+        for (nxui::Font* f : {&m_fSigHead, &m_fSigTab, &m_fSigMono}) keep(*f);
+    }
+    if (m_papFonts) {
+        keepNames(m_fPapBig);
+        for (nxui::Font* f : {&m_fPapHead, &m_fPapItalic, &m_fPapSmall}) keep(*f);
     }
 #ifdef SWITCHU_MENU
     // Discord, Social and the keyboard draw with HomeNX's font: nothing trimmed
@@ -17919,7 +17951,13 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
     const nxui::Texture* cover = gamePicture(g, true, &kind);
     // An icon (or a wide banner) is no case's front: on glass as always, unless the scan has one.
     const bool coverFront = cover && kind != ArtKind::Icon && kind != ArtKind::Banner;
-    if (!coverFront && !wrap) {
+    // Its scan is on the way (GameTDB has one, or hasn't said yet, and isn't resting): a plain case
+    // until it comes, then the scan fades in. Its cover first and the scan a moment later swapped
+    // one picture for another every time a case opened (build 43: "images reload").
+    const bool scanned = !g.homebrew && g.action.empty();
+    const bool wrapComing = !wrap && scanned && !(art && art->spineNone) && !(art && m_time < art->spineRetryAt);
+    const float wrapFade = wrap && art ? clamp01((m_time - art->wrapIn) / 0.2f) : 1.f;
+    if (!coverFront && !wrap && !wrapComing) {
         ownLookPicture(r, g, at, 5.f + (kCardRadius - 5.f) * open, a, true);
         return;
     }
@@ -17931,7 +17969,7 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
     const float back = backOf(hw, hh, hd, yaw, pitch);
     nxui::Rect frontUv{parts.front0, 0.f, parts.front1 - parts.front0, 1.f};
     const nxui::Texture* front = wrap;
-    if (!wrap) { // its cover, cropped to the case's shape as drawCover does (a box cover's red band left out)
+    if (!wrap && coverFront) { // its cover, cropped to the case's shape as drawCover does (a box cover's red band left out)
         const float tw = static_cast<float>(std::max(1, cover->width())), th0 = static_cast<float>(std::max(1, cover->height()));
         const float trim = kind == ArtKind::Box ? 0.125f : 0.f, th = th0 * (1.f - trim);
         const float scale = std::max(2.f * hw / tw, 2.f * hh / th);
@@ -17943,7 +17981,7 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
     const nxui::Color plastic(0.80f, 0.10f, 0.08f, 1.f); // (a Switch case's red)
     const nxui::Color edge(0.f, 0.f, 0.f, 0.35f * a);    // (its edges drawn in: a box, not a picture)
     auto face = [&](const P3 (&c)[4], P3 n, const nxui::Texture* tex, const nxui::Rect& uv, const nxui::Color& col, int cols,
-                    int rows) {
+                    int rows, bool edges = true) {
         const P3 mid{(c[0].x + c[2].x) * 0.5f, (c[0].y + c[2].y) * 0.5f, (c[0].z + c[2].z) * 0.5f};
         if (!facing(n, mid, yaw, pitch, back)) return;
         const P3 tn = turn(n, yaw, pitch);
@@ -17969,6 +18007,7 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
                     r.drawTriangle(q[0], q[2], q[3], tint);
                 }
             }
+        if (!edges) return;
         const nxui::Vec2 e[4] = {point(0.f, 0.f), point(1.f, 0.f), point(1.f, 1.f), point(0.f, 1.f)};
         for (int i = 0; i < 4; ++i) r.drawLine(e[i], e[(i + 1) % 4], edge, 1.5f);
     };
@@ -17981,16 +18020,27 @@ void CardsActivity::drawCase3d(nxui::Renderer& r, const Game& g, const nxui::Rec
     const P3 cSide[4] = {{hw, -hh, hd}, {hw, -hh, -hd}, {hw, hh, -hd}, {hw, hh, hd}};
     const P3 cTop[4] = {{-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, -hh, hd}, {-hw, -hh, hd}};
     const P3 cBottom[4] = {{-hw, hh, hd}, {hw, hh, hd}, {hw, hh, -hd}, {-hw, hh, -hd}};
-    if (wrap) face(cBack, {0.f, 0.f, -1.f}, wrap, {parts.back0, 0.f, parts.back1 - parts.back0, 1.f}, kWhite, 8, 4);
-    else face(cBack, {0.f, 0.f, -1.f}, nullptr, whole, plastic, 1, 1);
-    if (wrap) face(cSpine, {-1.f, 0.f, 0.f}, wrap, {parts.spine0, 0.f, parts.spine1 - parts.spine0, 1.f}, kWhite, 1, 4);
-    else if (spineTex) face(cSpine, {-1.f, 0.f, 0.f}, spineTex, whole, kWhite, 1, 4);
-    else if (shelfReal() && !(art && art->spineNone)) face(cSpine, {-1.f, 0.f, 0.f}, nullptr, whole, nxui::Color(0.16f, 0.16f, 0.18f, 1.f), 1, 1);
-    else face(cSpine, {-1.f, 0.f, 0.f}, cover, {frontUv.x + frontUv.width * 0.46f, frontUv.y, frontUv.width * 0.08f, frontUv.height}, kWhite, 1, 4);
+    const nxui::Color pending(0.16f, 0.16f, 0.18f, 1.f); // (a case whose scan hasn't come: as a pending spine)
+    // Without the scan (or under it while it fades in: the faces as they were a moment before).
+    const bool under = !wrap || wrapFade < 1.f, lines = !wrap;
+    if (under) {
+        face(cBack, {0.f, 0.f, -1.f}, nullptr, whole, plastic, 1, 1, lines);
+        if (spineTex) face(cSpine, {-1.f, 0.f, 0.f}, spineTex, whole, kWhite, 1, 4, lines);
+        else if (!coverFront || (shelfReal() && !(art && art->spineNone)))
+            face(cSpine, {-1.f, 0.f, 0.f}, nullptr, whole, pending, 1, 1, lines);
+        else face(cSpine, {-1.f, 0.f, 0.f}, cover, {frontUv.x + frontUv.width * 0.46f, frontUv.y, frontUv.width * 0.08f, frontUv.height}, kWhite, 1, 4, lines);
+        if (!wrap && coverFront && !wrapComing) face(cFront, {0.f, 0.f, 1.f}, front, frontUv, kWhite, 8, 4, lines);
+        else face(cFront, {0.f, 0.f, 1.f}, nullptr, whole, pending, 1, 1, lines);
+    }
+    if (wrap) {
+        const nxui::Color in = kWhite.withAlpha(wrapFade);
+        face(cBack, {0.f, 0.f, -1.f}, wrap, {parts.back0, 0.f, parts.back1 - parts.back0, 1.f}, in, 8, 4);
+        face(cSpine, {-1.f, 0.f, 0.f}, wrap, {parts.spine0, 0.f, parts.spine1 - parts.spine0, 1.f}, in, 1, 4);
+        face(cFront, {0.f, 0.f, 1.f}, wrap, frontUv, in, 8, 4);
+    }
     face(cSide, {1.f, 0.f, 0.f}, nullptr, whole, plastic, 1, 1);
     face(cTop, {0.f, -1.f, 0.f}, nullptr, whole, plastic, 1, 1);
     face(cBottom, {0.f, 1.f, 0.f}, nullptr, whole, plastic, 1, 1);
-    face(cFront, {0.f, 0.f, 1.f}, front, frontUv, kWhite, 8, 4);
 }
 
 bool CardsActivity::caseSpin() const { return case3d() && !m_moving; } // (the bar chosen too: the stick never moves it)

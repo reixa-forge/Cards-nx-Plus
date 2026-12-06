@@ -140,6 +140,7 @@ private:
         bool spineNone = false; // GameTDB has no case scan for it: its cover's strip stands in
         std::unique_ptr<nxui::Texture> wrap; // kWrap
         bool wrapAsked = false;
+        float wrapIn = -10.f;                  // when its wrap arrived (it fades in over the plain case)
         float bgIn = -10.f;                    // when its background arrived (it sharpens in)
         std::uint64_t lastAccess = 0, selectedTick = 0;
         float cardIn = -10.f; // when it arrived (it fades in)
