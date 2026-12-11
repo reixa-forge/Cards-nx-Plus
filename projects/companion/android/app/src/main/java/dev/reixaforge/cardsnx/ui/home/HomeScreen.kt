@@ -397,6 +397,7 @@ fun HomeScreen(
                 onRename = if (onRename == null) null else { g ->
                     if (online) {
                         haptics.tick()
+                        sheetTid = null // (the sheet goes; the rename dialog takes its place)
                         renameTid = g.tid
                     } else {
                         haptics.reject()
