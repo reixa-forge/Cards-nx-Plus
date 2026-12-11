@@ -3208,22 +3208,51 @@ bool power(Power what, std::string& error) {
                 payload[0x94] = 0x01;
                 payload[0x95] = 0x00;
             }
-            Handle port = 0;
-            Result rc = svcConnectToNamedPort(&port, "bpc:ams"); // Atmosphere's: 65001 takes the payload
-            if (R_SUCCEEDED(rc)) {
-                Service bpcAms;
-                serviceCreate(&bpcAms, port);
-                rc = serviceDispatch(&bpcAms, 65001,
-                    .buffer_attrs = { SfBufferAttr_In | SfBufferAttr_HipcMapAlias },
-                    .buffers = { { payload, sizeof(payload) } },
-                );
-                serviceClose(&bpcAms);
+            // Initialize spsm while sm is open (matches Atmosphere's
+            // troposphere/reboot_to_payload: spsm routes through am/omm, which
+            // bpc_mitm always intercepts even when this .nro runs under ECS).
+            const Result spsmRc = spsmInitialize();
+            auto sendPayload = [&]() -> Result {
+                Handle port = 0;
+                Result r = svcConnectToNamedPort(&port, "bpc:ams"); // Atmosphere's: 65001 takes the payload
+                if (R_SUCCEEDED(r)) {
+                    Service bpcAms;
+                    serviceCreate(&bpcAms, port);
+                    r = serviceDispatch(&bpcAms, 65001,
+                        .buffer_attrs = { SfBufferAttr_In | SfBufferAttr_HipcMapAlias },
+                        .buffers = { { payload, sizeof(payload) } },
+                    );
+                    serviceClose(&bpcAms);
+                }
+                return r;
+            };
+            Result rc = sendPayload();
+            if (R_FAILED(rc)) {
+                smExit(); // Atmosphere's reboot_to_payload closes sm before connecting to bpc:ams
+                rc = sendPayload();
+                smInitialize();
             }
             if (R_FAILED(rc)) {
-                error = "Atmosphere didn't take the Hekate payload.";
+                if (R_SUCCEEDED(spsmRc)) spsmExit();
+                char buf[16];
+                std::snprintf(buf, sizeof(buf), "0x%X", rc);
+                error = tr("Atmosphere didn't take the Hekate payload.") + " (" + buf + ")";
                 return false;
             }
-            // From hbl (this .nro), Atmosphere sends the reboot to that payload.
+            // Prefer HOME's clean reboot (saves/commits SD first), then
+            // spsmShutdown(true): both go through am/omm, which Atmosphere's
+            // bpc_mitm intercepts to boot the staged payload regardless of
+            // whether this .nro runs under HBL or ECS.
+            if (askHome(6)) {
+                if (R_SUCCEEDED(spsmRc)) spsmExit();
+                return true;
+            }
+            if (R_SUCCEEDED(spsmRc)) {
+                rc = spsmShutdown(true);
+                spsmExit();
+                if (R_SUCCEEDED(rc)) return true;
+            }
+            // Fallback: direct bpc (intercepted only when override_status.IsHbl() is true).
             rc = bpcInitialize();
             if (R_SUCCEEDED(rc)) {
                 rc = bpcRebootSystem();

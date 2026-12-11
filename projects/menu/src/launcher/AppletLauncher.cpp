@@ -964,21 +964,42 @@ bool AppletLauncher::rebootToHekate() {
         payload[0x95] = 0x00;
     }
     // Atmosphère's own port (not in libnx): command 65001 takes the payload.
-    Handle port = 0;
-    Result rc = svcConnectToNamedPort(&port, "bpc:ams");
-    if (R_SUCCEEDED(rc)) {
-        Service bpcAms;
-        serviceCreate(&bpcAms, port);
-        rc = serviceDispatch(&bpcAms, 65001,
-            .buffer_attrs = { SfBufferAttr_In | SfBufferAttr_HipcMapAlias },
-            .buffers = { { payload, sizeof(payload) } },
-        );
-        serviceClose(&bpcAms);
+    // Match Atmosphère's reboot_to_payload by initializing spsm while sm is open
+    // and retrying bpc:ams with sm closed if needed.
+#ifndef SWITCHU_MENU
+    const Result spsmRc = spsmInitialize();
+#endif
+    auto sendPayload = [&]() -> Result {
+        Handle port = 0;
+        Result r = svcConnectToNamedPort(&port, "bpc:ams");
+        if (R_SUCCEEDED(r)) {
+            Service bpcAms;
+            serviceCreate(&bpcAms, port);
+            r = serviceDispatch(&bpcAms, 65001,
+                .buffer_attrs = { SfBufferAttr_In | SfBufferAttr_HipcMapAlias },
+                .buffers = { { payload, sizeof(payload) } },
+            );
+            serviceClose(&bpcAms);
+        }
+        return r;
+    };
+    Result rc = sendPayload();
+    if (R_FAILED(rc)) {
+        smExit();
+        rc = sendPayload();
+        smInitialize();
     }
     DebugLog::log("[launcher] hekate payload %s (%u bytes) rc=0x%X", path.c_str(), (unsigned)got, rc);
-    if (R_FAILED(rc)) return false;
-    // The payload is only used for reboots Atmosphère sees from am, fatal or
-    // hbl: the daemon (the system applet) asks am; the .nro build is hbl itself.
+    if (R_FAILED(rc)) {
+#ifndef SWITCHU_MENU
+        if (R_SUCCEEDED(spsmRc)) spsmExit();
+#endif
+        return false;
+    }
+    // Atmosphère's bpc_mitm intercepts reboots from am/omm, fatal and HBL.
+    // The daemon triggers a reboot through am; standalone .nro builds use
+    // spsmShutdown(true) (routed through am/omm) so it still works when the
+    // .nro runs under ECS rather than HBL.
 #ifdef SWITCHU_MENU
     if (!preparePowerAction()) return false;
 #ifdef HOMENX_OWN_DISPLAY
@@ -988,11 +1009,17 @@ bool AppletLauncher::rebootToHekate() {
     DebugLog::log("[launcher] reboot to payload rc=0x%X", rc);
     return R_SUCCEEDED(rc);
 #else
-    if (R_SUCCEEDED(bpcInitialize())) {
-        bpcRebootSystem();
+    if (R_SUCCEEDED(spsmRc)) {
+        rc = spsmShutdown(true);
+        spsmExit();
+        if (R_SUCCEEDED(rc)) return true;
+    }
+    rc = bpcInitialize();
+    if (R_SUCCEEDED(rc)) {
+        rc = bpcRebootSystem();
         bpcExit();
     }
-    return true;
+    return R_SUCCEEDED(rc);
 #endif
 }
 
@@ -1002,5 +1029,5 @@ bool AppletLauncher::canRebootToPayload() {
         setsysGetProductModel(&model);
         setsysExit();
     }
-    return model == SetSysProductModel_Nx || model == SetSysProductModel_Invalid; // unknown: try
+    return model == SetSysProductModel_Nx || model == SetSysProductModel_Copper || model == SetSysProductModel_Invalid; // unknown: try
 }

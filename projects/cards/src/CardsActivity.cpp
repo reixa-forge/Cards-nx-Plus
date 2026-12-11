@@ -7835,34 +7835,18 @@ std::vector<CardsActivity::MenuItem> CardsActivity::powerItems() {
     items.push_back(action("Restart", [this]() { leave(-1, 0.4f, [this]() { m_launcher.reboot(); }); }));
     items.push_back(action("Shut down", [this]() { leave(-1, 0.4f, [this]() { m_launcher.shutdown(); }); }));
     items.push_back(action("Reboot to Hekate", [this]() {
-        // Atmosphere sends hbl's reboots to its payload (not HOME's): CardsNX
-        // (the .nro) does it, asked by a file, before it shows anything.
-        std::error_code ec;
-        const char* cards = "sdmc:/switch/CardsNX/CardsNX.nro";
-        if (std::filesystem::exists(cards, ec) && AppletLauncher::canRebootToPayload()
-            && !AppletLauncher::hekatePayload().empty()) {
-            std::ofstream("sdmc:/config/CardsNX/cardsnx_reboot_hekate") << "1";
-            leave(-1, 0.4f, [this, cards]() {
-                if (!m_launcher.launchNro(cards, hostTitleId(), launchUid())) {
-                    std::remove("sdmc:/config/CardsNX/cardsnx_reboot_hekate");
-                    comeBack();
-                    say("Hekate didn't start.");
-                }
-            });
+        if (AppletLauncher::canRebootToPayload() && AppletLauncher::hekatePayload().empty()) {
+            say("Hekate isn't on the SD card (bootloader/update.bin).");
             return;
         }
-        if (!AppletLauncher::canRebootToPayload()) { // newer models: the power chip's clock, then a restart
-            leave(-1, 0.45f, [this]() {
-                if (!m_launcher.rebootToHekate()) {
-                    comeBack();
-                    say("The power chip didn't take the request for Hekate's menu.");
-                }
-            });
-            return;
-        }
-        if (!m_launcher.rebootToHekate())
-            say(AppletLauncher::hekatePayload().empty() ? "Hekate isn't on the SD card (bootloader/update.bin)."
-                                                        : "Atmosphere didn't take the Hekate payload.");
+        leave(-1, 0.45f, [this]() {
+            if (!m_launcher.rebootToHekate()) {
+                comeBack();
+                say(AppletLauncher::canRebootToPayload()
+                    ? "Atmosphere didn't take the Hekate payload."
+                    : "The power chip didn't take the request for Hekate's menu.");
+            }
+        });
     }));
 #else
     auto doPower = [this](Power p) {

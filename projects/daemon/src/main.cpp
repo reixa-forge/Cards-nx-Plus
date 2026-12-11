@@ -1223,9 +1223,9 @@ static void startPowerSequence(const char* source, smi::SystemMessage action) {
             break;
         }
         case smi::SystemMessage::RebootToPayload: {
-            // Through am: Atmosphère's bpc mitm only sends reboots from am (omm
-            // on 14.0.0+), fatal and hbl to the payload set with bpc:ams. spsm's
-            // (requestPowerStateChange) are plain restarts.
+            // Atmosphère's bpc_mitm intercepts reboots from am (omm on 14.0.0+),
+            // fatal and hbl to boot the payload staged via bpc:ams. Both
+            // appletStartRebootSequence() and spsmShutdown(true) route through am/omm.
             const Result rc = appletStartRebootSequence();
             switchu::FileLog::logCommit("[power] %s am reboot rc=0x%X", source, rc);
             if (R_FAILED(rc))
