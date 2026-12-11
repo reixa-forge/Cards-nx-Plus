@@ -642,6 +642,13 @@ private:
     };
     std::unique_ptr<nxui::Texture> m_wallTex;
     std::future<Pixels> m_wallJob;
+    // Settings > Customisation > Game style: HOME dressed as a game (its background downloaded from
+    // Themezer the first time, into config/CardsNX/gamestyles; Persona's stars drawn here).
+    std::unique_ptr<nxui::Texture> m_styleTex;
+    std::future<Pixels> m_styleJob;
+    int m_styleLoaded = -1;
+    void loadGameStyle();
+    void drawGameStyleBack(nxui::Renderer& r);
     void loadWallpaper();
     void openWallpapers(bool lockScreen = false); // lockScreen: the lock screen's picture instead
     static Pixels pictureFrom(const std::vector<std::uint8_t>& data, int maxW);
@@ -1038,14 +1045,14 @@ private:
     void updateM3();
     // (Soft is Material 3's layout in its own look.) Only with the Cards home layout:
     // the Wheel, Grid, Channels and the cross view (homenx) draw their own way.
-    bool m3() const { return m_settings.style >= 1 && m_settings.style <= 3 && layout::current(m_settings) == layout::Layout::Cards; }
+    bool m3() const { return m_settings.style >= 1 && m_settings.style <= 3 && !m_settings.gameStyle && layout::current(m_settings) == layout::Layout::Cards; }
     bool soft() const { return m_settings.style == 2; }
     bool snow() const { return m_settings.style == 3; } // (Snow: Material 3's layout, black and white only)
     // Settings > Cards > Style > Signal / Paper (styles 4, 5): themes that change the whole home
     // screen, not only the cards: their own bar, page tabs, game strip and Settings. Only with the
     // Cards layout (the other layouts draw their own way). Drawn as an own look (drawOwnLook).
     static constexpr int kStyleSignal = 4, kStylePaper = 5;
-    bool themed() const { return m_settings.style >= kStyleSignal && layout::current(m_settings) == layout::Layout::Cards; }
+    bool themed() const { return m_settings.style >= kStyleSignal && !m_settings.gameStyle && layout::current(m_settings) == layout::Layout::Cards; }
     bool signalOn() const { return themed() && m_settings.style == kStyleSignal; }
     bool paperOn() const { return themed() && m_settings.style == kStylePaper; }
     struct ThemeInk {
@@ -1069,7 +1076,7 @@ private:
     void activateTheme(int what);
     std::vector<std::pair<int, nxui::Rect>> m_themeHit; // (ThemeHit or kTop..., where it was drawn)
     bool m_rowPaper = false; // drawRow on Paper's light page: ink, not white
-    bool halo() const { return m_settings.layout == 1 && layout::current(m_settings) == layout::Layout::Cards; } // Settings > Look > Layout > Halo (the Cards layout)
+    bool halo() const { return m_settings.layout == 1 && !m_settings.gameStyle && layout::current(m_settings) == layout::Layout::Cards; } // Settings > Look > Layout > Halo (the Cards layout)
     float haloFade(int index) const; // Halo: the cards further from the middle fade
     // The Album's picture growing out of its square in the grid, and back (drawPicker, drawGalleryZoom).
     float m_galleryOpenAt = -10.f, m_galleryCloseAt = -10.f, m_galleryTexAt = -10.f;

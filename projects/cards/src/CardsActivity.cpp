@@ -30,6 +30,7 @@
 #include <switchu/lock_picture.hpp>
 #include <switchu/ns_ext.hpp>
 #include <SDL2/SDL_mixer.h>
+#include <minizip/unzip.h>
 
 #ifdef SWITCHU_MENU
 #include "core/FontChoice.hpp"
@@ -70,13 +71,13 @@ constexpr float kCardW = 240.f, kCardH = 340.f, kCardGrowW = 10.f, kCardGrowH = 
 float kCardMidY = 309.f, kCardPitch = 250.f, kCardFirstX = 136.f, kCardRadius = 26.f;
 nxui::Rect kPanel{186.f, 503.f, 907.f, 207.f};
 float kPanelRadius = 35.f;
-void applyLayout(bool m3, bool halo) {
-    kCardMidY = m3 ? 340.f : 309.f;
+void applyLayout(bool m3, bool halo, int gameStyle = 0) {
+    kCardMidY = m3 ? 340.f : gameStyle == 1 ? 282.f : 309.f; // (Mario Kart: up a little, its kart row under them)
     kCardPitch = m3 ? 262.f : 250.f;
     kCardFirstX = m3 ? 144.f : 136.f;
     kCardRadius = m3 ? 34.f : 26.f;
     kPanel = m3 ? (halo ? nxui::Rect{140.f, 530.f, 1000.f, 170.f} : nxui::Rect{131.f, 530.f, 1122.f, 170.f})
-               : nxui::Rect{186.f, 503.f, 907.f, 207.f};
+               : gameStyle == 1 ? nxui::Rect{186.f, 522.f, 907.f, 190.f} : nxui::Rect{186.f, 503.f, 907.f, 207.f};
     kPanelRadius = m3 ? 46.f : 35.f;
 }
 // Material 3's row runs between the rail and the right edge (the cards at its ends narrow).
@@ -1004,6 +1005,7 @@ bool CardsActivity::onCreate() {
     m_unread = notifications::unreadCount();
     m_key = steamGridDbKey();
     loadWallpaper();
+    loadGameStyle();
     startStep("wallpaper asked for");
 
     m_painter = std::make_shared<Painter>([this](nxui::Renderer& r) { draw(r); });
@@ -1430,6 +1432,11 @@ const nxui::Texture* CardsActivity::customIcon(const std::string& key) {
 }
 
 nxui::Color CardsActivity::accent(float a) const {
+    if (const int gs = m_settings.gameStyle) { // Mario Kart white, Splatoon yellow, Persona red, Zelda cream
+        static const nxui::Color kRing[] = {nxui::Color(1.f, 1.f, 1.f, 1.f), nxui::Color(1.f, 1.f, 1.f, 1.f), nxui::Color(0.886f, 0.949f, 0.039f, 1.f),
+                                            nxui::Color(0.84f, 0.f, 0.11f, 1.f), nxui::Color(0.96f, 0.92f, 0.8f, 1.f)};
+        return kRing[std::clamp(gs, 0, 4)].withAlpha(a);
+    }
     if (themed()) return themeInk().accent.withAlpha(a); // Signal's orange, Paper's vermilion
     if (m3() && m_m3Seed.a > 0.f) return m_m3.primary.withAlpha(a); // Material 3: from the chosen cover
     const int i = std::clamp(m_settings.accent, 0, kAccentCount - 1);
@@ -4297,7 +4304,7 @@ void CardsActivity::pumpDaemon() {
             }
             case M::CompanionSettings: // the companion app changed some settings: in use now
                 if (takePhoneSettings(m_settings)) {
-                    applyLayout(m3(), halo());
+                    applyLayout(m3(), halo(), m_settings.gameStyle);
                     applyTheme();
                     m_clock24 = m_settings.clock24;
                     m_audio.setMusic(homeMusic(), m_settings.musicVolume);
@@ -5161,6 +5168,29 @@ const IntroKey kIntroKeys[] = {
 };
 const char* const kStyleNames[] = {"Default", "Material 3", "Soft", "Snow", "Signal", "Paper"};
 constexpr int kStyles = 6;
+const char* const kGameStyleNames[] = {"Off", "Mario Kart", "Splatoon", "Persona 5", "Zelda"};
+
+// One file out of a zip (a Themezer theme: its background, image.jpg).
+bool unzipOne(const std::string& zip, const char* name, const std::string& out) {
+    unzFile z = unzOpen(zip.c_str());
+    if (!z) return false;
+    bool ok = false;
+    if (unzLocateFile(z, name, 0) == UNZ_OK && unzOpenCurrentFile(z) == UNZ_OK) {
+        if (FILE* f = std::fopen(out.c_str(), "wb")) {
+            std::vector<char> buf(64 * 1024);
+            int got = 0;
+            ok = true;
+            while ((got = unzReadCurrentFile(z, buf.data(), static_cast<unsigned>(buf.size()))) > 0)
+                ok = ok && std::fwrite(buf.data(), 1, static_cast<size_t>(got), f) == static_cast<size_t>(got);
+            if (got < 0) ok = false;
+            std::fclose(f);
+        }
+        unzCloseCurrentFile(z);
+    }
+    unzClose(z);
+    if (!ok) std::remove(out.c_str());
+    return ok;
+}
 } // namespace
 
 std::vector<CardsActivity::IntroStep> CardsActivity::introSteps() const {
@@ -5224,7 +5254,7 @@ void CardsActivity::updateIntro(float dt) {
             if (m_introHits[i].contains(x, y)) hit = static_cast<int>(i);
         if (step.kind == kIntroStyle && hit >= 0 && hit < kStyles) {
             m_settings.style = hit;
-            applyLayout(m3(), halo());
+            applyLayout(m3(), halo(), m_settings.gameStyle);
             m_settings.save();
             m_audio.play("navigation");
         } else if (step.kind == kIntroSetup && hit >= 0 && hit < rows) {
@@ -5247,7 +5277,7 @@ void CardsActivity::updateIntro(float dt) {
         const int d = left ? -1 : right ? 1 : 0;
         if (d && m_settings.style + d >= 0 && m_settings.style + d < kStyles) {
             m_settings.style += d;
-            applyLayout(m3(), halo());
+            applyLayout(m3(), halo(), m_settings.gameStyle);
             m_settings.save();
             m_audio.play("navigation");
         }
@@ -9852,6 +9882,14 @@ void CardsActivity::buildSettings() {
     look.rows.push_back(choice("Home layout", [this]() { return std::string(layout::name(layout::current(m_settings))); },
         [this](int d) { setLayout(layout::next(layout::current(m_settings), d)); },
         "Cards, Wheel, Grid, Channels, Cross, Shelf, List or Spaces. Y on HOME changes it too"));
+    look.rows.push_back(choice("Game style", [this]() { return std::string(kGameStyleNames[std::clamp(m_settings.gameStyle, 0, 4)]); },
+        [this, save](int d) {
+            m_settings.gameStyle = (m_settings.gameStyle + d + 5) % 5;
+            applyLayout(m3(), halo(), m_settings.gameStyle);
+            applyTheme();
+            loadGameStyle();
+            save();
+        }, "HOME dressed as a game you love (its pictures download the first time)"));
     if (!m3()) look.rows.push_back(choice("Highlight colour", // (Material 3 and Soft: the game's colour)
         [this]() { return std::string(kAccents[std::clamp(m_settings.accent, 0, kAccentCount - 1)].name); },
         [this, save](int d) {
@@ -9975,13 +10013,13 @@ void CardsActivity::buildSettings() {
     cardsTab.rows.push_back(choice("Style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
         [this, save](int d) {
             m_settings.style = (m_settings.style + d + kStyles) % kStyles;
-            applyLayout(m3(), halo());
+            applyLayout(m3(), halo(), m_settings.gameStyle);
             save();
         }, "Material 3: a rail, big round shapes and the colours of the chosen game"));
     cardsTab.rows.push_back(choice("Layout", [this]() { return std::string(halo() ? "Halo" : "Default"); },
         [this, save](int) {
             m_settings.layout = halo() ? 0 : 1;
-            applyLayout(m3(), halo());
+            applyLayout(m3(), halo(), m_settings.gameStyle);
             save();
         }, "Halo: the chosen game in the middle, the others either side"));
     m_sheet.push_back(std::move(cardsTab));
@@ -10176,7 +10214,7 @@ void CardsActivity::buildSettings() {
             const bool on = m_settings.style == style && layout::current(m_settings) == layout::Layout::Cards;
             if (!on && layout::current(m_settings) != layout::Layout::Cards) setLayout(layout::Layout::Cards);
             m_settings.style = on ? 0 : style;
-            applyLayout(m3(), halo());
+            applyLayout(m3(), halo(), m_settings.gameStyle);
             if (!on) m_zone = Zone::Cards;
             refade();
             save();
@@ -13426,6 +13464,18 @@ void CardsActivity::onUpdate(float dt) {
         pictureArrived(); // (or gone: drawn either way)
         if (!m_wallTex && !m_settings.wallpaper.empty()) say("That picture couldn't be read.");
     }
+    if (m_styleJob.valid() && m_styleJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        Pixels px = m_styleJob.get();
+        if (m_styleTex) app().gpu().waitIdle(); // the old one may still be drawing
+        m_styleTex.reset();
+        if (!px.rgba.empty()) {
+            auto tex = std::make_unique<nxui::Texture>();
+            if (tex->loadFromPixels(app().gpu(), app().renderer(), px.rgba.data(), px.w, px.h)) m_styleTex = std::move(tex);
+        }
+        pictureArrived();
+        if (!m_styleTex && m_settings.gameStyle && m_settings.gameStyle != 3)
+            say("The style's picture couldn't be downloaded. Is the Switch online?");
+    }
     if (m_lockJob.valid() && m_lockJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         Pixels px = m_lockJob.get();
         if (m_lockTex) app().gpu().waitIdle(); // the old one may still be drawing
@@ -14388,7 +14438,7 @@ void CardsActivity::draw(nxui::Renderer& r) {
     m_drawMarkName = "";
     gpuFrameBegin();
     nxui::setPhase("draw: start");
-    applyLayout(m3(), halo());
+    applyLayout(m3(), halo(), m_settings.gameStyle);
     if (m3() || m_introOpen) updateM3(); // (the intro shows the styles in the game's colours)
     m_themeHit.clear(); // (Signal / Paper: drawn again below)
     if (themed()) loadThemeFonts();
@@ -14595,6 +14645,14 @@ void CardsActivity::icon(nxui::Renderer& r, const char* name, float cx, float cy
 }
 
 void CardsActivity::frost(nxui::Renderer& r, const nxui::Rect& rect, float radius, const nxui::Color& tint) {
+    if (const int gs = m_settings.gameStyle) { // a game style's own surface instead of glass
+        static const nxui::Color kSurface[] = {nxui::Color(0.f, 0.f, 0.f, 0.f), nxui::Color(0.08f, 0.08f, 0.08f, 0.92f),
+                                               nxui::Color(0.05f, 0.05f, 0.06f, 0.84f), nxui::Color(0.f, 0.f, 0.f, 0.94f),
+                                               nxui::Color(0.03f, 0.05f, 0.07f, 0.72f)};
+        const nxui::Color c = kSurface[std::clamp(gs, 1, 4)];
+        r.drawRoundedRect(rect, c.withAlpha(c.a * std::min(1.f, tint.a * 3.3f)), radius);
+        return;
+    }
     if (themed() && !m_keepGlass) { // Signal / Paper: flat cards (Paper's menus in ink, so their white text reads)
         const ThemeInk& k = themeInk();
         const float alpha = std::min(1.f, 0.25f + tint.a / 0.86f);
@@ -14614,6 +14672,20 @@ void CardsActivity::frost(nxui::Renderer& r, const nxui::Rect& rect, float radiu
 
 void CardsActivity::glassCircle(nxui::Renderer& r, float cx, float cy, float d, bool focused, const char* name,
                                 float iconSize, float a, float pressed) {
+    if (const int gs = m_settings.gameStyle) { // a game style's buttons: dark (Persona: white with black)
+        const float k = 1.f - 0.08f * pressed;
+        const float dd = d * k;
+        const nxui::Rect box{cx - dd * 0.5f, cy - dd * 0.5f, dd, dd};
+        const nxui::Color fill = gs == 3 ? nxui::Color(1.f, 1.f, 1.f, 1.f) : nxui::Color(0.07f, 0.07f, 0.08f, gs == 4 ? 0.55f : 0.85f);
+        r.drawRoundedRect(box, fill.withAlpha(fill.a * a), dd * 0.5f);
+        const float pulse = 0.8f + 0.2f * std::sin(m_decoTime * 5.f);
+        const nxui::Color edge = gs == 3   ? nxui::Color(0.f, 0.f, 0.f, 1.f)
+                               : gs == 4 ? nxui::Color(0.96f, 0.9f, 0.75f, 0.6f)
+                                         : nxui::Color(1.f, 1.f, 1.f, 0.18f);
+        r.drawRoundedRectOutline(box, focused ? accent(pulse * a) : edge.withAlpha(edge.a * a), dd * 0.5f, focused ? 3.f : 2.f);
+        icon(r, name, cx, cy, iconSize * k, (gs == 3 ? nxui::Color(0.f, 0.f, 0.f, 1.f) : kWhite).withAlpha(a));
+        return;
+    }
     const float s = 1.f - 0.08f * pressed;
     d *= s;
     const nxui::Rect box{cx - d * 0.5f, cy - d * 0.5f, d, d};
@@ -14624,7 +14696,102 @@ void CardsActivity::glassCircle(nxui::Renderer& r, float cx, float cy, float d, 
     icon(r, name, cx, cy, iconSize * s, kWhite.withAlpha(a));
 }
 
+void CardsActivity::loadGameStyle() {
+    const int gs = m_settings.gameStyle;
+    if (gs == m_styleLoaded) return;
+    m_styleLoaded = gs;
+    if (m_styleTex) app().gpu().waitIdle(); // it may still be drawing
+    m_styleTex.reset();
+    if (gs != 1 && gs != 2 && gs != 4) return; // (off, or Persona: its stars are drawn)
+    if (m_styleJob.valid()) m_styleJob.wait();
+    m_styleJob = std::async(std::launch::async, [gs]() {
+        offScreenCore();
+        const std::string dir = "sdmc:/config/CardsNX/gamestyles/";
+        const std::string file = dir + (gs == 1 ? "mariokart.jpg" : gs == 2 ? "splatoon.jpg" : "zelda.bmp");
+        std::error_code ec;
+        if (!std::filesystem::exists(file, ec)) { // the first time: from Themezer (a theme's background, a boot splash)
+            std::filesystem::create_directories(dir, ec);
+            if (gs == 4) {
+                download("https://api.themezer.net/switch/splashes/2025E/download?src=webapp", file);
+            } else {
+                const std::string zip = dir + "theme.zip";
+                if (download(std::string("https://api.themezer.net/switch/themes/") + (gs == 1 ? "1039E" : "11D1E") + "/download?src=webapp", zip))
+                    unzipOne(zip, "image.jpg", file);
+                std::filesystem::remove(zip, ec);
+            }
+        }
+        Pixels px = readPicture(file, 1280);
+        if (gs == 4 && px.h > px.w && !px.rgba.empty()) { // a boot splash lies on its side: turned the right way up
+            std::vector<std::uint8_t> turned(px.rgba.size());
+            const int w = px.w, h = px.h; // (it becomes h wide, w high)
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const int nx = h - 1 - y, ny = x;
+                    std::memcpy(&turned[(static_cast<size_t>(ny) * h + nx) * 4], &px.rgba[(static_cast<size_t>(y) * w + x) * 4], 4);
+                }
+            px.rgba.swap(turned);
+            px.w = h;
+            px.h = w;
+        }
+        return px;
+    });
+}
+
+// A game style's background: Mario Kart's wall (its top part over and over) with its kart row under the
+// shelf; Splatoon's sticker wall; Zelda's painting; Persona's stars on black with a red slash.
+void CardsActivity::drawGameStyleBack(nxui::Renderer& r) {
+    const int gs = m_settings.gameStyle;
+    const nxui::Rect screen{0.f, 0.f, 1280.f, 720.f};
+    if (gs == 3) {
+        r.drawRect(screen, nxui::Color(0.08f, 0.08f, 0.08f, 1.f));
+        struct Star { float x, y, rad, turn, shade; };
+        static std::vector<Star> stars;
+        if (stars.empty()) {
+            std::uint32_t seed = 11;
+            auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return static_cast<float>(seed >> 8) / 16777216.f; };
+            static const float kSizes[] = {27.f, 40.f, 60.f, 87.f, 120.f, 160.f};
+            for (int i = 0; i < 110; ++i)
+                stars.push_back({-50.f + rnd() * 1380.f, -50.f + rnd() * 820.f, kSizes[static_cast<int>(rnd() * 5.99f)], rnd() * 6.2832f,
+                                 0.05f + 0.1f * rnd()});
+        }
+        for (const Star& st : stars) {
+            for (int layer = 0; layer < 2; ++layer) {
+                const float rad = layer == 0 ? st.rad : st.rad - 4.f;
+                const nxui::Color c = layer == 0 ? nxui::Color(0.23f, 0.23f, 0.23f, 1.f) : nxui::Color(st.shade, st.shade, st.shade, 1.f);
+                nxui::Vec2 pts[10];
+                for (int k = 0; k < 10; ++k) {
+                    const float ang = st.turn + static_cast<float>(k) * 3.14159f / 5.f, rr = k % 2 == 0 ? rad : rad * 0.42f;
+                    pts[k] = {st.x + std::cos(ang) * rr, st.y + std::sin(ang) * rr};
+                }
+                for (int k = 0; k < 10; ++k) r.drawTriangle({st.x, st.y}, pts[k], pts[(k + 1) % 10], c);
+            }
+        }
+        const nxui::Color red(0.84f, 0.f, 0.11f, 1.f), white(1.f, 1.f, 1.f, 1.f);
+        r.drawTriangle({0.f, 245.f}, {1280.f, 86.f}, {1280.f, 331.f}, red); // the slash behind the shelf
+        r.drawTriangle({0.f, 245.f}, {1280.f, 331.f}, {0.f, 504.f}, red);
+        r.drawTriangle({0.f, 504.f}, {1280.f, 331.f}, {1280.f, 342.f}, white);
+        r.drawTriangle({0.f, 504.f}, {1280.f, 342.f}, {0.f, 515.f}, white);
+        return;
+    }
+    r.drawRect(screen, nxui::Color(0.10f, 0.10f, 0.12f, 1.f));
+    const nxui::Texture* tex = m_styleTex && m_styleTex->valid() ? m_styleTex.get() : nullptr;
+    if (!tex) return;
+    if (gs == 1) {
+        const float k = static_cast<float>(tex->width()) / 1280.f; // (its own size: 1280 x 720)
+        r.drawTextureSub(tex, {0.f, 0.f, 1280.f * k, 436.f * k}, {0.f, 0.f, 1280.f, 436.f}, kWhite);
+        r.drawTextureSub(tex, {0.f, 0.f, 1280.f * k, 284.f * k}, {0.f, 436.f, 1280.f, 284.f}, kWhite);
+        r.drawTextureSub(tex, {0.f, 572.f * k, 1280.f * k, 80.f * k}, {0.f, 446.f, 1280.f, 80.f}, kWhite); // the karts and MARIOKART
+        return;
+    }
+    drawCover(r, tex, screen, 0.f, kWhite);
+    if (gs == 4) r.drawGradientRect({0.f, 380.f, 1280.f, 340.f}, nxui::Color(0.03f, 0.05f, 0.07f, 0.f), nxui::Color(0.03f, 0.05f, 0.07f, 0.8f));
+}
+
 void CardsActivity::drawBackground(nxui::Renderer& r) {
+    if (m_settings.gameStyle) {
+        drawGameStyleBack(r);
+        return;
+    }
     if (paperOn()) { // (no art behind Paper)
         drawThemeBackground(r);
         return;
@@ -17754,6 +17921,11 @@ void CardsActivity::drawCards(nxui::Renderer& r) {
             const bool box = it->second.kind == ArtKind::Box;
             const auto pf = fitOf(g.id, false);
             drawCover(r, tex, card, kCardRadius, kWhite.withAlpha(alpha * artIn), box ? 0.125f : 0.f, 0.f, pf.zoom, pf.x, pf.y);
+        }
+        if (const int gs = m_settings.gameStyle) { // a game style's frame round each card (Persona: white)
+            const nxui::Color edge = gs == 3 ? nxui::Color(1.f, 1.f, 1.f, 1.f)
+                                   : gs == 1 ? nxui::Color(0.24f, 0.24f, 0.24f, 1.f) : nxui::Color(1.f, 1.f, 1.f, 0.16f);
+            r.drawRoundedRectOutline(card, edge.withAlpha(edge.a * alpha), kCardRadius, gs == 3 ? 5.f : 3.f);
         }
         if (i < sel() && !m_moving && !halo()) // the ones already passed sit back a little
             r.drawRoundedRect(card, nxui::Color(0.f, 0.f, 0.f, 0.30f * (1.f - t) * alpha), kCardRadius);
