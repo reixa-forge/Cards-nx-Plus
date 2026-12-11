@@ -84,6 +84,8 @@ internal fun SharedTransitionScope.GameSheet(
     onPlay: (Game) -> Unit,
     onDismiss: () -> Unit,
     scope: BoxScope,
+    /** Rename on the Switch; null: no such button. */
+    onRename: ((Game) -> Unit)? = null,
 ) {
     // The game stays on screen while the sheet leaves.
     var last by remember { mutableStateOf(game) }
@@ -122,7 +124,7 @@ internal fun SharedTransitionScope.GameSheet(
                     .semantics { onClick(label = "Close") { onDismiss(); true } },
                 contentAlignment = Alignment.BottomCenter,
             ) {
-                last?.let { g -> SheetBody(g, visibility, note, canPlay, onPlay, onDismiss, drag, back) { drag = it } }
+                last?.let { g -> SheetBody(g, visibility, note, canPlay, onPlay, onDismiss, drag, back, onRename) { drag = it } }
             }
         }
     }
@@ -139,6 +141,7 @@ private fun SharedTransitionScope.SheetBody(
     onDismiss: () -> Unit,
     drag: Float,
     back: Float,
+    onRename: ((Game) -> Unit)?,
     onDrag: (Float) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -198,6 +201,9 @@ private fun SharedTransitionScope.SheetBody(
                 )
                 Column(Modifier.weight(1f)) {
                     Text(g.name, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (g.own.isNotEmpty()) {
+                        Text(g.own, style = MaterialTheme.typography.bodyMedium, color = Cards.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Text(note(g), style = MaterialTheme.typography.bodyMedium, color = Cards.Muted, modifier = Modifier.padding(top = 2.dp))
                 }
             }
@@ -208,7 +214,14 @@ private fun SharedTransitionScope.SheetBody(
                 enabled = canPlay(g),
                 leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
             )
-            SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            if (onRename != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SoftButton("Rename", onClick = { onRename(g) }, modifier = Modifier.weight(1f).testTag("gameRename"))
+                    SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                }
+            } else {
+                SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }

@@ -228,6 +228,38 @@ class CodecTest {
     }
 
     @Test
+    fun games_carry_my_order_and_renames() {
+        assertEquals(
+            Games(listOf(Game("0100000000010000", "Mario", own = "Super Mario Odyssey"), Game("01006A800016E000", "Smash")), listOf("01006A800016E000", "0100000000010000")),
+            Codec.decode(
+                """{"type":"games","games":[{"tid":"0100000000010000","name":"Mario","own":"Super Mario Odyssey"},""" +
+                    """{"tid":"01006A800016E000","name":"Smash"}],"order":["01006A800016E000",5,"0100000000010000"]}""",
+            ),
+        )
+        // An older Switch build: no order, no renames.
+        assertEquals(Games(listOf(Game("0100000000010000", "Mario"))), Codec.decode("""{"type":"games","games":[{"tid":"0100000000010000","name":"Mario"}]}"""))
+    }
+
+    @Test
+    fun arrange_rename_backup_and_restore_go_out() {
+        assertEquals("""{"cmd":"order","tids":["A","B"]}""", Codec.encode(OrderCmd(listOf("A", "B"))))
+        assertEquals("""{"cmd":"rename","tid":"0100000000010000","name":"Mario"}""", Codec.encode(RenameCmd("0100000000010000", "Mario")))
+        assertEquals("""{"cmd":"backup"}""", Codec.encode(BackupCmd))
+        assertEquals("""{"cmd":"restore","part":1,"parts":3,"data":"QUJD"}""", Codec.encode(RestorePart(1, 3, "QUJD")))
+    }
+
+    @Test
+    fun backup_parts_and_notices_come_in() {
+        assertEquals(
+            PicPart("backup", "settings", 0, 2, "e30=", null, false),
+            Codec.decode("""{"type":"backup","part":0,"parts":2,"data":"e30="}"""),
+        )
+        assertEquals(Unknown, Codec.decode("""{"type":"backup","part":2,"parts":2,"data":"e30="}"""))
+        assertEquals(Notice("discord", "Sam", "hi"), Codec.decode("""{"type":"notice","kind":"discord","title":"Sam","text":"hi"}"""))
+        assertEquals(Unknown, Codec.decode("""{"type":"notice","kind":"discord"}"""))
+    }
+
+    @Test
     fun unknown_keys_are_ignored() {
         assertEquals(Sys(5), Codec.decode("""{"type":"sys","brightness":5,"future":{"a":1}}"""))
     }

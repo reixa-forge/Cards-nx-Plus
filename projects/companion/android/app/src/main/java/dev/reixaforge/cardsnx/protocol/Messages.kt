@@ -22,9 +22,11 @@ data class SwitchState(
 /** `tid` is missing while a homebrew app runs; `since` is in milliseconds. */
 data class Playing(val name: String, val tid: String?, val since: Long)
 
-data class Games(val games: List<Game>) : SwitchMessage
+/** [order]: every game's id in the Switch's My order (Arrange); empty from older Switch builds. */
+data class Games(val games: List<Game>, val order: List<String> = emptyList()) : SwitchMessage
 
-data class Game(val tid: String, val name: String)
+/** [own] is the game's own name when it was renamed on the Switch (or from here), else empty. */
+data class Game(val tid: String, val name: String, val own: String = "")
 
 data class Homebrew(val list: List<HomebrewApp>) : SwitchMessage
 
@@ -90,6 +92,9 @@ data class Sys(val brightness: Int) : SwitchMessage
 data class Toast(val text: String) : SwitchMessage
 
 data class Alert(val text: String) : SwitchMessage
+
+/** Something HOME was told while this phone is connected: a Discord message ([kind] "discord"). */
+data class Notice(val kind: String, val title: String, val text: String) : SwitchMessage
 
 /** The answer to [Ping]: its [t], unchanged. */
 data class Pong(val t: Long) : SwitchMessage

@@ -6,6 +6,7 @@ import dev.reixaforge.cardsnx.protocol.AchievementsCmd
 import dev.reixaforge.cardsnx.protocol.AlbumAfter
 import dev.reixaforge.cardsnx.protocol.AlbumBefore
 import dev.reixaforge.cardsnx.protocol.Alert
+import dev.reixaforge.cardsnx.protocol.BackupCmd
 import dev.reixaforge.cardsnx.protocol.Friend
 import dev.reixaforge.cardsnx.protocol.Friends
 import dev.reixaforge.cardsnx.protocol.FriendsCmd
@@ -17,6 +18,8 @@ import dev.reixaforge.cardsnx.protocol.Homebrew
 import dev.reixaforge.cardsnx.protocol.HomebrewApp
 import dev.reixaforge.cardsnx.protocol.HomebrewCmd
 import dev.reixaforge.cardsnx.protocol.Music
+import dev.reixaforge.cardsnx.protocol.Notice
+import dev.reixaforge.cardsnx.protocol.OrderCmd
 import dev.reixaforge.cardsnx.protocol.MusicCmd
 import dev.reixaforge.cardsnx.protocol.PadCmd
 import dev.reixaforge.cardsnx.protocol.Pic
@@ -24,6 +27,8 @@ import dev.reixaforge.cardsnx.protocol.PicAssembler
 import dev.reixaforge.cardsnx.protocol.PicPart
 import dev.reixaforge.cardsnx.protocol.Profile
 import dev.reixaforge.cardsnx.protocol.ProfileCmd
+import dev.reixaforge.cardsnx.protocol.RenameCmd
+import dev.reixaforge.cardsnx.protocol.RestorePart
 import dev.reixaforge.cardsnx.protocol.Settings
 import dev.reixaforge.cardsnx.protocol.SettingsCmd
 import dev.reixaforge.cardsnx.protocol.SwitchMessage
@@ -32,6 +37,7 @@ import dev.reixaforge.cardsnx.protocol.Sys
 import dev.reixaforge.cardsnx.protocol.SysCmd
 import dev.reixaforge.cardsnx.protocol.Toast
 import java.io.File
+import java.util.Base64
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +58,9 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** A profile picture; [version] changes whenever a new picture was saved to [file], so the UI can reload it. */
 data class Face(val file: File, val version: Long)
+
+/** Something for the phone's notification shade: an award ([kind] "achievement") or a Discord message ("discord"). */
+data class PhoneAlert(val kind: String, val title: String, val text: String)
 
 /** The app's tabs; [SwitchRepository.refresh] asks the Switch for what each one shows. */
 enum class Tab { Home, Online, Album, Remote, Me, Awards, Settings }
@@ -85,6 +94,10 @@ class SwitchRepository(
     private val _games = MutableStateFlow<List<Game>>(emptyList())
     val games: StateFlow<List<Game>> = _games.asStateFlow()
 
+    private val _order = MutableStateFlow<List<String>>(emptyList())
+    /** The games' ids in the Switch's My order (Arrange); empty until a Switch build that sends it. */
+    val order: StateFlow<List<String>> = _order.asStateFlow()
+
     private val _homebrew = MutableStateFlow<List<HomebrewApp>>(emptyList())
     val homebrew: StateFlow<List<HomebrewApp>> = _homebrew.asStateFlow()
 
@@ -114,6 +127,14 @@ class SwitchRepository(
     /** Text of the Switch's `toast` and `alert` messages. */
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
+    private val _alerts = MutableSharedFlow<PhoneAlert>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** Awards and Discord messages, for a notification when the app isn't on screen. */
+    val alerts: SharedFlow<PhoneAlert> = _alerts.asSharedFlow()
+
+    private val _backups = MutableSharedFlow<ByteArray>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** CardsNX's settings file, each time the Switch sends it ([askBackup]). */
+    val backups: SharedFlow<ByteArray> = _backups.asSharedFlow()
+
     private val _newPhotos = MutableStateFlow(0)
     /** New photos that came while another tab was open (the Album tab's badge); 0 once Album opens. */
     val newPhotos: StateFlow<Int> = _newPhotos.asStateFlow()
@@ -131,6 +152,7 @@ class SwitchRepository(
     private val loading = scope.launch {
         val cached = withContext(io) { cache.load() }
         _games.value = sorted(cached.games?.games.orEmpty())
+        _order.value = cached.games?.order.orEmpty()
         _homebrew.value = cached.homebrew?.list.orEmpty()
         _profile.value = cached.profile
         _friends.value = cached.friends?.friends.orEmpty()
@@ -164,6 +186,7 @@ class SwitchRepository(
             _state.value = null
             user = null
             _games.value = emptyList()
+            _order.value = emptyList()
             _homebrew.value = emptyList()
             _profile.value = null
             _friends.value = emptyList()
@@ -188,6 +211,22 @@ class SwitchRepository(
     /** Asks for the 12 photos older than the oldest one held. */
     fun loadOlderPhotos() {
         album.photos.value.lastOrNull()?.let { connection.send(AlbumBefore(it.key)) }
+    }
+
+    /** Arrange: the games' ids in their new order, to the Switch's My order. False while offline. */
+    fun arrange(tids: List<String>): Boolean = connection.send(OrderCmd(tids))
+
+    /** Renames a game on the Switch; an empty [name] gives it its own name back. False while offline. */
+    fun rename(tid: String, name: String): Boolean = connection.send(RenameCmd(tid, name.trim()))
+
+    /** Asks for CardsNX's settings file (it arrives on [backups]). False while offline. */
+    fun askBackup(): Boolean = connection.send(BackupCmd)
+
+    /** Sends a settings backup back to the Switch, in parts the server takes (its frames are at most 64 KB). */
+    fun restore(file: ByteArray): Boolean {
+        val text = Base64.getEncoder().encodeToString(file)
+        val chunks = text.chunked(RESTORE_PART)
+        return chunks.withIndex().all { (i, c) -> connection.send(RestorePart(i, chunks.size, c)) }
     }
 
     /** Waits until everything received so far is on disk. */
@@ -258,6 +297,7 @@ class SwitchRepository(
             }
             is Games -> {
                 _games.value = sorted(m.games)
+                _order.value = m.order
                 cache.save(m)
             }
             is Homebrew -> {
@@ -283,7 +323,14 @@ class SwitchRepository(
             is Music -> _music.value = m
             is Sys -> _brightness.value = m.brightness.takeIf { it >= 0 } // -1: the Switch couldn't read it
             is Toast -> _notices.tryEmit(m.text)
-            is Alert -> _notices.tryEmit(m.text)
+            is Alert -> {
+                _notices.tryEmit(m.text)
+                _alerts.tryEmit(PhoneAlert("achievement", "CardsNX", m.text))
+            }
+            is Notice -> {
+                _notices.tryEmit(if (m.text.isEmpty()) m.title else "${m.title}: ${m.text}")
+                _alerts.tryEmit(PhoneAlert(m.kind, m.title, m.text))
+            }
             is PicPart -> assembler.add(m)?.let { handlePic(it) }
             else -> {}
         }
@@ -292,6 +339,7 @@ class SwitchRepository(
     private suspend fun handlePic(pic: Pic) {
         when (pic.kind) {
             "photo" -> album.add(pic)
+            "backup" -> _backups.tryEmit(pic.jpeg)
             "avatar", "friend" -> {
                 val id = if (pic.kind == "avatar") "me" else pic.key
                 // In line, so two pictures of one id are saved in the order they came.
@@ -305,6 +353,9 @@ class SwitchRepository(
     private companion object {
         /** The tabs that show the account's own data (asked for again when the account changes). */
         val USER_TABS = setOf(Tab.Me, Tab.Online, Tab.Awards)
+
+        /** Base64 characters per restore part: with the JSON around it, well under the server's 64 KB frame. */
+        const val RESTORE_PART = 48 * 1024
     }
 
     private fun sorted(games: List<Game>): List<Game> = games.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })

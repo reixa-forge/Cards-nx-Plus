@@ -101,8 +101,15 @@ class DiskCache(private val dir: File, dispatcher: CoroutineDispatcher = Dispatc
             is Games -> "games" to buildJsonObject {
                 put("type", "games")
                 put("games", buildJsonArray {
-                    msg.games.forEach { add(buildJsonObject { put("tid", it.tid); put("name", it.name) }) }
+                    msg.games.forEach {
+                        add(buildJsonObject {
+                            put("tid", it.tid)
+                            put("name", it.name)
+                            if (it.own.isNotEmpty()) put("own", it.own)
+                        })
+                    }
                 })
+                put("order", buildJsonArray { msg.order.forEach { add(JsonPrimitive(it)) } })
             }
             is Homebrew -> "homebrew" to buildJsonObject {
                 put("type", "homebrew")

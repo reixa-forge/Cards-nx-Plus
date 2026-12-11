@@ -14,6 +14,12 @@
     <!-- Only "Check for updates" in Settings: hands a downloaded update to Android's installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Only "Stay connected" in Settings (off by default): the Switch's awards and Discord messages
+         as notifications while the app is in the background, through a foreground service. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- The USB cable link to the Switch's dock; the app works without it. -->
     <uses-feature android:name="android.hardware.usb.accessory" android:required="false" />
@@ -57,6 +63,16 @@
                 android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
                 android:resource="@xml/accessory_filter" />
         </activity>
+
+        <!-- "Stay connected" (Settings): keeps the link to the Switch while the app is in the background. -->
+        <service
+            android:name=".alerts.StayConnectedService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user's own local-network link to their Nintendo Switch open to show its notifications" />
+        </service>
 
         <!-- Sharing a photo (cache/share/) with the app the user picks, and a downloaded update
              (cache/update/) with the system installer; read-only, one file per grant. -->
