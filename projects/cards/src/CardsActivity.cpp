@@ -6288,7 +6288,7 @@ std::string achievementStatus(const switchu::achievements::Milestone& m, const s
     return std::to_string(std::min(have, m.goal)) + " / " + std::to_string(m.goal);
 }
 
-bool hasPerfect(const switchu::achievements::Milestone& m, const switchu::themepacks::Pack& pack) {
+bool hasPerfect(const switchu::achievements::Milestone& m, const switchu::packs::Pack& pack) {
     return pack.valid() || std::strcmp(m.id, "perfect") != 0; // (only a game with its own has a Perfect)
 }
 } // namespace
@@ -6747,7 +6747,7 @@ void CardsActivity::openTrophies() {
     const Game* g = current();
     if (g && g->path.empty() && g->action.empty() && !g->homebrew) {
         m_trophyGame = g->name;
-        const switchu::themepacks::Pack pack = switchu::packs::load(g->id);
+        const switchu::packs::Pack pack = switchu::packs::load(g->id);
         for (const switchu::packs::Achievement& p : pack.list) {
             TrophyRow t;
             t.name = p.name;
@@ -6785,7 +6785,7 @@ void CardsActivity::buildTrophyGames() {
     const ach::Earned earned = ach::load();
     for (const Game& g : m_pages[kGames]) {
         if (!g.path.empty() || !g.action.empty() || g.homebrew) continue;
-        const switchu::themepacks::Pack pack = switchu::packs::load(g.id);
+        const switchu::packs::Pack pack = switchu::packs::load(g.id);
         int done = 0, total = 0, points = 0;
         for (const switchu::packs::Achievement& p : pack.list) {
             ++total;
@@ -7039,7 +7039,7 @@ void CardsActivity::openAchievements(const Game& g) {
     const ach::Earned earned = ach::load();
     std::vector<MenuItem> items;
     // Its own first (its pack: docs/achievement-packs.md), then the milestones every game has.
-    const switchu::themepacks::Pack pack = switchu::packs::load(g.id);
+    const switchu::packs::Pack pack = switchu::packs::load(g.id);
     for (const switchu::packs::Achievement& p : pack.list) {
         const bool done = earned.when.count(ach::key(g.id, ("p." + p.id).c_str())) != 0;
         items.push_back(info(p.name, [done]() { return tr(done ? "Earned" : "Locked"); }));
@@ -15886,7 +15886,7 @@ void CardsActivity::crossInfoFacts() {
     if (g->homebrew || !g->action.empty()) return;
     askCrossUpdate(g->id);
     const ach::Earned earned = ach::load();
-    const switchu::themepacks::Pack pack = switchu::packs::load(g->id);
+    const switchu::packs::Pack pack = switchu::packs::load(g->id);
     for (const switchu::packs::Achievement& p : pack.list) {
         ++m_crossFacts.achTotal;
         m_crossFacts.achEarned += earned.when.count(ach::key(g->id, ("p." + p.id).c_str())) ? 1 : 0;
