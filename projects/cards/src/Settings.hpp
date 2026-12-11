@@ -147,6 +147,7 @@ struct Settings {
     // (HomeLayout.hpp Layout as int). Keys: "0".."3" the built-in pages, "c:<name>" a custom
     // page, "*" the one for pages never given one.
     bool layoutPerPage = false;
+    bool layoutPicker = true; // Y on HOME: the layouts side by side to pick from (off: Y goes to the next one)
     std::map<std::string, int> pageLayouts;
     int accentR = 100, accentG = 45, accentB = 45; // Highlight colour > Custom (each 0-100%)
     std::map<std::string, std::string> notes; // + > Note: a line of his own per game (id hex -> text)
@@ -385,6 +386,7 @@ struct Settings {
             playersMine = j.value("playersMine", playersMine);
             genrePages = j.value("genrePages", genrePages);
             layoutPerPage = j.value("layoutPerPage", layoutPerPage);
+            layoutPicker = j.value("layoutPicker", layoutPicker);
             pageLayouts.clear();
             if (j.contains("pageLayouts") && j["pageLayouts"].is_object())
                 for (const auto& [key, v] : j["pageLayouts"].items())
@@ -476,6 +478,7 @@ struct Settings {
         j["playersMine"] = playersMine;
         j["genrePages"] = genrePages;
         j["layoutPerPage"] = layoutPerPage;
+        j["layoutPicker"] = layoutPicker;
         j["pageLayouts"] = pageLayouts;
         j["notes"] = notes;
         j["crossSize"] = crossSize;

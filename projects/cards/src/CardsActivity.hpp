@@ -95,6 +95,15 @@ private:
     float topX(int which) const;
     // + > Pictures > Fit: a card's or background's picture moved and sized by hand.
     bool m_fitOpen = false, m_fitBg = false;
+    // Y: the layout picker (Settings.layoutPicker): every layout drawn small, the page's own
+    // pictures in it.
+    bool m_layoutPickOpen = false;
+    int m_layoutPick = 0;
+    float m_layoutPickIn = 0.f;
+    void openLayoutPicker();
+    void updateLayoutPicker();
+    void drawLayoutPicker(nxui::Renderer& r);
+    void drawLayoutSketch(nxui::Renderer& r, layout::Layout l, const nxui::Rect& b, float a);
     std::uint64_t m_fitId = 0;
     float m_fitZoom = 1.f, m_fitX = 0.f, m_fitY = 0.f, m_fitIn = 0.f;
     Settings::PictureFit fitOf(std::uint64_t id, bool background) const;

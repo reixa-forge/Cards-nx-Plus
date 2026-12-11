@@ -4425,11 +4425,11 @@ void CardsActivity::pumpDaemon() {
 bool CardsActivity::closeEverything(bool preserveMusicConnection) {
     bool any = !m_menu.empty() || m_notifOpen || m_sheetOpen || m_moving || m_quickOpen || m_powerOpen || m_dotsOpen
             || m_optOpen || m_pickOpen || m_musicOpen || m_spQrOpen || m_chanOpen || m_switubeBrowseOpen || m_qrOpen
-            || m_task != Task::None || m_trophyOpen || m_profileOpen || m_pageGridOpen || m_fitOpen;
+            || m_task != Task::None || m_trophyOpen || m_profileOpen || m_pageGridOpen || m_fitOpen || m_layoutPickOpen;
     closeTask();
     closeChannel(true);
     m_chanIn = 0.f; // (all at once, as the rest)
-    m_trophyOpen = m_profileOpen = m_pageGridOpen = m_fitOpen = false;
+    m_trophyOpen = m_profileOpen = m_pageGridOpen = m_fitOpen = m_layoutPickOpen = false;
     m_qrOpen = false;
     if (m_spQrOpen) {
         m_spQrOpen = false;
@@ -9909,6 +9909,11 @@ void CardsActivity::buildSettings() {
     look.rows.push_back(choice("Home layout", [this]() { return std::string(layout::name(layout::current(m_settings))); },
         [this](int d) { setLayout(layout::next(layout::current(m_settings), d)); },
         "Cards, Wheel, Grid, Channels, Cross, Shelf, List or Spaces. Y on HOME changes it too"));
+    look.rows.push_back(toggle("Y shows the layouts", [this]() { return m_settings.layoutPicker; },
+        [this, save]() {
+            m_settings.layoutPicker = !m_settings.layoutPicker;
+            save();
+        }, "On: Y shows every layout to pick from. Off: Y goes straight to the next one"));
     look.rows.push_back(choice("Game style", [this]() { return std::string(kGameStyleNames[std::clamp(m_settings.gameStyle, 0, 4)]); },
         [this, save](int d) {
             m_settings.gameStyle = (m_settings.gameStyle + d + 5) % 5;
@@ -14142,6 +14147,10 @@ void CardsActivity::onUpdate(float dt) {
         updateFit();
         return;
     }
+    if (m_layoutPickOpen) {
+        updateLayoutPicker();
+        return;
+    }
     if (m_powerOpen) {
         updatePower();
         return;
@@ -14564,6 +14573,7 @@ void CardsActivity::draw(nxui::Renderer& r) {
     paperInk(true);
     drawPageGrid(r); // (under the menus: + in it opens one)
     drawFit(r);
+    drawLayoutPicker(r);
     drawSheet(r);
     // The + sheet closing into a list it opened fades under that list.
     const bool optUnder = !m_optOpen && m_menuKeepDim;
@@ -16880,6 +16890,10 @@ void CardsActivity::checkGameMusic() {
 
 // Y: Cards, Wheel, Grid, Channels, the cross view, and round again.
 void CardsActivity::cycleView() {
+    if (m_settings.layoutPicker) {
+        openLayoutPicker();
+        return;
+    }
     const layout::Layout to = layout::next(layout::current(m_settings));
     setLayout(to);
     if (to != layout::Layout::Cross) say(layout::name(to)); // (the cross view says its own)
@@ -21022,6 +21036,157 @@ void CardsActivity::drawFit(nxui::Renderer& r) {
     const std::string how = tr("The stick or the D-pad moves it");
     textMid(r, m_fBody, how, 640.f - measured(m_fBody, how).x * 0.5f, at.y + at.height + 64.f, kMuted.withAlpha(0.8f * a));
     drawHints(r, 1216.f, 670.f, {{"L R", "Size"}, {"Y", "Reset"}, {"A", "Keep"}, {"B", "Cancel"}}, a);
+}
+
+// ---------------------------------------------------------------- Y: the layout picker
+
+void CardsActivity::openLayoutPicker() {
+    m_layoutPick = static_cast<int>(layout::current(m_settings));
+    m_layoutPickIn = 0.f;
+    m_layoutPickOpen = true;
+    m_audio.play("show_modal");
+}
+
+void CardsActivity::updateLayoutPicker() {
+    auto& in = app().input();
+    using B = nxui::Button;
+    constexpr int n = static_cast<int>(layout::Layout::Count), cols = 4;
+    m_layoutPickIn = std::min(1.f, m_layoutPickIn + 0.1f);
+    if (in.isDown(B::B)) {
+        m_layoutPickOpen = false;
+        m_audio.play("hide_modal");
+        return;
+    }
+    if (in.isDown(B::A)) {
+        m_layoutPickOpen = false;
+        const layout::Layout to = static_cast<layout::Layout>(m_layoutPick);
+        if (to == layout::current(m_settings)) {
+            m_audio.play("hide_modal");
+            return;
+        }
+        setLayout(to);
+        if (to != layout::Layout::Cross) say(layout::name(to));
+        return;
+    }
+    int to = m_layoutPick;
+    if (in.isDown(B::Y) || in.isDown(B::DRight) || in.isDown(B::LStickR)) to = (to + 1) % n; // (Y again: the next, as Y did)
+    else if (in.isDown(B::DLeft) || in.isDown(B::LStickL)) to = (to + n - 1) % n;
+    else if (in.isDown(B::DDown) || in.isDown(B::LStickD)) to = std::min(n - 1, to + cols);
+    else if (in.isDown(B::DUp) || in.isDown(B::LStickU)) to = std::max(0, to - cols);
+    if (to != m_layoutPick) {
+        m_layoutPick = to;
+        m_audio.play("navigation");
+    }
+    // Touch: a tap on a layout picks it.
+    if (in.touchDown()) {
+        const nxui::Vec2 t{in.touchX(), in.touchY()};
+        for (int i = 0; i < n; ++i) {
+            const float x = 124.f + static_cast<float>(i % cols) * 264.f, y = 150.f + static_cast<float>(i / cols) * 210.f;
+            if (t.x >= x && t.x < x + 240.f && t.y >= y && t.y < y + 170.f) {
+                m_layoutPick = i;
+                m_layoutPickOpen = false;
+                const layout::Layout l = static_cast<layout::Layout>(i);
+                if (l != layout::current(m_settings)) {
+                    setLayout(l);
+                    if (l != layout::Layout::Cross) say(layout::name(l));
+                }
+                return;
+            }
+        }
+    }
+}
+
+// A layout, small: its shape, with the page's own pictures where it shows pictures.
+void CardsActivity::drawLayoutSketch(nxui::Renderer& r, layout::Layout l, const nxui::Rect& b, float a) {
+    using layout::Layout;
+    const auto& list = games();
+    const nxui::Color block(1.f, 1.f, 1.f, 0.22f * a), line(1.f, 1.f, 1.f, 0.35f * a);
+    int next = std::max(0, sel());
+    auto pic = [&](const nxui::Rect& at, float radius) { // the next game's small picture, else a grey block
+        const nxui::Texture* tex = nullptr;
+        if (!list.empty()) {
+            const auto th = m_thumbs.find(list[static_cast<size_t>(next) % list.size()].id);
+            if (th != m_thumbs.end() && th->second.tex && th->second.tex->valid()) tex = th->second.tex.get();
+            ++next;
+        }
+        if (tex) r.drawTextureRounded(tex, at, radius, kWhite.withAlpha(a));
+        else r.drawRoundedRect(at, block, radius);
+    };
+    const float x = b.x, y = b.y, w = b.width, h = b.height;
+    switch (l) {
+    case Layout::Cards:
+        for (int i = -2; i <= 2; ++i) {
+            const bool mid = i == 0;
+            const float cw = mid ? 52.f : 38.f, ch = mid ? 72.f : 54.f;
+            pic({x + w * 0.5f + static_cast<float>(i) * 46.f - cw * 0.5f, y + 22.f + (mid ? 0.f : 9.f), cw, ch}, 5.f);
+        }
+        r.drawRoundedRect({x + 16.f, y + h - 28.f, w - 32.f, 14.f}, block, 5.f);
+        break;
+    case Layout::Wheel:
+        for (int i = 0; i < 5; ++i)
+            r.drawRoundedRect({x + 14.f + std::abs(static_cast<float>(i - 2)) * 6.f, y + 14.f + static_cast<float>(i) * 22.f, 96.f, 16.f},
+                              i == 2 ? line : block, 5.f);
+        pic({x + w - 98.f, y + 16.f, 82.f, 106.f}, 6.f);
+        break;
+    case Layout::Grid:
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 5; ++col) pic({x + 22.f + static_cast<float>(col) * 40.f, y + 16.f + static_cast<float>(row) * 36.f, 32.f, 30.f}, 6.f);
+        break;
+    case Layout::Channels:
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 4; ++col) pic({x + 16.f + static_cast<float>(col) * 52.f, y + 16.f + static_cast<float>(row) * 36.f, 46.f, 30.f}, 4.f);
+        break;
+    case Layout::Cross:
+        for (int i = 0; i < 5; ++i) r.drawCircle({x + 40.f + static_cast<float>(i) * 40.f, y + 30.f}, i == 1 ? 11.f : 8.f, i == 1 ? line : block, 20);
+        for (int i = 0; i < 3; ++i) {
+            pic({x + 70.f, y + 52.f + static_cast<float>(i) * 26.f, 22.f, 22.f}, 4.f);
+            r.drawRoundedRect({x + 98.f, y + 60.f + static_cast<float>(i) * 26.f, 90.f, 7.f}, block, 3.f);
+        }
+        break;
+    case Layout::Shelf:
+        for (int i = 0; i < 12; ++i) {
+            const float sx = x + 14.f + static_cast<float>(i) * 11.f + (i > 5 ? 52.f : 0.f);
+            r.drawRect({sx, y + 40.f, 8.f, 86.f}, nxui::Color(1.f, 1.f, 1.f, (0.14f + 0.03f * static_cast<float>(i % 3)) * a));
+        }
+        pic({x + 14.f + 6.f * 11.f, y + 30.f, 48.f, 96.f}, 3.f);
+        break;
+    case Layout::List:
+        for (int i = 0; i < 5; ++i) {
+            pic({x + 16.f, y + 12.f + static_cast<float>(i) * 24.f, 20.f, 20.f}, 4.f);
+            r.drawRoundedRect({x + 44.f, y + 19.f + static_cast<float>(i) * 24.f, i == 0 ? 120.f : 96.f, 7.f}, i == 0 ? line : block, 3.f);
+        }
+        pic({x + w - 62.f, y + 14.f, 46.f, 64.f}, 5.f);
+        break;
+    case Layout::Spaces:
+        pic({x + 16.f, y + 18.f, 112.f, 100.f}, 8.f);
+        for (int i = 0; i < 4; ++i) pic({x + 136.f + static_cast<float>(i) * 22.f, y + 18.f, 18.f, 100.f}, 6.f);
+        break;
+    default:
+        break;
+    }
+}
+
+void CardsActivity::drawLayoutPicker(nxui::Renderer& r) {
+    if (!m_layoutPickOpen) return;
+    constexpr int n = static_cast<int>(layout::Layout::Count), cols = 4;
+    const float a = easeOut(m_layoutPickIn);
+    r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.72f * a));
+    const std::string title = tr("Home layout");
+    textMid(r, m_fTitle, title, 640.f - measured(m_fTitle, title).x * 0.5f, 92.f, kWhite.withAlpha(a));
+    const int now = static_cast<int>(layout::current(m_settings));
+    for (int i = 0; i < n; ++i) {
+        const bool chosen = i == m_layoutPick;
+        const float lift = chosen ? 6.f * a : 0.f;
+        const nxui::Rect box{124.f + static_cast<float>(i % cols) * 264.f, 150.f + static_cast<float>(i / cols) * 210.f - lift, 240.f, 136.f};
+        r.drawRoundedRect(box, nxui::Color(0.12f, 0.13f, 0.17f, (chosen ? 0.98f : 0.85f) * a), 14.f);
+        drawLayoutSketch(r, static_cast<layout::Layout>(i), box, chosen ? a : 0.7f * a);
+        if (chosen) r.drawRoundedRectOutline({box.x - 4.f, box.y - 4.f, box.width + 8.f, box.height + 8.f}, accent(a), 17.f, 3.f);
+        std::string name = tr(layout::name(static_cast<layout::Layout>(i)));
+        const float nx = box.x + box.width * 0.5f - measured(m_fBody, name).x * 0.5f;
+        textMid(r, m_fBody, name, nx, box.y + box.height + 22.f, (chosen ? kWhite : kMuted).withAlpha(a));
+        if (i == now) r.drawCircle({nx - 12.f, box.y + box.height + 22.f}, 4.f, accent(a), 16); // (the one it is now)
+    }
+    drawHints(r, 1216.f, 670.f, {{"A", "Use"}, {"Y", "Next"}, {"B", "Back"}}, a);
 }
 
 void CardsActivity::openPagePicker() {
