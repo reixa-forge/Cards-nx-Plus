@@ -18,13 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.VerticalAlignTop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -126,38 +123,4 @@ internal fun ArrangeGames(games: List<Game>, order: List<String>, onSave: (List<
             }
         }
     }
-}
-
-/** Rename a game on the Switch; empty (or its own name) gives it its own name back. */
-@Composable
-internal fun RenameGame(game: Game, onDone: (String) -> Unit, onCancel: () -> Unit) {
-    val own = game.own.ifEmpty { game.name }
-    var text by remember(game.tid) { mutableStateOf(game.name) }
-    val name = text.trim()
-    val ok = name != game.name
-    AlertDialog(
-        onDismissRequest = onCancel,
-        containerColor = Cards.Panel2,
-        shape = Cards.CardShape,
-        title = { Text("Rename $own", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(64) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(ArrangeTags.NAME),
-                )
-                Text("Leave it empty for its own name.", style = MaterialTheme.typography.bodyMedium, color = Cards.Muted)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onDone(if (name == own) "" else name) }, enabled = ok, modifier = Modifier.testTag(ArrangeTags.RENAME)) {
-                Text("Rename", color = if (ok) Cards.Teal else Cards.Muted, style = MaterialTheme.typography.labelLarge)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onCancel) { Text("Cancel", color = Cards.Muted, style = MaterialTheme.typography.labelLarge) }
-        },
-    )
 }

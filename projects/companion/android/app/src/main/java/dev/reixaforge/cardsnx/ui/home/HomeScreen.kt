@@ -212,7 +212,6 @@ fun HomeScreen(
 ) {
     val haptics = rememberHaptics()
     var arranging by rememberSaveable { mutableStateOf(false) }
-    var renameTid by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
     val online = linkState is LinkState.Online
     var query by rememberSaveable { mutableStateOf("") }
@@ -394,11 +393,10 @@ fun HomeScreen(
                 },
                 onDismiss = { sheetTid = null },
                 scope = this,
-                onRename = if (onRename == null) null else { g ->
-                    if (online) {
-                        haptics.tick()
-                        sheetTid = null // (the sheet goes; the rename dialog takes its place)
-                        renameTid = g.tid
+                onRename = if (onRename == null) null else { g, name ->
+                    if (onRename(g.tid, name)) {
+                        haptics.confirm()
+                        sheetTid = null
                     } else {
                         haptics.reject()
                         onToast("Your Switch is offline")
@@ -416,16 +414,6 @@ fun HomeScreen(
                 onToast("Your Switch is offline")
             }
         }, onCancel = { arranging = false })
-    }
-    val renaming = renameTid?.let { tid -> games.firstOrNull { it.tid == tid } }
-    if (renaming != null && onRename != null) {
-        RenameGame(renaming, onDone = { name ->
-            renameTid = null
-            if (onRename(renaming.tid, name)) haptics.confirm() else {
-                haptics.reject()
-                onToast("Your Switch is offline")
-            }
-        }, onCancel = { renameTid = null })
     }
 
     confirm?.let { app ->

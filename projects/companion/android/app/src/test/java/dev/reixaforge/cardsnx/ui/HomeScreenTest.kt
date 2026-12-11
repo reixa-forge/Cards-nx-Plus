@@ -30,7 +30,6 @@ import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.home.HomeScreen
 import dev.reixaforge.cardsnx.ui.home.ArrangeTags
 import dev.reixaforge.cardsnx.ui.home.HomeTags
-import dev.reixaforge.cardsnx.ui.home.RenameGame
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -137,23 +136,29 @@ class HomeScreenTest {
     }
 
     @Test
-    fun rename_dialog_gives_the_new_name_or_its_own_back() {
-        // The dialog alone: opened from the game sheet, the sheet's shared-element exit keeps
-        // Robolectric from ever going idle (checked on a phone instead).
-        val done = mutableListOf<String>()
-        var game by mutableStateOf<Game?>(Game("0100F2C0115B6000", "Breath", own = "Zelda"))
+    fun game_sheet_renames_on_the_switch() {
+        val renamed = mutableListOf<Pair<String, String>>()
         compose.setContent {
-            CardsTheme { game?.let { g -> RenameGame(g, onDone = { done += it; game = null }, onCancel = { game = null }) } }
+            CardsTheme {
+                HomeScreen(
+                    linkState = LinkState.Online("192.168.1.37"),
+                    switchState = SwitchState(null, 80, false, 30),
+                    games = listOf(Game("0100F2C0115B6000", "Breath", own = "Zelda"), Game("0100000000010000", "Super Mario Odyssey")),
+                    homebrew = emptyList(),
+                    send = { true },
+                    onRename = { tid, name -> renamed += tid to name; true },
+                )
+            }
         }
-        compose.onNodeWithTag(ArrangeTags.NAME).performTextReplacement("Breath of the Wild")
-        compose.onNodeWithTag(ArrangeTags.RENAME).performClick()
-        compose.waitForIdle()
-        game = Game("0100F2C0115B6000", "Breath", own = "Zelda")
-        compose.waitForIdle()
+        compose.onNodeWithTag(HomeTags.LIST).performScrollToNode(hasText("Breath"))
+        compose.onNodeWithText("Breath").performClick()
+        compose.onNodeWithTag("gameRename").performClick()
         compose.onNodeWithTag(ArrangeTags.NAME).performTextReplacement(" Zelda ")
         compose.onNodeWithTag(ArrangeTags.RENAME).performClick()
         compose.waitForIdle()
-        assertEquals(listOf("Breath of the Wild", ""), done)
+        // Its own name again: sent as "", and the sheet closed.
+        assertEquals(listOf("0100F2C0115B6000" to ""), renamed)
+        compose.onNodeWithTag("gameRename").assertDoesNotExist()
     }
 
     @Test

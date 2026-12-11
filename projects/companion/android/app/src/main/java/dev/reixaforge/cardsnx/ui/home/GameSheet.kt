@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,8 +86,8 @@ internal fun SharedTransitionScope.GameSheet(
     onPlay: (Game) -> Unit,
     onDismiss: () -> Unit,
     scope: BoxScope,
-    /** Rename on the Switch; null: no such button. */
-    onRename: ((Game) -> Unit)? = null,
+    /** Rename on the Switch (the new name, "" for its own); null: no such button. */
+    onRename: ((Game, String) -> Unit)? = null,
 ) {
     // The game stays on screen while the sheet leaves.
     var last by remember { mutableStateOf(game) }
@@ -141,7 +143,7 @@ private fun SharedTransitionScope.SheetBody(
     onDismiss: () -> Unit,
     drag: Float,
     back: Float,
-    onRename: ((Game) -> Unit)?,
+    onRename: ((Game, String) -> Unit)?,
     onDrag: (Float) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -180,6 +182,7 @@ private fun SharedTransitionScope.SheetBody(
                 )
                 .padding(start = 18.dp, end = 18.dp, top = 10.dp)
                 .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 18.dp)
+                .imePadding()
                 .testTag("gameSheet"),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -207,20 +210,48 @@ private fun SharedTransitionScope.SheetBody(
                     Text(note(g), style = MaterialTheme.typography.bodyMedium, color = Cards.Muted, modifier = Modifier.padding(top = 2.dp))
                 }
             }
-            AccentButton(
-                "Play on Switch",
-                onClick = { onPlay(g) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = canPlay(g),
-                leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-            )
-            if (onRename != null) {
+            // Rename happens here in the sheet (no dialog over it): the name, then Cancel / Rename.
+            var editing by remember(g.tid) { mutableStateOf(false) }
+            var text by remember(g.tid) { mutableStateOf(g.name) }
+            if (editing && onRename != null) {
+                val own = g.own.ifEmpty { g.name }
+                val name = text.trim()
+                val changed = name != g.name
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(64) },
+                    singleLine = true,
+                    supportingText = { Text("Leave it empty for its own name ($own).") },
+                    modifier = Modifier.fillMaxWidth().testTag(ArrangeTags.NAME),
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SoftButton("Rename", onClick = { onRename(g) }, modifier = Modifier.weight(1f).testTag("gameRename"))
-                    SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    SoftButton("Cancel", onClick = {
+                        editing = false
+                        text = g.name
+                    }, modifier = Modifier.weight(1f))
+                    AccentButton(
+                        "Rename",
+                        onClick = { onRename(g, if (name == own) "" else name) },
+                        modifier = Modifier.weight(1f).testTag(ArrangeTags.RENAME),
+                        enabled = changed,
+                    )
                 }
             } else {
-                SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+                AccentButton(
+                    "Play on Switch",
+                    onClick = { onPlay(g) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canPlay(g),
+                    leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                )
+                if (onRename != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SoftButton("Rename", onClick = { editing = true }, modifier = Modifier.weight(1f).testTag("gameRename"))
+                        SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    }
+                } else {
+                    SoftButton("Cancel", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }
