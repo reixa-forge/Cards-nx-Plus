@@ -754,7 +754,7 @@ private:
     std::string m_npKey;
     float m_npChangedAt = -100.f;
     int m_npSecond = -1;
-    float nowPlayingAlpha() const; // 0 hidden
+    float nowPlayingAlpha(); // 0 hidden
     void updateNowPlaying();
     void drawNowPlaying(nxui::Renderer& r);
     void musicControl(int col); // shuffle, previous, play / pause, next, repeat

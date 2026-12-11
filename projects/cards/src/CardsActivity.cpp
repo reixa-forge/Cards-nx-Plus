@@ -32,12 +32,13 @@
 #include <SDL2/SDL_mixer.h>
 #include <minizip/unzip.h>
 
+#include "ThemePacks.hpp"
+
 #ifdef SWITCHU_MENU
 #include "core/FontChoice.hpp"
 #include "news/NewsStore.hpp"
 #include "smi_commands.hpp"
 #include "themeshop/ThemeHttp.hpp"
-#include "ThemePacks.hpp"
 #include "third_party/qrcodegen.hpp"
 #include <switchu/smi_protocol.hpp>
 #include <switchu/time_budget.hpp>
@@ -6241,7 +6242,7 @@ std::string achievementStatus(const switchu::achievements::Milestone& m, const s
     return std::to_string(std::min(have, m.goal)) + " / " + std::to_string(m.goal);
 }
 
-bool hasPerfect(const switchu::achievements::Milestone& m, const switchu::packs::Pack& pack) {
+bool hasPerfect(const switchu::achievements::Milestone& m, const switchu::themepacks::Pack& pack) {
     return pack.valid() || std::strcmp(m.id, "perfect") != 0; // (only a game with its own has a Perfect)
 }
 } // namespace
@@ -6700,7 +6701,7 @@ void CardsActivity::openTrophies() {
     const Game* g = current();
     if (g && g->path.empty() && g->action.empty() && !g->homebrew) {
         m_trophyGame = g->name;
-        const switchu::packs::Pack pack = switchu::packs::load(g->id);
+        const switchu::themepacks::Pack pack = switchu::packs::load(g->id);
         for (const switchu::packs::Achievement& p : pack.list) {
             TrophyRow t;
             t.name = p.name;
@@ -6738,7 +6739,7 @@ void CardsActivity::buildTrophyGames() {
     const ach::Earned earned = ach::load();
     for (const Game& g : m_pages[kGames]) {
         if (!g.path.empty() || !g.action.empty() || g.homebrew) continue;
-        const switchu::packs::Pack pack = switchu::packs::load(g.id);
+        const switchu::themepacks::Pack pack = switchu::packs::load(g.id);
         int done = 0, total = 0, points = 0;
         for (const switchu::packs::Achievement& p : pack.list) {
             ++total;
@@ -6992,7 +6993,7 @@ void CardsActivity::openAchievements(const Game& g) {
     const ach::Earned earned = ach::load();
     std::vector<MenuItem> items;
     // Its own first (its pack: docs/achievement-packs.md), then the milestones every game has.
-    const switchu::packs::Pack pack = switchu::packs::load(g.id);
+    const switchu::themepacks::Pack pack = switchu::packs::load(g.id);
     for (const switchu::packs::Achievement& p : pack.list) {
         const bool done = earned.when.count(ach::key(g.id, ("p." + p.id).c_str())) != 0;
         items.push_back(info(p.name, [done]() { return tr(done ? "Earned" : "Locked"); }));
@@ -9512,7 +9513,7 @@ void CardsActivity::updateNowPlaying() {
     }
 }
 
-float CardsActivity::nowPlayingAlpha() const {
+float CardsActivity::nowPlayingAlpha() {
     if (m_settings.nowPlaying == 0 || m_npKey.empty() || m_leaving || m_locked || m_intro < 1.f) return 0.f;
     // Not over a screen or a menu: only HOME itself.
     if (!m_menu.empty() || m_sheetOpen || m_musicOpen || m_quickOpen || m_optOpen || m_pickOpen || m_powerOpen || m_dotsOpen
@@ -10150,7 +10151,7 @@ void CardsActivity::buildSettings() {
     MenuItem pack = action("Theme pack", [this]() { openThemePacks(); });
     pack.value = [this]() {
         if (m_settings.themePack.empty()) return std::string("None");
-        for (const auto& b : packs::builtins())
+        for (const auto& b : themepacks::builtins())
             if (m_settings.themePack == b.id) return std::string(b.name);
         return m_settings.themePack;
     };
@@ -15839,7 +15840,7 @@ void CardsActivity::crossInfoFacts() {
     if (g->homebrew || !g->action.empty()) return;
     askCrossUpdate(g->id);
     const ach::Earned earned = ach::load();
-    const switchu::packs::Pack pack = switchu::packs::load(g->id);
+    const switchu::themepacks::Pack pack = switchu::packs::load(g->id);
     for (const switchu::packs::Achievement& p : pack.list) {
         ++m_crossFacts.achTotal;
         m_crossFacts.achEarned += earned.when.count(ach::key(g->id, ("p." + p.id).c_str())) ? 1 : 0;
@@ -21355,28 +21356,28 @@ void CardsActivity::openThemePacks() {
     items.push_back(action("None", [this]() {
         if (m_settings.themePack.empty()) return;
         // Its background goes too (a picture you chose yourself stays).
-        if (m_settings.wallpaper.rfind(packs::kDir, 0) == 0) chooseWallpaper("", false);
+        if (m_settings.wallpaper.rfind(themepacks::kDir, 0) == 0) chooseWallpaper("", false);
         m_settings.themePack.clear();
         m_settings.save();
     }));
     std::vector<std::string> seen;
-    for (const auto& b : packs::builtins()) {
+    for (const auto& b : themepacks::builtins()) {
         seen.push_back(b.id);
-        const bool here = std::filesystem::exists(std::string(packs::kDir) + b.id + "/theme.json");
+        const bool here = std::filesystem::exists(std::string(themepacks::kDir) + b.id + "/theme.json");
         MenuItem row = action(b.name, [this, id = std::string(b.id)]() { useThemePack(id); });
         if (!here) row.value = []() { return std::string("Downloads"); };
         items.push_back(std::move(row));
     }
     std::error_code ec;
-    for (const auto& e : std::filesystem::directory_iterator(packs::kDir, ec)) { // the Theme Shop's own
+    for (const auto& e : std::filesystem::directory_iterator(themepacks::kDir, ec)) { // the Theme Shop's own
         const std::string id = e.path().filename().string();
         if (!e.is_directory(ec) || std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
         if (!std::filesystem::exists(e.path() / "theme.json", ec)) continue;
         std::ifstream in(e.path() / "theme.json");
         std::stringstream ss;
         ss << in.rdbuf();
-        packs::Pack p;
-        if (!packs::parse(ss.str(), id, p)) continue;
+        themepacks::Pack p;
+        if (!themepacks::parse(ss.str(), id, p)) continue;
         items.push_back(action(p.name, [this, id]() { useThemePack(id); }));
     }
     openMenu("Theme pack", std::move(items));
@@ -21388,7 +21389,7 @@ void CardsActivity::useThemePack(const std::string& id) {
         say("A theme pack is still downloading.");
         return;
     }
-    const bool builtin = std::any_of(packs::builtins().begin(), packs::builtins().end(), [&](const auto& b) { return id == b.id; });
+    const bool builtin = std::any_of(themepacks::builtins().begin(), themepacks::builtins().end(), [&](const auto& b) { return id == b.id; });
     if (!builtin) {
         say("That theme pack couldn't be read.");
         return;
@@ -21400,17 +21401,19 @@ void CardsActivity::useThemePack(const std::string& id) {
         offScreenCore();
         bool ok = false;
         try {
-            const std::string base = std::string(packs::kBase) + id + "/";
-            const std::string dir = std::string(packs::kDir) + id + "/";
+#ifdef SWITCHU_MENU
+            const std::string base = std::string(themepacks::kBase) + id + "/";
+            const std::string dir = std::string(themepacks::kDir) + id + "/";
             const std::string text = themeshop::http::getText(base + "theme.json");
-            packs::Pack p;
-            if (packs::parse(text, id, p) && !p.wallpaper.empty() && download(base + p.wallpaper, dir + p.wallpaper)) {
+            themepacks::Pack p;
+            if (themepacks::parse(text, id, p) && !p.wallpaper.empty() && download(base + p.wallpaper, dir + p.wallpaper)) {
                 std::error_code ec;
                 std::filesystem::create_directories(dir, ec);
                 { std::ofstream(dir + "theme.json.part", std::ios::binary) << text; }
                 std::filesystem::rename(dir + "theme.json.part", dir + "theme.json", ec); // (last: there only once the picture is)
                 ok = !ec;
             }
+#endif
         } catch (...) {
         }
         threadDone();
@@ -21427,13 +21430,13 @@ void CardsActivity::checkPackJob() {
 // The pack's background and colour, if it's on the SD card. (A pack read here was written by the
 // Theme Shop or by useThemePack.)
 bool CardsActivity::applyThemePack(const std::string& id) {
-    const std::string dir = std::string(packs::kDir) + id + "/";
+    const std::string dir = std::string(themepacks::kDir) + id + "/";
     std::ifstream in(dir + "theme.json");
     if (!in) return false;
     std::stringstream ss;
     ss << in.rdbuf();
-    packs::Pack p;
-    if (!packs::parse(ss.str(), id, p)) return false;
+    themepacks::Pack p;
+    if (!themepacks::parse(ss.str(), id, p)) return false;
     if (!p.wallpaper.empty()) {
         if (!std::filesystem::exists(dir + p.wallpaper)) return false;
         chooseWallpaper(dir + p.wallpaper, false); // (saves)

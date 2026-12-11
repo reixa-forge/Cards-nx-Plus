@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace cards::packs {
+namespace cards::themepacks {
 
 constexpr const char* kDir = "sdmc:/config/CardsNX/themes/";
 constexpr const char* kBase = "https://raw.githubusercontent.com/reixa-forge/homenx/master/themes/";
@@ -89,4 +89,4 @@ inline bool parse(const std::string& text, const std::string& id, Pack& out) {
     return true;
 }
 
-} // namespace cards::packs
+} // namespace cards::themepacks

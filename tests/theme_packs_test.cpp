@@ -5,7 +5,7 @@
 #include <fstream>
 #include <sstream>
 
-using namespace cards::packs;
+using namespace cards::themepacks;
 
 static bool near(float a, float b) { return std::abs(a - b) < 0.01f; }
 
