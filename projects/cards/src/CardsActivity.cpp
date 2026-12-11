@@ -72,13 +72,14 @@ float kCardMidY = 309.f, kCardPitch = 250.f, kCardFirstX = 136.f, kCardRadius = 
 nxui::Rect kPanel{186.f, 503.f, 907.f, 207.f};
 float kPanelRadius = 35.f;
 void applyLayout(bool m3, bool halo, int gameStyle = 0) {
-    kCardMidY = m3 ? 340.f : gameStyle == 1 ? 282.f : 309.f; // (Mario Kart: up a little, its kart row under them)
+    kCardMidY = m3 ? 340.f : gameStyle == 1 ? 282.f : gameStyle == 3 ? 325.f : gameStyle == 4 ? 600.f : 309.f; // (Mario Kart: up a little, its kart row under them)
     kCardPitch = m3 ? 262.f : 250.f;
-    kCardFirstX = m3 ? 144.f : 136.f;
-    kCardRadius = m3 ? 34.f : 26.f;
+    kCardFirstX = m3 ? 144.f : gameStyle == 3 ? 73.f : 136.f; // (Persona: along its slash)
+    kCardRadius = m3 ? 34.f : gameStyle == 3 ? 10.f : gameStyle == 4 ? 16.f : 26.f;
     kPanel = m3 ? (halo ? nxui::Rect{140.f, 530.f, 1000.f, 170.f} : nxui::Rect{131.f, 530.f, 1122.f, 170.f})
                : gameStyle == 1 ? nxui::Rect{186.f, 522.f, 907.f, 190.f}   // (Mario Kart: under its kart row)
-               : gameStyle == 4 ? nxui::Rect{640.f, 494.f, 610.f, 210.f}   // (Zelda: on the right, the painting clear)
+               : gameStyle == 4 ? nxui::Rect{660.f, 318.f, 590.f, 190.f}   // (Zelda: on the painting, right; the cards along the bottom)
+               : gameStyle == 3 ? nxui::Rect{64.f, 514.f, 790.f, 196.f}    // (Persona: a black banner under the slash)
                : gameStyle == 2 ? nxui::Rect{40.f, 486.f, 580.f, 210.f}    // (Splatoon: bottom left, the cards step up on the right)
                                 : nxui::Rect{186.f, 503.f, 907.f, 207.f};
     kPanelRadius = m3 ? 46.f : 35.f;
@@ -14800,10 +14801,10 @@ void CardsActivity::drawGameStyleBack(nxui::Renderer& r) {
             }
         }
         const nxui::Color red(0.84f, 0.f, 0.11f, 1.f), white(1.f, 1.f, 1.f, 1.f);
-        r.drawTriangle({0.f, 245.f}, {1280.f, 86.f}, {1280.f, 331.f}, red); // the slash behind the shelf
-        r.drawTriangle({0.f, 245.f}, {1280.f, 331.f}, {0.f, 504.f}, red);
-        r.drawTriangle({0.f, 504.f}, {1280.f, 331.f}, {1280.f, 342.f}, white);
-        r.drawTriangle({0.f, 504.f}, {1280.f, 342.f}, {0.f, 515.f}, white);
+        r.drawTriangle({0.f, 206.f}, {1280.f, 126.f}, {1280.f, 458.f}, red); // the slash behind the shelf
+        r.drawTriangle({0.f, 206.f}, {1280.f, 458.f}, {0.f, 534.f}, red);
+        r.drawTriangle({0.f, 534.f}, {1280.f, 458.f}, {1280.f, 472.f}, white);
+        r.drawTriangle({0.f, 534.f}, {1280.f, 472.f}, {0.f, 548.f}, white);
         return;
     }
     r.drawRect(screen, nxui::Color(0.10f, 0.10f, 0.12f, 1.f));
@@ -14825,27 +14826,17 @@ void CardsActivity::drawBackground(nxui::Renderer& r) {
         drawGameStyleBack(r);
         const int gs = m_settings.gameStyle;
         if ((gs == 2 || gs == 3) && m_logoTex && m_logoTex->valid()) { // Splatoon's left of its steps; Persona's bottom right
-            const nxui::Rect box = gs == 2 ? nxui::Rect{60.f, 118.f, 520.f, 300.f} : nxui::Rect{1100.f, 506.f, 166.f, 196.f};
+            const nxui::Rect box = gs == 2 ? nxui::Rect{60.f, 118.f, 520.f, 300.f} : nxui::Rect{1010.f, 548.f, 240.f, 150.f};
             const float tw = static_cast<float>(m_logoTex->width()), th = static_cast<float>(m_logoTex->height());
             const float s = std::min(box.width / tw, box.height / th), w = tw * s, h = th * s;
             r.drawTexture(m_logoTex.get(), {box.x + (box.width - w) * 0.5f, box.y + (box.height - h) * 0.5f, w, h});
         }
-        if (gs == 4) { // Zelda's crest bottom left (the panel is on the right): a triforce and the name
-            const nxui::Color gold(0.85f, 0.71f, 0.33f, 1.f), shade(0.f, 0.f, 0.f, 0.45f);
-            const float x = 56.f, y = 566.f, s = 104.f, hh = s * 0.866f; // (its side, its height)
-            for (int pass = 0; pass < 2; ++pass) {
-                const float o = pass ? 0.f : 3.f;
-                const nxui::Color c = pass ? gold : shade;
-                const float cx = x + s * 0.5f + o, top = y + o, mid = top + hh * 0.5f, bot = top + hh;
-                r.drawTriangle({cx, top}, {cx - s * 0.25f, mid}, {cx + s * 0.25f, mid}, c);
-                r.drawTriangle({cx - s * 0.25f, mid}, {cx - s * 0.5f, bot}, {cx, bot}, c);
-                r.drawTriangle({cx + s * 0.25f, mid}, {cx, bot}, {cx + s * 0.5f, bot}, c);
-            }
-            nxui::Font* f = gameFont();
-            if (!f) f = &m_fTitle;
-            const nxui::Color cream(0.96f, 0.92f, 0.8f, 1.f);
-            r.drawText("THE LEGEND OF", {x + s + 22.f, y + 8.f}, f, cream.withAlpha(0.85f), 0.62f);
-            r.drawText("ZELDA", {x + s + 20.f, y + 34.f}, f, cream, 1.45f);
+        if (gs == 4) { // Zelda: a small triforce top left
+            const nxui::Color c(1.f, 1.f, 1.f, 0.92f);
+            const float side = 46.f, hh = side * 0.866f, cx = 66.f, top = 26.f, mid = top + hh * 0.5f, bot = top + hh;
+            r.drawTriangle({cx, top}, {cx - side * 0.25f, mid}, {cx + side * 0.25f, mid}, c);
+            r.drawTriangle({cx - side * 0.25f, mid}, {cx - side * 0.5f, bot}, {cx, bot}, c);
+            r.drawTriangle({cx + side * 0.25f, mid}, {cx, bot}, {cx + side * 0.5f, bot}, c);
         }
         return;
     }
@@ -15224,6 +15215,8 @@ bool CardsActivity::cardRectAt(int index, nxui::Rect& card, float& chosen) {
             if (std::abs(rel) > 2.95f) return false;
         } else if (stairs) {
             if (rel <= -1.f || rel >= 4.f) return false;
+        } else if (m_settings.gameStyle == 4) {
+            if (rel < -1.6f || rel > 9.5f) return false;
         } else if (x0 > 1290.f || x0 + kCardPitch < -10.f) {
             return false;
         }
@@ -15246,6 +15239,13 @@ bool CardsActivity::cardRectAt(int index, nxui::Rect& card, float& chosen) {
             h = kCardH * size;
         }
         float midY = kCardMidY;
+        if (m_settings.gameStyle == 4) { // Zelda: small cards along the bottom, the chosen one a little bigger, the painting clear
+            const float size = 0.48f + 0.1f * grow;
+            w = kCardW * size;
+            h = kCardH * size;
+            cx = 112.f + rel * 132.f + std::clamp(rel, -1.f, 1.f) * 14.f + slide;
+            midY = 688.f - h * 0.5f;
+        }
         if (stairs) {
             // Splatoon: the chosen card at the foot, the next ones higher and smaller, stepping up to the
             // right like the theme's tiles; the one before slips down to the left and fades (haloFade).
@@ -19022,8 +19022,19 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     if (m3()) return drawPanelM3(r, a);
     if (a <= 0.001f) return;
     const nxui::Rect panel{kPanel.x, kPanel.y + 40.f * (1.f - a), kPanel.width, kPanel.height};
-    frost(r, panel, kPanelRadius, glassTint(1.12f * a));
-    r.drawRoundedRectOutline(panel, nxui::Color(1.f, 1.f, 1.f, 0.22f * a), kPanelRadius, 1.5f);
+    const int gs = m_settings.gameStyle;
+    if (gs == 3) { // Persona: a black banner, a little askew, on a white one
+        auto quad = [&r](nxui::Vec2 p, nxui::Vec2 q, nxui::Vec2 u, nxui::Vec2 v, const nxui::Color& c) {
+            r.drawTriangle(p, q, u, c);
+            r.drawTriangle(p, u, v, c);
+        };
+        const float x0 = panel.x, y0 = panel.y, x1 = panel.x + panel.width, y1 = panel.y + panel.height;
+        quad({x0 - 8.f, y0 + 6.f}, {x1 + 12.f, y0 - 10.f}, {x1 + 2.f, y1 + 2.f}, {x0 + 4.f, y1 + 12.f}, kWhite.withAlpha(a));
+        quad({x0, y0 + 12.f}, {x1, y0}, {x1 - 6.f, y1 - 6.f}, {x0 + 8.f, y1}, nxui::Color(0.f, 0.f, 0.f, a));
+    } else if (gs != 4) { // (Zelda: no box, the words on the painting)
+        frost(r, panel, kPanelRadius, glassTint(1.12f * a));
+        r.drawRoundedRectOutline(panel, nxui::Color(1.f, 1.f, 1.f, 0.22f * a), kPanelRadius, 1.5f);
+    }
     const Game* gp = current();
     if (!gp) return;
     const Game& g = *gp;
@@ -19033,8 +19044,8 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     const float da = a * d, dx = 14.f * (1.f - d);
 
     const nxui::Rect iconRect{panel.x + 25.f + dx, panel.y + 20.f, 78.f, 78.f};
-    float picRight = iconRect.x + iconRect.width;
-    if (const nxui::Texture* ic = gameIconTexture()) {
+    float picRight = gs == 4 ? panel.x + 10.f : iconRect.x + iconRect.width; // (Zelda: just the words)
+    if (const nxui::Texture* ic = gs == 4 ? nullptr : gameIconTexture()) {
         auto art = m_art.find(g.id);
         if (art != m_art.end() && art->second.iconKind == ArtKind::Title) {
             // Its own picture, no background: a little bigger, at its own shape (a logo is wide; the name moves along).
@@ -19056,42 +19067,101 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     // land in the middle of the movement.
     const bool landed = a >= 0.999f;
     nxui::Font* gf = landed ? gameFont() : nullptr; // a game style's own type for the name
-    if (gf && m_settings.gameStyle == 3) { // Persona: the name in ransom letters, black on white and white on black
+    if (gs == 4 && landed) { // Zelda: the page's name over it, small and spaced
+        std::string up = pageName(m_page);
+        for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        textMid(r, m_fBody, up, tx + 2.f, panel.y - 8.f, kMuted.withAlpha(0.8f * da), 0.72f);
+    }
+    // The name at one size for every game: a long one goes on two lines (cut short only if even that's too
+    // little), so a long name isn't drawn smaller than a short one.
+    float aboutY = panel.y + 60.f; // (two lines: the line under them, and the version joins it)
+    if (gf && gs == 3) { // Persona: the name in ransom letters, black on white and white on black
         std::string up = g.name;
         for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        struct Letter { std::string ch; float x, w; int row; };
+        std::vector<Letter> letters;
+        const float right = tx + maxW;
         float x = tx;
-        int n = 0;
-        const float cy = panel.y + 40.f;
-        for (size_t k = 0; k < up.size() && x < tx + maxW - 40.f; ++k) {
-            size_t len = 1; // (a whole character: a byte and the ones that carry on from it)
-            while (k + len < up.size() && (static_cast<unsigned char>(up[k + len]) & 0xC0) == 0x80) ++len;
-            const std::string ch = up.substr(k, len);
-            k += len - 1;
-            if (ch == " ") {
+        int row = 0;
+        for (size_t k = 0; k < up.size() && row < 2;) {
+            if (up[k] == ' ') {
                 x += 14.f;
+                ++k;
                 continue;
             }
+            const size_t end = std::min(up.find(' ', k), up.size()); // a word at a time, so it moves to the next row whole
+            std::vector<Letter> word;
+            float wx = x;
+            for (size_t c = k; c < end;) {
+                size_t len = 1; // (a whole character: a byte and the ones that carry on from it)
+                while (c + len < end && (static_cast<unsigned char>(up[c + len]) & 0xC0) == 0x80) ++len;
+                const std::string ch = up.substr(c, len);
+                const float w = measured(*gf, ch).x * 0.66f + 10.f;
+                word.push_back({ch, wx, w, row});
+                wx += w + 3.f;
+                c += len;
+            }
+            if (wx > right && x > tx && row == 0) { // onto the second row
+                row = 1;
+                const float back = x - tx;
+                for (Letter& l : word) {
+                    l.x -= back;
+                    l.row = 1;
+                }
+                wx -= back;
+            }
+            for (Letter& l : word)
+                if (l.x + l.w <= right) letters.push_back(l);
+            if (wx > right) break; // (the rest won't fit)
+            x = wx;
+            k = end;
+        }
+        const bool two = !letters.empty() && letters.back().row == 1;
+        for (size_t n = 0; n < letters.size(); ++n) {
+            const Letter& l = letters[n];
             const bool dark = n % 2 == 1;
-            const float jit = static_cast<float>((n * 7) % 5) - 2.f, w = measured(*gf, ch).x * 0.8f + 12.f;
-            r.drawRect({x, cy - 23.f + jit, w, 46.f}, (dark ? nxui::Color(0.f, 0.f, 0.f, 1.f) : kWhite).withAlpha(da));
-            textMid(r, *gf, ch, x + 6.f, cy + jit, (dark ? kWhite : nxui::Color(0.f, 0.f, 0.f, 1.f)).withAlpha(da), 0.8f);
-            x += w + 3.f;
-            ++n;
+            const float cy = panel.y + (two ? (l.row ? 62.f : 22.f) : 36.f);
+            const float jit = static_cast<float>((n * 7) % 5) - 2.f;
+            r.drawRect({l.x, cy - 18.f + jit, l.w, 36.f}, (dark ? nxui::Color(0.f, 0.f, 0.f, 1.f) : kWhite).withAlpha(da));
+            textMid(r, *gf, l.ch, l.x + 5.f, cy + jit, (dark ? kWhite : nxui::Color(0.f, 0.f, 0.f, 1.f)).withAlpha(da), 0.66f);
         }
-    } else if (gf) {
-        const float ts = fitScale(*gf, g.name, maxW);
-        const std::string name = fit(*gf, g.name, maxW, ts);
-        const nxui::Vec2 at{tx, panel.y + 16.f};
-        if (m_settings.gameStyle == 1) { // Mario Kart: white letters with a red edge
-            static const nxui::Vec2 kEdge[] = {{-2.f, 0.f}, {2.f, 0.f}, {0.f, -2.f}, {0.f, 2.f}, {-2.f, -2.f}, {2.f, 2.f}, {-2.f, 2.f}, {2.f, -2.f}};
-            for (const nxui::Vec2& o : kEdge) r.drawText(name, {at.x + o.x, at.y + o.y}, gf, nxui::Color(0.91f, 0.13f, 0.16f, 1.f).withAlpha(da), ts);
-        } else if (m_settings.gameStyle == 2) { // Splatoon: a purple shadow
-            r.drawText(name, {at.x + 3.f, at.y + 3.f}, gf, nxui::Color(0.42f, 0.17f, 1.f, 1.f).withAlpha(da), ts);
-        }
-        r.drawText(name, at, gf, kWhite.withAlpha(da), ts);
+        if (two) aboutY = panel.y + 84.f;
     } else if (landed) {
-        const float ts = fitScale(m_fTitle, g.name, maxW);
-        textAt(r, fit(m_fTitle, g.name, maxW, ts), {tx, panel.y + 20.f + (1.f - ts) * 14.f}, &m_fTitle, kWhite.withAlpha(da), ts);
+        nxui::Font& tf = gf ? *gf : m_fTitle;
+        const float lh = std::max(1.f, measured(tf, "Ag").y);
+        const float ts = std::min(1.f, 38.f / lh); // (the style's type no taller than CardsNX's own)
+        const float room = textRoom(maxW);
+        std::string l1 = g.name, l2;
+        if (measured(tf, g.name).x * ts > room) {
+            size_t cut = std::string::npos; // the most whole words that fit on the first line
+            for (size_t sp = g.name.find(' '); sp != std::string::npos; sp = g.name.find(' ', sp + 1)) {
+                if (measured(tf, g.name.substr(0, sp)).x * ts > room) break;
+                cut = sp;
+            }
+            if (cut == std::string::npos) {
+                l1 = fit(tf, g.name, maxW, ts); // (one long word)
+            } else {
+                l1 = g.name.substr(0, cut);
+                l2 = fit(tf, g.name.substr(cut + 1), maxW, ts);
+            }
+        }
+        const float pitch = lh * ts * 0.92f;
+        const float top = panel.y + (l2.empty() ? (gf ? 16.f : 20.f) : 8.f);
+        auto line = [&](const std::string& text, float y) {
+            const nxui::Vec2 at{tx, y};
+            if (gs == 1) { // Mario Kart: white letters with a red edge
+                static const nxui::Vec2 kEdge[] = {{-2.f, 0.f}, {2.f, 0.f}, {0.f, -2.f}, {0.f, 2.f}, {-2.f, -2.f}, {2.f, 2.f}, {-2.f, 2.f}, {2.f, -2.f}};
+                for (const nxui::Vec2& o : kEdge) r.drawText(text, {at.x + o.x, at.y + o.y}, &tf, nxui::Color(0.91f, 0.13f, 0.16f, 1.f).withAlpha(da), ts);
+            } else if (gs == 2) { // Splatoon: a purple shadow
+                r.drawText(text, {at.x + 3.f, at.y + 3.f}, &tf, nxui::Color(0.42f, 0.17f, 1.f, 1.f).withAlpha(da), ts);
+            }
+            r.drawText(text, at, &tf, kWhite.withAlpha(da), ts);
+        };
+        line(l1, top);
+        if (!l2.empty()) {
+            line(l2, top + pitch);
+            aboutY = top + 2.f * pitch + 2.f;
+        }
     }
     std::string about;
     if (!g.action.empty()) about = g.author;
@@ -19102,9 +19172,14 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
         const std::string to = versionName(u->latest);
         about += "    " + (to.empty() ? tr("Update to the latest version") : trf("Update to {version}", {to})) + " (+)";
     }
+    const bool twoLines = aboutY > panel.y + 60.f;
+    if (landed && twoLines && !g.version.empty()) { // (no room for its own line: after the rest)
+        const std::string vn = versionName(g.version);
+        about += "    " + (vn.empty() ? g.version : vn);
+    }
     if (landed) {
-        textAt(r, fit(m_fBody, about, maxW), {tx, panel.y + 60.f}, &m_fBody, kMuted.withAlpha(da));
-        if (!g.version.empty()) {
+        textAt(r, fit(m_fBody, about, maxW), {tx, aboutY}, &m_fBody, kMuted.withAlpha(da));
+        if (!g.version.empty() && !twoLines) {
             icon(r, "tag", tx + 8.f, panel.y + 95.f, 17.f, kMuted.withAlpha(da));
             const std::string vn = versionName(g.version), v = vn.empty() ? g.version : vn;
             textMid(r, m_fBody, v, tx + 22.f, panel.y + 95.f, kMuted.withAlpha(da), 0.95f);
@@ -19118,13 +19193,14 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     };
     const float by = panel.y + 108.f;
     const nxui::Rect playRect = scaled({panel.x + 22.f, by, 262.f, 77.f}, 1.f - 0.06f * pressedOf(0));
-    r.drawRoundedRect(playRect, kWhite.withAlpha(a), playRect.height * 0.5f);
+    const nxui::Color playFill = gs == 3 ? nxui::Color(0.84f, 0.f, 0.11f, 1.f) : kWhite; // (Persona: red, the word white)
+    r.drawRoundedRect(playRect, playFill.withAlpha(a), gs == 3 ? 6.f : playRect.height * 0.5f);
     if (bottom && m_bottomSel == 0) {
         const float ring = 0.8f + 0.2f * std::sin(m_decoTime * 5.f);
         r.drawRoundedRectOutline({playRect.x - 4.f, playRect.y - 4.f, playRect.width + 8.f, playRect.height + 8.f},
                                  accent(ring * a), playRect.height * 0.5f + 4.f, 3.f);
     }
-    const nxui::Color ink(0.f, 0.f, 0.f, a);
+    const nxui::Color ink = gs == 3 ? kWhite.withAlpha(a) : nxui::Color(0.f, 0.f, 0.f, a);
     const char* word = running ? "Resume" : g.action == "get" ? "Get" : g.path.empty() && g.action.empty() && !g.homebrew ? "Play" : "Open";
     const float playW = 24.f + 10.f + measured(m_fPlay, word).x;
     const float px = playRect.x + (playRect.width - playW) * 0.5f;
