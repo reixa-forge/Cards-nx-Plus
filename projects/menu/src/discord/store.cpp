@@ -172,7 +172,7 @@ void Store::NotePlaying(Snowflake uid, yyjson_val* p) {
     if (!uid) return;
     std::string game = J::S(p, "status") == "offline" ? std::string() : PlayingOf(p);
     if (game.empty()) playing.erase(uid);
-    else playing[uid] = std::move(game);
+    else if (playing.size() < 400 || playing.count(uid)) playing[uid] = std::move(game); // (friends; a big server's members never fill it)
 }
 
 Store::Change Store::Apply(const std::string& t, yyjson_val* d) {
