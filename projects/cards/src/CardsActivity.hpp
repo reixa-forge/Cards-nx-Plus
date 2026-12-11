@@ -90,6 +90,17 @@ private:
     void rebuildCustomPages();
     void openCustomPages();
     void openPagePicker();
+    // Show on HOME: a top button turned off, and where each one sits (the rest close up).
+    bool topHidden(int which) const;
+    float topX(int which) const;
+    // + > Pictures > Fit: a card's or background's picture moved and sized by hand.
+    bool m_fitOpen = false, m_fitBg = false;
+    std::uint64_t m_fitId = 0;
+    float m_fitZoom = 1.f, m_fitX = 0.f, m_fitY = 0.f, m_fitIn = 0.f;
+    Settings::PictureFit fitOf(std::uint64_t id, bool background) const;
+    void openFit(const Game& g, bool background);
+    void updateFit();
+    void drawFit(nxui::Renderer& r);
     // Grid view (the panel's grid button): the page's cards all at once, the pages as tabs (L / R).
     // Its choice is the page's own (the shelf follows it, and its covers come as they do there).
     // (homenx: "page grid", apart from the Grid home layout's m_grid*, updateGrid, drawGrid.)

@@ -15,7 +15,7 @@ int main()
         Card c; c.game = true; c.deletable = true;
         assert((entries(Level::Top, c) == V{Entry::Play, Entry::Details, Entry::Favourite, Entry::Rearrange, Entry::MoveTo,
                                             Entry::Appearance, Entry::Info, Entry::More, Entry::Delete}));
-        assert((entries(Level::Appearance, c) == V{Entry::Rename, Entry::CardPicture, Entry::BackgroundPicture, Entry::PictureSource,
+        assert((entries(Level::Appearance, c) == V{Entry::Rename, Entry::CardPicture, Entry::BackgroundPicture, Entry::FitCard, Entry::FitBackground, Entry::PictureSource,
                                                    Entry::TitlePicture, Entry::IconPicture, Entry::DownloadPictures}));
         assert((entries(Level::Info, c) == V{Entry::AboutGame, Entry::Achievements, Entry::Note, Entry::CopyMusic}));
         assert((entries(Level::More, c) == V{Entry::SearchGames, Entry::Hide}));
@@ -27,7 +27,7 @@ int main()
     }
     {
         Card c; c.homebrew = true; c.deletable = true;
-        assert((entries(Level::Appearance, c) == V{Entry::Rename, Entry::CardPicture, Entry::BackgroundPicture, Entry::PictureSource,
+        assert((entries(Level::Appearance, c) == V{Entry::Rename, Entry::CardPicture, Entry::BackgroundPicture, Entry::FitCard, Entry::FitBackground, Entry::PictureSource,
                                                    Entry::TitlePicture, Entry::IconPicture, Entry::FullCard,
                                                    Entry::DownloadPictures}));
         assert(entries(Level::Info, c) == V{Entry::Note});

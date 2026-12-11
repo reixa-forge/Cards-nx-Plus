@@ -4407,11 +4407,11 @@ void CardsActivity::pumpDaemon() {
 bool CardsActivity::closeEverything(bool preserveMusicConnection) {
     bool any = !m_menu.empty() || m_notifOpen || m_sheetOpen || m_moving || m_quickOpen || m_powerOpen || m_dotsOpen
             || m_optOpen || m_pickOpen || m_musicOpen || m_spQrOpen || m_chanOpen || m_switubeBrowseOpen || m_qrOpen
-            || m_task != Task::None || m_trophyOpen || m_profileOpen || m_pageGridOpen;
+            || m_task != Task::None || m_trophyOpen || m_profileOpen || m_pageGridOpen || m_fitOpen;
     closeTask();
     closeChannel(true);
     m_chanIn = 0.f; // (all at once, as the rest)
-    m_trophyOpen = m_profileOpen = m_pageGridOpen = false;
+    m_trophyOpen = m_profileOpen = m_pageGridOpen = m_fitOpen = false;
     m_qrOpen = false;
     if (m_spQrOpen) {
         m_spQrOpen = false;
@@ -5964,6 +5964,14 @@ CardsActivity::MenuItem CardsActivity::plusItem(plus::Entry e, const Game& g) {
     case E::BackgroundPicture:
         item = action("Background picture", [this, g]() { openTitlePicker(g, false, {}, true); });
         item.glyph = "sun";
+        break;
+    case E::FitCard:
+        item = action("Fit the card picture", [this, g]() { openFit(g, false); });
+        item.glyph = "photo";
+        break;
+    case E::FitBackground:
+        item = action("Fit the background", [this, g]() { openFit(g, true); });
+        item.glyph = "photo";
         break;
     case E::TitlePicture: // a game's, and homebrew's too (a port, an app, one moved to Games): chosen by hand for homebrew
         item = action("Title picture", [this, g]() { openTitlePicker(g); });
@@ -9726,6 +9734,7 @@ void CardsActivity::buildSettings() {
     auto save = [this]() { m_settings.save(); };
     for (std::string& tab : m_settings.sheetOrder)
         if (tab == "Controllers") tab = "Bluetooth"; // (renamed: it keeps its place)
+        else if (tab == "Look") tab = "Customisation";
     m_sheet.clear();
 
     Section home{"Home", "home", {}};
@@ -9839,7 +9848,7 @@ void CardsActivity::buildSettings() {
     }));
     m_sheet.push_back(std::move(home));
 
-    Section look{"Look", "gear", {}};
+    Section look{"Customisation", "gear", {}};
     look.rows.push_back(choice("Home layout", [this]() { return std::string(layout::name(layout::current(m_settings))); },
         [this](int d) { setLayout(layout::next(layout::current(m_settings), d)); },
         "Cards, Wheel, Grid, Channels, Cross, Shelf, List or Spaces. Y on HOME changes it too"));
@@ -9873,6 +9882,35 @@ void CardsActivity::buildSettings() {
         [this, save](int d) { m_settings.glass = (m_settings.glass + d + 3) % 3; save(); }, "Buttons, the bar and the panel"));
     look.rows.push_back(toggle("Animations", [this]() { return m_settings.motion; },
         [this, save]() { m_settings.motion = !m_settings.motion; save(); }));
+    look.rows.push_back(toggle("Lite mode", [this]() { return m_settings.lite; }, [this, save]() {
+        m_settings.lite = !m_settings.lite;
+        if (m_settings.lite) { // (Animations and Moving background off; as they were again afterwards)
+            m_settings.liteSaved = (m_settings.motion ? 1 : 0) | (m_settings.bgMotion ? 2 : 0);
+            m_settings.motion = m_settings.bgMotion = false;
+        } else {
+            m_settings.motion = (m_settings.liteSaved & 1) != 0;
+            m_settings.bgMotion = (m_settings.liteSaved & 2) != 0;
+        }
+        save();
+    }, "Fewer animations and effects: HOME quicker and lighter"));
+    MenuItem showOnHome = action("Show on HOME", [this, save]() {
+        static const std::pair<int, const char*> kParts[] = {{kHideDiscord, "Discord button"}, {kHideSort, "Sort button"},
+                                                             {kHideBell, "Notifications"},   {kHideMusic, "Music button"},
+                                                             {kHidePower, "Power button"},   {kHideGrid, "Grid button"}};
+        std::vector<MenuItem> items;
+        for (const auto& [bit, name] : kParts) {
+            const int part = bit;
+            items.push_back(toggle(name, [this, part]() { return !(m_settings.hide & part); }, [this, save, part]() {
+                m_settings.hide ^= part;
+                if (topHidden(m_topSel)) m_topSel = kTopMenu; // (not left on one that's gone)
+                if (m_bottomSel == 2 && (m_settings.hide & kHideGrid)) m_bottomSel = 0;
+                save();
+            }));
+        }
+        openMenu("Show on HOME", std::move(items));
+    });
+    showOnHome.detail = "Turn buttons and parts of HOME off";
+    look.rows.push_back(std::move(showOnHome));
     MenuItem cartridge = action("Game card inserted", [this]() { openGameCardDisplay(); });
     cartridge.value = [this]() { return std::string(kGameCardDisplayNames[std::clamp(m_settings.gameCardDisplay, 0, 3)]); };
     look.rows.push_back(std::move(cartridge));
@@ -10814,7 +10852,7 @@ void CardsActivity::buildSettings() {
         m_sheet.erase(source);
     };
     fold("Notifications", "Home");
-    fold("Pictures", "Look");
+    fold("Pictures", "Customisation");
     fold("About", "Updates");
     // Groups inside the tabs, so a long list reads easily: the rows that start each one
     // (two for a group whose first row only HOME or only the homebrew version has).
@@ -12882,15 +12920,16 @@ bool CardsActivity::handleTouch() {
     }
     if (y < 95.f) { // the top bar
         int hit = -1;
-        if (inCircle(kMenuX, kTopY, 40.f)) hit = kTopMenu;
-        else if (inCircle(kDiscordX, kTopY, 40.f)) hit = kTopDiscord;
-        else if (inCircle(kSortX, kTopY, 40.f)) hit = kTopSort;
+        auto on = [&](int b, float rad) { return !topHidden(b) && inCircle(topX(b), kTopY, rad); };
+        if (on(kTopMenu, 40.f)) hit = kTopMenu;
+        else if (on(kTopDiscord, 40.f)) hit = kTopDiscord;
+        else if (on(kTopSort, 40.f)) hit = kTopSort;
         else if (m_userHit.contains(x, y)) hit = kTopUser;
         else if (m_settings.players && m_playersHit.contains(x, y)) hit = kTopPlayers;
-        else if (inCircle(kBellX, kTopY, 32.f)) hit = kTopBell;
-        else if (inCircle(kMusicX, kTopY, 40.f)) hit = kTopMusic;
-        else if (inCircle(kPowerX, kTopY, 40.f)) hit = kTopPower;
-        else if (inCircle(kGearX, kTopY, 40.f)) hit = kTopGear;
+        else if (on(kTopBell, 32.f)) hit = kTopBell;
+        else if (on(kTopMusic, 40.f)) hit = kTopMusic;
+        else if (on(kTopPower, 40.f)) hit = kTopPower;
+        else if (on(kTopGear, 40.f)) hit = kTopGear;
         if (hit >= 0) {
             m_zone = Zone::Top;
             m_topSel = hit;
@@ -12903,7 +12942,7 @@ bool CardsActivity::handleTouch() {
         int hit = -1;
         if (nxui::Rect{kPanel.x + 22.f, by, 262.f, 77.f}.contains(x, y)) hit = 0;
         else if (inCircle(kPanel.x + 22.f + 262.f + 8.f + 38.5f, cy, 40.f)) hit = 1;
-        else if (inCircle(right - 77.f - 8.f - 38.5f, cy, 40.f)) hit = 2;
+        else if (!(m_settings.hide & kHideGrid) && inCircle(right - 77.f - 8.f - 38.5f, cy, 40.f)) hit = 2;
         else if (inCircle(right - 38.5f, cy, 40.f)) hit = 3;
         if (hit >= 0) {
             m_zone = Zone::Bottom;
@@ -14015,6 +14054,10 @@ void CardsActivity::onUpdate(float dt) {
         updatePageGrid();
         return;
     }
+    if (m_fitOpen) {
+        updateFit();
+        return;
+    }
     if (m_powerOpen) {
         updatePower();
         return;
@@ -14146,9 +14189,9 @@ void CardsActivity::onUpdate(float dt) {
             } else if (m_zone == Zone::Top) {
                 int next = m_topSel;
                 do next += move;
-                while (next == kTopPlayers && !m_settings.players);
+                while (next >= 0 && next < kTopCount && ((next == kTopPlayers && !m_settings.players) || topHidden(next)));
                 next = std::clamp(next, 0, kTopCount - 1);
-                if (next == kTopPlayers && !m_settings.players) next = m_topSel;
+                if ((next == kTopPlayers && !m_settings.players) || topHidden(next)) next = m_topSel;
                 if (next != m_topSel) m_audio.play("navigation");
                 m_topSel = next;
             } else {
@@ -14436,6 +14479,7 @@ void CardsActivity::draw(nxui::Renderer& r) {
     };
     paperInk(true);
     drawPageGrid(r); // (under the menus: + in it opens one)
+    drawFit(r);
     drawSheet(r);
     // The + sheet closing into a list it opened fades under that list.
     const bool optUnder = !m_optOpen && m_menuKeepDim;
@@ -14630,13 +14674,16 @@ void CardsActivity::drawBackground(nxui::Renderer& r) {
             m_bgWantAt = m_time;
         }
         const float in = m_settings.motion ? easeOut((m_time - m_bgShowAt) / 0.3f) : 1.f;
+        const auto pf = fitOf(m_bgFromId, true), ps = fitOf(m_bgShowId, true); // (+ > Appearance > Fit)
         // The chosen game still without one after 2 s (none to be had): the old one fades away.
         const float stale = m_bgShowId != m_bgId ? 1.f - easeOut(std::max(0.f, m_time - m_bgWantAt - 2.f) / 0.5f) : 1.f;
         if (in < 1.f)
             if (const nxui::Texture* from = bgOf(m_bgFromId))
-                drawCover(r, from, screen, 0.f, kWhite, 0.f, 0.f, zoom, panX, panY);
+                drawCover(r, from, screen, 0.f, kWhite, 0.f, 0.f, zoom * pf.zoom, std::clamp(panX / pf.zoom + pf.x, -.5f, .5f),
+                          std::clamp(panY / pf.zoom + pf.y, -.5f, .5f));
         if (const nxui::Texture* shown = bgOf(m_bgShowId)) {
-            drawCover(r, shown, screen, 0.f, kWhite.withAlpha(in * stale), 0.f, 0.f, zoom, panX, panY);
+            drawCover(r, shown, screen, 0.f, kWhite.withAlpha(in * stale), 0.f, 0.f, zoom * ps.zoom,
+                      std::clamp(panX / ps.zoom + ps.x, -.5f, .5f), std::clamp(panY / ps.zoom + ps.y, -.5f, .5f));
         } else if (m_bgShowId == 0) { // nothing loaded yet (HOME just started): the chosen card, softly
             if (const nxui::Texture* stand = standInOf(m_bgId))
                 drawCover(r, stand, screen, 0.f, kWhite.withAlpha(0.5f), 0.f, 0.f, zoom, panX, panY);
@@ -14660,6 +14707,32 @@ void CardsActivity::drawBackground(nxui::Renderer& r) {
     r.drawGradientRect({0.f, 560.f, 1280.f, 160.f}, nxui::Color(0.05f, 0.06f, 0.10f, 0.f), nxui::Color(0.05f, 0.06f, 0.10f, 0.40f));
 }
 
+bool CardsActivity::topHidden(int which) const {
+    const int h = m_settings.hide;
+    return (which == kTopDiscord && (h & kHideDiscord)) || (which == kTopSort && (h & kHideSort)) || (which == kTopBell && (h & kHideBell))
+        || (which == kTopMusic && (h & kHideMusic)) || (which == kTopPower && (h & kHidePower));
+}
+
+float CardsActivity::topX(int which) const {
+    float x = kMenuX; // left: menu, Discord, sort
+    bool first = true;
+    for (int b : {kTopMenu, kTopDiscord, kTopSort}) {
+        if (topHidden(b)) continue;
+        if (!first) x += kDiscordX - kMenuX;
+        first = false;
+        if (b == which) return x;
+    }
+    x = kGearX; // right, from the right: settings, power, music, the bell (which sits closer)
+    first = true;
+    for (int b : {kTopGear, kTopPower, kTopMusic, kTopBell}) {
+        if (topHidden(b)) continue;
+        if (!first) x -= b == kTopBell ? kMusicX - kBellX : kGearX - kPowerX;
+        first = false;
+        if (b == which) return x;
+    }
+    return x;
+}
+
 void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
     if (m3()) return drawTopBarM3(r, a);
     if (themed()) return drawThemeBar(r, a);
@@ -14678,8 +14751,9 @@ void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
         r.drawRoundedRect(b, kRed.withAlpha(a), b.height * 0.5f);
         textMid(r, m_fBadge, n, b.x + (b.width - measured(m_fBadge, n).x) * 0.5f, b.y + b.height * 0.5f, kWhite.withAlpha(a));
     };
-    glassCircle(r, kMenuX, y, kCircle, top && m_topSel == kTopMenu, "dots", 34.f, a, pressedOf(kTopMenu));
-    glassCircle(r, kDiscordX, y, kCircle, top && m_topSel == kTopDiscord, "discord", 40.f, a, pressedOf(kTopDiscord));
+    glassCircle(r, topX(kTopMenu), y, kCircle, top && m_topSel == kTopMenu, "dots", 34.f, a, pressedOf(kTopMenu));
+    if (!topHidden(kTopDiscord)) {
+        glassCircle(r, topX(kTopDiscord), y, kCircle, top && m_topSel == kTopDiscord, "discord", 40.f, a, pressedOf(kTopDiscord));
 #ifdef SWITCHU_MENU
     // Counting walks every DM: only when Discord's store changed, not every frame.
     if (m_discord.version() != m_unreadDmsVersion) {
@@ -14687,9 +14761,10 @@ void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
         m_unreadDms = m_discord.unreadDms();
     }
     const int dms = m_discord.started() ? m_unreadDms : 0;
-    if (dms > 0) badge(kDiscordX + 14.f, y - 40.f, dms);
+    if (dms > 0) badge(topX(kTopDiscord) + 14.f, y - 40.f, dms);
 #endif
-    glassCircle(r, kSortX, y, kCircle, top && m_topSel == kTopSort, "sort", 34.f, a, pressedOf(kTopSort));
+    }
+    if (!topHidden(kTopSort)) glassCircle(r, topX(kTopSort), y, kCircle, top && m_topSel == kTopSort, "sort", 34.f, a, pressedOf(kTopSort));
 
     // The pill: you (and whether you're online), the time, battery, free space, Nextendo.
     const float face = 34.f, gap = 16.f;
@@ -14765,19 +14840,24 @@ void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
     }
 
     // The bell, music, power, settings.
-    icon(r, "bell", kBellX, y, 36.f, kWhite.withAlpha(a));
-    if (top && m_topSel == kTopBell)
-        r.drawRoundedRectOutline({kBellX - 26.f, y - 26.f, 52.f, 52.f}, accent(ring * a), 26.f, 3.f);
-    if (m_unread > 0) badge(kBellX + 6.f, y - 37.f, m_unread);
-    glassCircle(r, kMusicX, y, kCircle, top && m_topSel == kTopMusic, "music", 34.f, a, pressedOf(kTopMusic));
-    if (m_sp.playing || (homeMusic() && !m_audio.paused())) {
-        for (int i = 0; i < 3; ++i) {
-            const float hgt = 3.f + 5.f * (0.5f + 0.5f * std::sin(m_decoTime * (5.f + i * 1.7f) + i));
-            r.drawRect({kMusicX - 8.f + i * 6.f, y + 25.f - hgt, 3.f, hgt}, kWhite.withAlpha(0.8f * a));
+    if (!topHidden(kTopBell)) {
+        const float bx = topX(kTopBell);
+        icon(r, "bell", bx, y, 36.f, kWhite.withAlpha(a));
+        if (top && m_topSel == kTopBell) r.drawRoundedRectOutline({bx - 26.f, y - 26.f, 52.f, 52.f}, accent(ring * a), 26.f, 3.f);
+        if (m_unread > 0) badge(bx + 6.f, y - 37.f, m_unread);
+    }
+    if (!topHidden(kTopMusic)) {
+        const float mx = topX(kTopMusic);
+        glassCircle(r, mx, y, kCircle, top && m_topSel == kTopMusic, "music", 34.f, a, pressedOf(kTopMusic));
+        if (m_sp.playing || (homeMusic() && !m_audio.paused())) {
+            for (int i = 0; i < 3; ++i) {
+                const float hgt = 3.f + 5.f * (0.5f + 0.5f * std::sin(m_decoTime * (5.f + i * 1.7f) + i));
+                r.drawRect({mx - 8.f + i * 6.f, y + 25.f - hgt, 3.f, hgt}, kWhite.withAlpha(0.8f * a));
+            }
         }
     }
-    glassCircle(r, kPowerX, y, kCircle, top && m_topSel == kTopPower, "power", 34.f, a, pressedOf(kTopPower));
-    glassCircle(r, kGearX, y, kCircle, top && m_topSel == kTopGear, "gear", 36.f, a, pressedOf(kTopGear));
+    if (!topHidden(kTopPower)) glassCircle(r, topX(kTopPower), y, kCircle, top && m_topSel == kTopPower, "power", 34.f, a, pressedOf(kTopPower));
+    glassCircle(r, topX(kTopGear), y, kCircle, top && m_topSel == kTopGear, "gear", 36.f, a, pressedOf(kTopGear));
 }
 
 float CardsActivity::haloFade(int index) const {
@@ -17654,8 +17734,9 @@ void CardsActivity::drawCards(nxui::Renderer& r) {
             th != m_thumbs.end() && th->second.tex && (!haveCard || artIn < 1.f) ? th->second.tex.get() : nullptr;
         const float thumbIn = thumbTex ? easeOut(std::min(1.f, (m_time - th->second.in) / 0.2f)) : 0.f;
         if (thumbTex) {
+            const auto pf = fitOf(g.id, false);
             drawCover(r, thumbTex, card, kCardRadius, kWhite.withAlpha(alpha * thumbIn),
-                      th->second.kind == ArtKind::Box ? 0.125f : 0.f, 0.f); // (trimmed as the full one is)
+                      th->second.kind == ArtKind::Box ? 0.125f : 0.f, 0.f, pf.zoom, pf.x, pf.y); // (trimmed as the full one is)
         }
         // Under the art (and while it's coming): the name on glass.
         if (artIn < 1.f && !thumbTex) {
@@ -17671,7 +17752,8 @@ void CardsActivity::drawCards(nxui::Renderer& r) {
             // A Switch case cover without the red Nintendo Switch band on top:
             // the rest is the card's own shape, so all of it shows.
             const bool box = it->second.kind == ArtKind::Box;
-            drawCover(r, tex, card, kCardRadius, kWhite.withAlpha(alpha * artIn), box ? 0.125f : 0.f, 0.f);
+            const auto pf = fitOf(g.id, false);
+            drawCover(r, tex, card, kCardRadius, kWhite.withAlpha(alpha * artIn), box ? 0.125f : 0.f, 0.f, pf.zoom, pf.x, pf.y);
         }
         if (i < sel() && !m_moving && !halo()) // the ones already passed sit back a little
             r.drawRoundedRect(card, nxui::Color(0.f, 0.f, 0.f, 0.30f * (1.f - t) * alpha), kCardRadius);
@@ -18764,7 +18846,8 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     glassCircle(r, panel.x + 22.f + 262.f + 8.f + 38.5f, by + 38.5f, 77.f, bottom && m_bottomSel == 1, "dots", 32.f, a,
                 pressedOf(1));
     const float right = panel.x + panel.width - 22.f;
-    glassCircle(r, right - 77.f - 8.f - 38.5f, by + 38.5f, 77.f, bottom && m_bottomSel == 2, "grid", 32.f, a, pressedOf(2));
+    if (!(m_settings.hide & kHideGrid))
+        glassCircle(r, right - 77.f - 8.f - 38.5f, by + 38.5f, 77.f, bottom && m_bottomSel == 2, "grid", 32.f, a, pressedOf(2));
 #ifdef SWITCHU_MENU
     if (m_settings.panelApp == "news") {
         glassCircle(r, right - 38.5f, by + 38.5f, 77.f, bottom && m_bottomSel == 3, "news", 32.f, a, pressedOf(3));
@@ -18948,7 +19031,7 @@ std::vector<int> CardsActivity::bottomSlots() const {
     std::vector<int> slots{0};
     if (m3()) slots.push_back(4);
     slots.push_back(1);
-    slots.push_back(2);
+    if (!(m_settings.hide & kHideGrid)) slots.push_back(2);
 #ifdef SWITCHU_MENU
     if (!m_settings.panelApp.empty()) slots.push_back(3); // (Nothing: no button)
 #else
@@ -18960,7 +19043,8 @@ std::vector<int> CardsActivity::bottomSlots() const {
 // The rail, top to bottom: the three bars, Discord, your pages (not the hidden ones), music, power,
 // Settings. Opened out it also has the rest of the old menu: News, Users, Pages, Quick, Updates.
 std::vector<CardsActivity::RailEntry> CardsActivity::railEntries(bool expanded) const {
-    std::vector<RailEntry> list{{kRailTop, kTopMenu}, {kRailTop, kTopDiscord}};
+    std::vector<RailEntry> list{{kRailTop, kTopMenu}};
+    if (!topHidden(kTopDiscord)) list.push_back({kRailTop, kTopDiscord});
     for (int p = 0; p < pageCount(); ++p)
         if (!pageHidden(m_settings.pageOrder[(size_t)p])) list.push_back({kRailPage, m_settings.pageOrder[(size_t)p]});
     if (expanded) {
@@ -18969,8 +19053,8 @@ std::vector<CardsActivity::RailEntry> CardsActivity::railEntries(bool expanded) 
 #endif
         for (int x : {kXSearch, kXAchievements, kXUsers, kXPages, kXQuick, kXUpdates}) list.push_back({kRailExtra, x});
     }
-    list.push_back({kRailTop, kTopMusic});
-    list.push_back({kRailTop, kTopPower});
+    if (!topHidden(kTopMusic)) list.push_back({kRailTop, kTopMusic});
+    if (!topHidden(kTopPower)) list.push_back({kRailTop, kTopPower});
     list.push_back({kRailTop, kTopGear});
 #ifndef SWITCHU_MENU
     if (expanded) list.push_back({kRailExtra, kXClose});
@@ -20411,6 +20495,95 @@ void CardsActivity::drawPageGrid(nxui::Renderer& r) {
     else drawHints(r, kPageGridX + kPageGridW, 690.f, {{"A", "Open"}, {"+", "Folders"}, {"L R", "Pages"}, {"B", "Back"}}, a);
 }
 
+// ---- + > Pictures > Fit: the card's (or the background's) picture moved and sized by hand: the stick or
+// D-pad moves it, L / R size it, Y back as it was, A keeps it.
+Settings::PictureFit CardsActivity::fitOf(std::uint64_t id, bool background) const {
+    if (m_fitOpen && id == m_fitId && background == m_fitBg) return {m_fitZoom, m_fitX, m_fitY}; // (as it's being fitted)
+    const auto it = m_settings.fits.find(std::string(background ? "bg:" : "card:") + idText(id));
+    return it != m_settings.fits.end() ? it->second : Settings::PictureFit{};
+}
+
+void CardsActivity::openFit(const Game& g, bool background) {
+    const auto f = fitOf(g.id, background);
+    m_fitId = g.id;
+    m_fitBg = background;
+    m_fitZoom = f.zoom;
+    m_fitX = f.x;
+    m_fitY = f.y;
+    m_fitIn = 0.f;
+    m_fitOpen = true;
+    m_audio.play("show_modal");
+}
+
+void CardsActivity::updateFit() {
+    auto& in = app().input();
+    using B = nxui::Button;
+    m_fitIn = std::min(1.f, m_fitIn + 0.08f);
+    if (in.isDown(B::B)) {
+        m_fitOpen = false;
+        m_audio.play("hide_modal");
+        return;
+    }
+    if (in.isDown(B::A)) {
+        const std::string key = std::string(m_fitBg ? "bg:" : "card:") + idText(m_fitId);
+        if (std::abs(m_fitZoom - 1.f) < 0.001f && std::abs(m_fitX) < 0.001f && std::abs(m_fitY) < 0.001f) m_settings.fits.erase(key);
+        else m_settings.fits[key] = {m_fitZoom, m_fitX, m_fitY};
+        m_settings.save();
+        m_fitOpen = false;
+        m_audio.play("activation");
+        return;
+    }
+    if (in.isDown(B::Y)) {
+        m_fitZoom = 1.f;
+        m_fitX = m_fitY = 0.f;
+        m_audio.play("toggle_off");
+    }
+    float dx = in.leftStickX(), dy = -in.leftStickY();
+    if (in.isHeld(B::DLeft)) dx = -1.f;
+    if (in.isHeld(B::DRight)) dx = 1.f;
+    if (in.isHeld(B::DUp)) dy = -1.f;
+    if (in.isHeld(B::DDown)) dy = 1.f;
+    const float step = 0.006f / m_fitZoom;
+    m_fitX = std::clamp(m_fitX + dx * step, -.5f, .5f);
+    m_fitY = std::clamp(m_fitY + dy * step, -.5f, .5f);
+    if (in.isHeld(B::R) || in.isHeld(B::ZR)) m_fitZoom = std::min(4.f, m_fitZoom * 1.012f);
+    if (in.isHeld(B::L) || in.isHeld(B::ZL)) m_fitZoom = std::max(1.f, m_fitZoom / 1.012f);
+}
+
+void CardsActivity::drawFit(nxui::Renderer& r) {
+    if (!m_fitOpen) return;
+    const float a = easeOut(m_fitIn);
+    r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.6f * a));
+    const auto art = m_art.find(m_fitId);
+    const auto th = m_thumbs.find(m_fitId);
+    const nxui::Texture* tex = nullptr;
+    bool box = false;
+    if (art != m_art.end()) {
+        const auto& t = m_fitBg ? art->second.bg : art->second.card;
+        if (t && t->valid()) {
+            tex = t.get();
+            box = !m_fitBg && art->second.kind == ArtKind::Box;
+        }
+    }
+    if (!tex && !m_fitBg && th != m_thumbs.end() && th->second.tex) tex = th->second.tex.get();
+    const nxui::Rect at = m_fitBg ? nxui::Rect{224.f, 96.f, 832.f, 468.f} : nxui::Rect{530.f, 92.f, 220.f, 312.f};
+    const float radius = m_fitBg ? 20.f : kCardRadius;
+    if (tex) drawCover(r, tex, at, radius, kWhite.withAlpha(a), box ? 0.125f : 0.f, 0.f, m_fitZoom, m_fitX, m_fitY);
+    else {
+        r.drawRoundedRect(at, nxui::Color(0.28f, 0.31f, 0.40f, 0.85f * a), radius);
+        textMid(r, m_fBody, tr("The picture isn't here yet"), at.x + 20.f, at.y + at.height * 0.5f, kMuted.withAlpha(a));
+    }
+    r.drawRoundedRectOutline(at, kWhite.withAlpha(0.9f * a), radius, 2.f);
+    const std::string title = tr(m_fitBg ? "Fit the background" : "Fit the card picture");
+    textMid(r, m_fTitle, title, 640.f - measured(m_fTitle, title).x * 0.5f, 52.f, kWhite.withAlpha(a));
+    char size[24];
+    std::snprintf(size, sizeof(size), "%d%%", static_cast<int>(std::lround(m_fitZoom * 100.f)));
+    textMid(r, m_fBody, size, 640.f - measured(m_fBody, size).x * 0.5f, at.y + at.height + 30.f, kMuted.withAlpha(a));
+    const std::string how = tr("The stick or the D-pad moves it");
+    textMid(r, m_fBody, how, 640.f - measured(m_fBody, how).x * 0.5f, at.y + at.height + 64.f, kMuted.withAlpha(0.8f * a));
+    drawHints(r, 1216.f, 670.f, {{"L R", "Size"}, {"Y", "Reset"}, {"A", "Keep"}, {"B", "Cancel"}}, a);
+}
+
 void CardsActivity::openPagePicker() {
     std::vector<MenuItem> items;
     for (int page : m_settings.pageOrder)
@@ -21002,9 +21175,11 @@ void CardsActivity::loadThemeFonts() {
 }
 
 std::vector<int> CardsActivity::themeButtons() const {
-    if (m_settings.style == kStylePaper)
-        return {kTopBell, kTopMusic, kTopSort, kTopUser, kTopMenu, kTopPower, kTopGear, kThemePlay};
-    return {kTopMenu, kTopDiscord, kTopSort, kTopBell, kTopMusic, kTopGear, kTopPower, kTopUser};
+    std::vector<int> v = m_settings.style == kStylePaper
+        ? std::vector<int>{kTopBell, kTopMusic, kTopSort, kTopUser, kTopMenu, kTopPower, kTopGear, kThemePlay}
+        : std::vector<int>{kTopMenu, kTopDiscord, kTopSort, kTopBell, kTopMusic, kTopGear, kTopPower, kTopUser};
+    v.erase(std::remove_if(v.begin(), v.end(), [this](int b) { return topHidden(b); }), v.end()); // (Show on HOME)
+    return v;
 }
 
 // The ground under everything. Signal: the chosen game's art (drawBackground drew it) in the
