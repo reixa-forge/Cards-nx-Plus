@@ -1437,7 +1437,13 @@ private:
     bool m_notifOpen = false;
     std::vector<std::pair<std::string, std::string>> m_notifRows; // title, detail
     std::string m_message;
-    struct Notice { std::string title, text, glyph; };
+    struct Notice {
+        std::string title, text, glyph;
+        // A Discord message's: - on HOME answers it (openQuickReply).
+        std::uint64_t channel = 0, guild = 0;
+        std::string chat, avatar;
+    };
+    void openQuickReply(const Notice& n);
     std::deque<Notice> m_notices;
     Notice m_notice;
     float m_noticeAge = 0.f;

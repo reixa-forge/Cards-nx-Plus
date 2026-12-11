@@ -14049,7 +14049,16 @@ void CardsActivity::onUpdate(float dt) {
                                    alert.title, alert.text});
         }
         ++m_unread;
-        if (!(m_discordPanel && m_discordPanel->isActive())) notifyCard(alert.title, alert.text, "discord");
+        if (!(m_discordPanel && m_discordPanel->isActive())) {
+            notifyCard(alert.title, alert.text, "discord");
+            if (!m_notices.empty() && m_notices.back().glyph == "discord" && m_notices.back().title == alert.title) {
+                Notice& n = m_notices.back(); // (- answers it while it shows)
+                n.channel = alert.channelId;
+                n.guild = alert.guildId;
+                n.chat = alert.chat.empty() ? alert.title : alert.chat;
+                n.avatar = alert.chatAvatar;
+            }
+        }
     }
     perfMark("discord");
     // News is ready.
@@ -14259,6 +14268,15 @@ void CardsActivity::onUpdate(float dt) {
         updateChannel();
         return;
     }
+#ifdef SWITCHU_MENU
+    // A Discord message on the screen: - answers it (before the cross view takes the buttons).
+    if (in.isDown(B::Minus) && m_notice.channel != 0 && !m_moving) {
+        const Notice n = m_notice;
+        m_notice = {};
+        openQuickReply(n);
+        return;
+    }
+#endif
     if (m_settings.xmbView && !m_moving && m_zone != Zone::Top && updateCross(dt)) return;
     m_spinStick = true;
 
@@ -21780,6 +21798,35 @@ void CardsActivity::drawNotificationCard(nxui::Renderer& r) {
     if (cut < display.text.size())
         textMid(r, m_fBody, fit(m_fBody, display.text.substr(cut + 1), textW), textX, panel.y + 90.f, kMuted.withAlpha(a));
     if (!transferring) r.drawRoundedRect({panel.x + 24.f, panel.y + panel.height - 6.f, (panel.width - 48.f) * std::max(0.f, 1.f - m_noticeAge / 5.f), 2.f}, accent(0.7f * a), 1.f);
+    if (!transferring && display.channel != 0) // (- answers it: openQuickReply)
+        drawHints(r, panel.x + panel.width - 20.f, panel.y + panel.height + 22.f, {{"-", "Reply"}}, a);
+}
+
+// - on a Discord message's card: a few quick answers, your own words, or the chat itself.
+void CardsActivity::openQuickReply(const Notice& n) {
+#ifdef SWITCHU_MENU
+    const std::uint64_t channel = n.channel;
+    std::vector<MenuItem> items;
+    for (const char* quick : {"On my way!", "Playing a game, I'll answer soon", "Yes", "No", "Give me 5 minutes"})
+        items.push_back(action(quick, [this, channel, text = std::string(quick)]() {
+            m_discord.send(channel, tr(text));
+            say("Sent.");
+        }));
+    items.push_back(action("Write a message...", [this, channel, chat = n.chat]() {
+        enterText(trf("Message {name}", {chat}), std::string(), std::string(), 2000, [this, channel](const std::string& text) {
+            if (text.empty()) return;
+            m_discord.send(channel, text);
+            say("Sent.");
+        }, nullptr);
+    }));
+    items.push_back(action("Open the chat", [this, n]() {
+        openDiscord();
+        if (m_discordPanel) m_discordPanel->openChat(n.channel, n.guild, n.chat, n.avatar);
+    }));
+    openMenu(n.chat.empty() ? n.title : n.chat, std::move(items));
+#else
+    (void)n;
+#endif
 }
 
 void CardsActivity::readStorage(bool withTitles) {
