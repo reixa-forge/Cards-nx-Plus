@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <new>
+#include <sys/stat.h>
 
 extern "C" {
 u32 __nx_fs_num_sessions = 1;
@@ -124,6 +126,9 @@ class Music {
                 throw std::runtime_error("Could not mount the SD card");
             }
             sdMounted = true;
+            // Separate from the HOME process log; keep diagnostic storage bounded.
+            mkdir("sdmc:/config/CardsNX/media", 0755);
+            nxlog::setLogFile("sdmc:/config/CardsNX/media/music-module.log", 64 * 1024);
         }
     }
     void ensureNetwork() {
@@ -157,10 +162,12 @@ class Music {
         if (!downloads) {
             // Keep Discover to one bounded song search. The full home feed
             // builds several shelves and continuation responses in memory.
+            nxlog::pushHeapUsage("before search");
             std::string continuation;
             const bool found = query.empty()
                 ? client.searchTracks("Top Hits", YtSearchFilter::Songs, results, continuation, "", 24)
                 : cards::youtube_extended::search(client, query, results);
+            nxlog::pushHeapUsage("after search");
             if (!found) throw std::runtime_error(query.empty() ? "Could not load Discover" : "No playable results");
             std::erase_if(results, [](const auto& t) { return !validTrackId(t.id) || t.isArtist || t.isPlaylist; });
             if (results.size() > 32) results.resize(32);
@@ -213,12 +220,14 @@ class Music {
             if (stream.url.empty()) throw std::runtime_error("Download no longer on SD card");
         } else {
             ensureNetwork();
+            nxlog::pushHeapUsage("before resolve");
             const auto start = milliseconds();
             if (!client.resolveAudioStream(track.id, stream) || !stream.url.starts_with("https://"))
                 throw std::runtime_error("Stream unavailable");
             nxlog::pushf("Music stream resolved in %llu ms (bitrate %d, bytes %llu)",
                          static_cast<unsigned long long>(milliseconds() - start), stream.bitrate,
                          static_cast<unsigned long long>(stream.contentLength));
+            nxlog::pushHeapUsage("after resolve");
         }
         if (!openAudio()) throw std::runtime_error("Audio output unavailable");
         player.stop();
@@ -383,6 +392,11 @@ public:
                     advance(true); // (repeat goes on even with auto-next off: One plays it again, All moves on and loops)
                 auto error = player.takeError();
                 if (!error.empty()) core.publishBrowseError(generation, error, milliseconds());
+            } catch (const std::bad_alloc&) {
+                try {
+                    nxlog::pushHeapUsage("allocation failure");
+                    core.publishBrowseError(generation, "Music memory exhausted. Try a narrower search.", milliseconds());
+                } catch (...) {}
             } catch (const std::exception& e) {
                 core.publishBrowseError(generation, e.what(), milliseconds());
             }

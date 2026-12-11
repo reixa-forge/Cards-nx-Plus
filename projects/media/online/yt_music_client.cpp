@@ -24,6 +24,8 @@ inline std::string upgradeThumbnailUrl(const std::string& rawUrl, int targetSize
 }
 }
 #include "yt_music_client.hpp"
+#include "WebSearchSax.hpp"
+#include <new>
 
 #include <iostream>
 #include <fstream>
@@ -46,7 +48,12 @@ size_t CurlWriteCallback(void* contents, size_t size, size_t nmemb, void* userp)
   size_t totalSize = size * nmemb;
   std::string* str = static_cast<std::string*>(userp);
   if (totalSize > 2 * 1024 * 1024 - str->size()) return 0;
-  str->append(static_cast<char*>(contents), totalSize);
+  // libcurl calls this from C; never let an allocation exception escape.
+  try {
+    str->append(static_cast<char*>(contents), totalSize);
+  } catch (...) {
+    return 0;
+  }
   return totalSize;
 }
 
@@ -1275,7 +1282,16 @@ bool YtMusicClient::searchTracks(const std::string& query,
   if (resp.empty()) return false;
 
   try {
-    auto j = json::parse(resp);
+    // These telemetry/presentation subtrees never contribute to track metadata.
+    auto j = json::parse(resp, [](int, json::parse_event_t event, json& value) {
+      if (event != json::parse_event_t::key) return true;
+      const auto& key = value.get_ref<const std::string&>();
+      return key != "trackingParams" && key != "clickTrackingParams" &&
+             key != "loggingDirectives" && key != "frameworkUpdates" &&
+             key != "responseContext" && key != "accessibility" &&
+             key != "accessibilityData" && key != "adPlacements" &&
+             key != "adSlots";
+    });
 
     // Extraer token de continuación si existe
     std::string nextTok = findContinuationToken(j);
@@ -1479,54 +1495,12 @@ bool YtMusicClient::searchYoutubeVideos(const std::string& query,
   const auto response = postInnerTube("search", payload.dump(), "https://www.youtube.com");
   if (response.empty()) return false;
   try {
-    const auto root = json::parse(response);
-    auto readText = [](const json& value) {
-      if (!value.is_object()) return std::string{};
-      if (value.contains("simpleText") && value["simpleText"].is_string())
-        return value["simpleText"].get<std::string>();
-      std::string text;
-      if (value.contains("runs") && value["runs"].is_array()) {
-        for (const auto& run : value["runs"])
-          if (run.is_object() && run.contains("text") && run["text"].is_string())
-            text += run["text"].get<std::string>();
-      }
-      return text;
-    };
-    std::function<void(const json&, unsigned)> walk;
-    walk = [&](const json& node, unsigned depth) {
-      if (outTracks.size() >= limit || depth > 32) return;
-      if (node.is_object()) {
-        if (node.contains("videoRenderer") && node["videoRenderer"].is_object()) {
-          const auto& v = node["videoRenderer"];
-          YtTrack track;
-          track.id = v.value("videoId", "");
-          if (track.id.size() != 11 || track.id.find_first_not_of(
-              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) return;
-          track.title = readText(v.value("title", json::object()));
-          track.artist = readText(v.value("ownerText", json::object()));
-          if (track.artist.empty()) track.artist = readText(v.value("shortBylineText", json::object()));
-          track.durationStr = readText(v.value("lengthText", json::object()));
-          // Skip live/upcoming entries; existing engine expects finite audio.
-          if (track.title.empty() || track.durationStr.empty()) return;
-          track.durationMs = parseDurationToMs(track.durationStr);
-          if (track.durationMs == 0) return;
-          track.imageUrl = "https://i.ytimg.com/vi/" + track.id + "/default.jpg";
-          for (const auto& existing : outTracks) if (existing.id == track.id) return;
-          outTracks.push_back(std::move(track));
-          return;
-        }
-        for (auto it = node.begin(); it != node.end(); ++it) {
-          if (outTracks.size() >= limit) break;
-          if (it.key() != "trackingParams") walk(it.value(), depth + 1);
-        }
-      } else if (node.is_array()) {
-        for (const auto& child : node) {
-          if (outTracks.size() >= limit) break;
-          walk(child, depth + 1);
-        }
-      }
-    };
-    walk(root, 0);
+    // Keep only a single renderer and bounded metadata, not a full JSON DOM.
+    const auto before = outTracks.size();
+    if (!native::parseWebSearch(response, outTracks, limit)) {
+      outTracks.resize(before);
+      return false;
+    }
     nxlog::pushf("searchYoutubeVideos: parsed %zu results", outTracks.size());
     return !outTracks.empty();
   } catch (const std::exception& e) {

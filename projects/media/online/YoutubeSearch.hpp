@@ -6,6 +6,7 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include <new>
 
 namespace cards::youtube_extended {
 inline bool search(switube::YtMusicClient& client, const std::string& query,
@@ -33,14 +34,22 @@ inline bool search(switube::YtMusicClient& client, const std::string& query,
         if (stopped() || term.find_first_not_of(" \t\r\n") == std::string::npos) return;
         std::vector<switube::YtTrack> tracks;
         std::string continuation;
-        client.searchTracks(term, filter, tracks, continuation, "", limit);
-        for (const auto& t : tracks) add(t);
+        try {
+            client.searchTracks(term, filter, tracks, continuation, "", limit);
+            for (const auto& t : tracks) add(t);
+        } catch (const std::bad_alloc&) {
+            // Preserve results from the other catalogs under memory pressure.
+        }
     };
     auto videos = [&](const std::string& term, size_t limit) {
         if (stopped() || term.find_first_not_of(" \t\r\n") == std::string::npos) return;
         std::vector<switube::YtTrack> tracks;
-        client.searchYoutubeVideos(term, tracks, limit);
-        for (const auto& t : tracks) add(t);
+        try {
+            client.searchYoutubeVideos(term, tracks, limit);
+            for (const auto& t : tracks) add(t);
+        } catch (const std::bad_alloc&) {
+            // Preserve earlier results if this catalog exceeds the available heap.
+        }
     };
     if (query.starts_with("songs:")) music(query.substr(6), Filter::Songs, 32);
     else if (query.starts_with("videos:")) music(query.substr(7), Filter::Videos, 32);
