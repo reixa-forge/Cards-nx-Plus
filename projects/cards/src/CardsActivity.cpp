@@ -77,7 +77,9 @@ void applyLayout(bool m3, bool halo, int gameStyle = 0) {
     kCardFirstX = m3 ? 144.f : 136.f;
     kCardRadius = m3 ? 34.f : 26.f;
     kPanel = m3 ? (halo ? nxui::Rect{140.f, 530.f, 1000.f, 170.f} : nxui::Rect{131.f, 530.f, 1122.f, 170.f})
-               : gameStyle == 1 ? nxui::Rect{186.f, 522.f, 907.f, 190.f} : nxui::Rect{186.f, 503.f, 907.f, 207.f};
+               : gameStyle == 1 ? nxui::Rect{186.f, 522.f, 907.f, 190.f}   // (Mario Kart: under its kart row)
+               : gameStyle == 4 ? nxui::Rect{640.f, 494.f, 610.f, 210.f}   // (Zelda: on the right, the painting clear)
+                                : nxui::Rect{186.f, 503.f, 907.f, 207.f};
     kPanelRadius = m3 ? 46.f : 35.f;
 }
 // Material 3's row runs between the rail and the right edge (the cards at its ends narrow).
@@ -14696,6 +14698,19 @@ void CardsActivity::glassCircle(nxui::Renderer& r, float cx, float cy, float d, 
     icon(r, name, cx, cy, iconSize * s, kWhite.withAlpha(a));
 }
 
+// A game style's own type for the game's name: Titan One, Bungee, Anton, Barlow Semi Condensed (SIL OFL, fonts/).
+nxui::Font* CardsActivity::gameFont() {
+    const int gs = std::clamp(m_settings.gameStyle, 0, 4);
+    if (!gs) return nullptr;
+    if (!m_fGameTried[gs]) {
+        m_fGameTried[gs] = true;
+        static const char* const kFiles[] = {"", "TitanOne-Regular.ttf", "Bungee-Regular.ttf", "Anton-Regular.ttf", "BarlowSemiCondensed-SemiBold.ttf"};
+        static const int kSizes[] = {0, 32, 30, 40, 36};
+        m_fGameOk[gs] = m_fGame[gs].load(app().gpu(), app().renderer(), std::string(kAssets) + "fonts/" + kFiles[gs], kSizes[gs]);
+    }
+    return m_fGameOk[gs] ? &m_fGame[gs] : nullptr;
+}
+
 void CardsActivity::loadGameStyle() {
     const int gs = m_settings.gameStyle;
     if (gs == m_styleLoaded) return;
@@ -18974,7 +18989,41 @@ void CardsActivity::drawPanel(nxui::Renderer& r, float a) {
     // has slid into place, so the fit searches and the fresh rasters don't
     // land in the middle of the movement.
     const bool landed = a >= 0.999f;
-    if (landed) {
+    nxui::Font* gf = landed ? gameFont() : nullptr; // a game style's own type for the name
+    if (gf && m_settings.gameStyle == 3) { // Persona: the name in ransom letters, black on white and white on black
+        std::string up = g.name;
+        for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        float x = tx;
+        int n = 0;
+        const float cy = panel.y + 40.f;
+        for (size_t k = 0; k < up.size() && x < tx + maxW - 40.f; ++k) {
+            size_t len = 1; // (a whole character: a byte and the ones that carry on from it)
+            while (k + len < up.size() && (static_cast<unsigned char>(up[k + len]) & 0xC0) == 0x80) ++len;
+            const std::string ch = up.substr(k, len);
+            k += len - 1;
+            if (ch == " ") {
+                x += 14.f;
+                continue;
+            }
+            const bool dark = n % 2 == 1;
+            const float jit = static_cast<float>((n * 7) % 5) - 2.f, w = measured(*gf, ch).x * 0.8f + 12.f;
+            r.drawRect({x, cy - 23.f + jit, w, 46.f}, (dark ? nxui::Color(0.f, 0.f, 0.f, 1.f) : kWhite).withAlpha(da));
+            textMid(r, *gf, ch, x + 6.f, cy + jit, (dark ? kWhite : nxui::Color(0.f, 0.f, 0.f, 1.f)).withAlpha(da), 0.8f);
+            x += w + 3.f;
+            ++n;
+        }
+    } else if (gf) {
+        const float ts = fitScale(*gf, g.name, maxW);
+        const std::string name = fit(*gf, g.name, maxW, ts);
+        const nxui::Vec2 at{tx, panel.y + 16.f};
+        if (m_settings.gameStyle == 1) { // Mario Kart: white letters with a red edge
+            static const nxui::Vec2 kEdge[] = {{-2.f, 0.f}, {2.f, 0.f}, {0.f, -2.f}, {0.f, 2.f}, {-2.f, -2.f}, {2.f, 2.f}, {-2.f, 2.f}, {2.f, -2.f}};
+            for (const nxui::Vec2& o : kEdge) r.drawText(name, {at.x + o.x, at.y + o.y}, gf, nxui::Color(0.91f, 0.13f, 0.16f, 1.f).withAlpha(da), ts);
+        } else if (m_settings.gameStyle == 2) { // Splatoon: a purple shadow
+            r.drawText(name, {at.x + 3.f, at.y + 3.f}, gf, nxui::Color(0.42f, 0.17f, 1.f, 1.f).withAlpha(da), ts);
+        }
+        r.drawText(name, at, gf, kWhite.withAlpha(da), ts);
+    } else if (landed) {
         const float ts = fitScale(m_fTitle, g.name, maxW);
         textAt(r, fit(m_fTitle, g.name, maxW, ts), {tx, panel.y + 20.f + (1.f - ts) * 14.f}, &m_fTitle, kWhite.withAlpha(da), ts);
     }

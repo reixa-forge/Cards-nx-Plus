@@ -649,6 +649,9 @@ private:
     int m_styleLoaded = -1;
     void loadGameStyle();
     void drawGameStyleBack(nxui::Renderer& r);
+    nxui::Font m_fGame[5]; // each style's type for the game's name (loaded the first time it's drawn)
+    bool m_fGameTried[5] = {}, m_fGameOk[5] = {};
+    nxui::Font* gameFont();
     void loadWallpaper();
     void openWallpapers(bool lockScreen = false); // lockScreen: the lock screen's picture instead
     static Pixels pictureFrom(const std::vector<std::uint8_t>& data, int maxW);
