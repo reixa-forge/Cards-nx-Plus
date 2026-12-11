@@ -225,7 +225,7 @@ jobs:
           test -s dist/frontend/switch/CardsNX/bin/LICENSE.switube
           test ! -e dist/frontend/atmosphere/contents/4200000000484D58
           test -s dist/frontend/switch/.overlays/homenx-music.ovl
-          test -s dist/frontend/switch/.overlays/homenx-discord.ovl
+          test -s dist/frontend/switch/.overlays/homenx-chat.ovl
           test ! -e dist/frontend/atmosphere/contents/4200000000484D59/flags/boot2.flag
           test -s dist/frontend/atmosphere/contents/4200000000484D59/exefs.nsp
           test -s dist/frontend/switch/homenx-video/homenx-video.nro

@@ -11,7 +11,7 @@ APP_TITLE	:= HomeNX Discord
 APP_AUTHOR	:= HomeNX
 APP_VERSION	:= 1.0.0
 
-TARGET		:= homenx-discord
+TARGET		:= homenx-chat
 BUILD		:= build
 SOURCES		:= source
 INCLUDES	:= ../../achievements/include ../../common/include

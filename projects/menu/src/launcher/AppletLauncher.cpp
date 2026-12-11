@@ -359,7 +359,8 @@ void AppletLauncher::installBundledApps() {
         std::filesystem::remove_all("sdmc:/switch/HomeNX-Cards", ec); // CardsNX's first name
         std::filesystem::remove("sdmc:/switch/CardsNX/bin/homenx-cards.nro", ec);
         std::filesystem::remove_all("sdmc:/switch/HomeNX-Toggle", ec); // NXToggle's first name
-        // The Discord overlay is gone (nx-ovlloader crashed on it: User Break 0x1159).
+        // The first Discord overlay is gone (nx-ovlloader crashed on it: User Break 0x1159). Its
+        // successor is homenx-chat.ovl (projects/discord/overlay), not removed here.
         std::filesystem::remove("sdmc:/switch/.overlays/homenx-discord.ovl", ec);
         std::filesystem::remove("sdmc:/switch/CardsNX/bin/homenx-discord.ovl", ec);
     }

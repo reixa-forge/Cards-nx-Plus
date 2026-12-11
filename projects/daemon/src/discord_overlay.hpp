@@ -1,5 +1,5 @@
 #pragma once
-// The in-game Discord chat overlay (projects/discord/overlay, homenx-discord.ovl) asks the daemon,
+// The in-game Discord chat overlay (projects/discord/overlay, homenx-chat.ovl) asks the daemon,
 // which keeps running during games and has the HomeNX Discord sign-in (presence.hpp's thread does the
 // asking, with its network and curl). The two talk through two small text files on the SD card, so
 // the overlay needs no network, no TLS and no JSON of its own (its memory is a few MB):
