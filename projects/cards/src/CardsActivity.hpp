@@ -644,8 +644,8 @@ private:
     std::future<Pixels> m_wallJob;
     // Settings > Customisation > Game style: HOME dressed as a game (its background downloaded from
     // Themezer the first time, into config/CardsNX/gamestyles; Persona's stars drawn here).
-    std::unique_ptr<nxui::Texture> m_styleTex;
-    std::future<Pixels> m_styleJob;
+    std::unique_ptr<nxui::Texture> m_styleTex, m_logoTex; // (the logo: Splatoon's and Persona's, from SteamGridDB)
+    std::future<std::pair<Pixels, Pixels>> m_styleJob;     // (the background, the logo)
     int m_styleLoaded = -1;
     void loadGameStyle();
     void drawGameStyleBack(nxui::Renderer& r);

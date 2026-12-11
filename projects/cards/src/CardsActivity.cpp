@@ -79,6 +79,7 @@ void applyLayout(bool m3, bool halo, int gameStyle = 0) {
     kPanel = m3 ? (halo ? nxui::Rect{140.f, 530.f, 1000.f, 170.f} : nxui::Rect{131.f, 530.f, 1122.f, 170.f})
                : gameStyle == 1 ? nxui::Rect{186.f, 522.f, 907.f, 190.f}   // (Mario Kart: under its kart row)
                : gameStyle == 4 ? nxui::Rect{640.f, 494.f, 610.f, 210.f}   // (Zelda: on the right, the painting clear)
+               : gameStyle == 2 ? nxui::Rect{40.f, 486.f, 580.f, 210.f}    // (Splatoon: bottom left, the cards step up on the right)
                                 : nxui::Rect{186.f, 503.f, 907.f, 207.f};
     kPanelRadius = m3 ? 46.f : 35.f;
 }
@@ -13467,13 +13468,17 @@ void CardsActivity::onUpdate(float dt) {
         if (!m_wallTex && !m_settings.wallpaper.empty()) say("That picture couldn't be read.");
     }
     if (m_styleJob.valid() && m_styleJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        Pixels px = m_styleJob.get();
-        if (m_styleTex) app().gpu().waitIdle(); // the old one may still be drawing
+        auto [px, logo] = m_styleJob.get();
+        if (m_styleTex || m_logoTex) app().gpu().waitIdle(); // the old ones may still be drawing
         m_styleTex.reset();
-        if (!px.rgba.empty()) {
+        m_logoTex.reset();
+        auto upload = [this](const Pixels& p, std::unique_ptr<nxui::Texture>& to) {
+            if (p.rgba.empty()) return;
             auto tex = std::make_unique<nxui::Texture>();
-            if (tex->loadFromPixels(app().gpu(), app().renderer(), px.rgba.data(), px.w, px.h)) m_styleTex = std::move(tex);
-        }
+            if (tex->loadFromPixels(app().gpu(), app().renderer(), p.rgba.data(), p.w, p.h)) to = std::move(tex);
+        };
+        upload(px, m_styleTex);
+        upload(logo, m_logoTex);
         pictureArrived();
         if (!m_styleTex && m_settings.gameStyle && m_settings.gameStyle != 3)
             say("The style's picture couldn't be downloaded. Is the Switch online?");
@@ -14717,13 +14722,26 @@ void CardsActivity::loadGameStyle() {
     m_styleLoaded = gs;
     if (m_styleTex) app().gpu().waitIdle(); // it may still be drawing
     m_styleTex.reset();
-    if (gs != 1 && gs != 2 && gs != 4) return; // (off, or Persona: its stars are drawn)
+    m_logoTex.reset();
+    if (!gs) return;
     if (m_styleJob.valid()) m_styleJob.wait();
     m_styleJob = std::async(std::launch::async, [gs]() {
         offScreenCore();
         const std::string dir = "sdmc:/config/CardsNX/gamestyles/";
-        const std::string file = dir + (gs == 1 ? "mariokart.jpg" : gs == 2 ? "splatoon.jpg" : "zelda.bmp");
         std::error_code ec;
+        Pixels logo; // Splatoon's and Persona's logos (SteamGridDB's small ones), the first time
+        if (gs == 2 || gs == 3) {
+            const std::string file = dir + (gs == 2 ? "splatoon-logo.png" : "persona-logo.png");
+            if (!std::filesystem::exists(file, ec)) {
+                std::filesystem::create_directories(dir, ec);
+                download(std::string("https://cdn2.steamgriddb.com/logo_thumb/")
+                             + (gs == 2 ? "33d3d089ec35491f225946e1ab103991" : "ba038e2a20ded4a1d146841e6ed42f22") + ".png",
+                         file);
+            }
+            logo = readPicture(file, 600);
+        }
+        if (gs == 3) return std::make_pair(Pixels{}, std::move(logo)); // (Persona's stars are drawn)
+        const std::string file = dir + (gs == 1 ? "mariokart.jpg" : gs == 2 ? "splatoon.jpg" : "zelda.bmp");
         if (!std::filesystem::exists(file, ec)) { // the first time: from Themezer (a theme's background, a boot splash)
             std::filesystem::create_directories(dir, ec);
             if (gs == 4) {
@@ -14748,7 +14766,7 @@ void CardsActivity::loadGameStyle() {
             px.w = h;
             px.h = w;
         }
-        return px;
+        return std::make_pair(std::move(px), std::move(logo));
     });
 }
 
@@ -14805,6 +14823,30 @@ void CardsActivity::drawGameStyleBack(nxui::Renderer& r) {
 void CardsActivity::drawBackground(nxui::Renderer& r) {
     if (m_settings.gameStyle) {
         drawGameStyleBack(r);
+        const int gs = m_settings.gameStyle;
+        if ((gs == 2 || gs == 3) && m_logoTex && m_logoTex->valid()) { // Splatoon's left of its steps; Persona's bottom right
+            const nxui::Rect box = gs == 2 ? nxui::Rect{60.f, 118.f, 520.f, 300.f} : nxui::Rect{1100.f, 506.f, 166.f, 196.f};
+            const float tw = static_cast<float>(m_logoTex->width()), th = static_cast<float>(m_logoTex->height());
+            const float s = std::min(box.width / tw, box.height / th), w = tw * s, h = th * s;
+            r.drawTexture(m_logoTex.get(), {box.x + (box.width - w) * 0.5f, box.y + (box.height - h) * 0.5f, w, h});
+        }
+        if (gs == 4) { // Zelda's crest bottom left (the panel is on the right): a triforce and the name
+            const nxui::Color gold(0.85f, 0.71f, 0.33f, 1.f), shade(0.f, 0.f, 0.f, 0.45f);
+            const float x = 56.f, y = 566.f, s = 104.f, hh = s * 0.866f; // (its side, its height)
+            for (int pass = 0; pass < 2; ++pass) {
+                const float o = pass ? 0.f : 3.f;
+                const nxui::Color c = pass ? gold : shade;
+                const float cx = x + s * 0.5f + o, top = y + o, mid = top + hh * 0.5f, bot = top + hh;
+                r.drawTriangle({cx, top}, {cx - s * 0.25f, mid}, {cx + s * 0.25f, mid}, c);
+                r.drawTriangle({cx - s * 0.25f, mid}, {cx - s * 0.5f, bot}, {cx, bot}, c);
+                r.drawTriangle({cx + s * 0.25f, mid}, {cx, bot}, {cx + s * 0.5f, bot}, c);
+            }
+            nxui::Font* f = gameFont();
+            if (!f) f = &m_fTitle;
+            const nxui::Color cream(0.96f, 0.92f, 0.8f, 1.f);
+            r.drawText("THE LEGEND OF", {x + s + 22.f, y + 8.f}, f, cream.withAlpha(0.85f), 0.62f);
+            r.drawText("ZELDA", {x + s + 20.f, y + 34.f}, f, cream, 1.45f);
+        }
         return;
     }
     if (paperOn()) { // (no art behind Paper)
@@ -15043,6 +15085,10 @@ void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
 }
 
 float CardsActivity::haloFade(int index) const {
+    if (m_settings.gameStyle == 2) { // Splatoon's steps: the one before fades as it goes, the far ones as they arrive
+        const float rel = static_cast<float>(index) - m_scroll;
+        return rel < 0.f ? clamp01(1.f + rel) : clamp01(4.f - rel);
+    }
     if (!halo()) return 1.f;
     const float d = std::abs(static_cast<float>(index) - m_scroll);
     return d <= 1.f ? 1.f - 0.4f * d : d <= 2.f ? 0.6f - 0.28f * (d - 1.f) : std::max(0.f, 0.32f * (3.f - d));
@@ -15173,8 +15219,11 @@ bool CardsActivity::cardRectAt(int index, nxui::Rect& card, float& chosen) {
     } else {
         const float x0 = kCardFirstX + rel * kCardPitch + slide;
         float cx = x0 + kCardW * 0.5f; // the card's middle
+        const bool stairs = m_settings.gameStyle == 2; // (Splatoon: the cards step up to the right)
         if (halo()) {
             if (std::abs(rel) > 2.95f) return false;
+        } else if (stairs) {
+            if (rel <= -1.f || rel >= 4.f) return false;
         } else if (x0 > 1290.f || x0 + kCardPitch < -10.f) {
             return false;
         }
@@ -15196,6 +15245,23 @@ bool CardsActivity::cardRectAt(int index, nxui::Rect& card, float& chosen) {
             w = kCardW * size;
             h = kCardH * size;
         }
+        float midY = kCardMidY;
+        if (stairs) {
+            // Splatoon: the chosen card at the foot, the next ones higher and smaller, stepping up to the
+            // right like the theme's tiles; the one before slips down to the left and fades (haloFade).
+            // Between whole places (scrolling) place and size blend, as Halo's do.
+            static const float kX[] = {490.f, 750.f, 958.f, 1132.f, 1278.f, 1410.f};
+            static const float kY[] = {470.f, 420.f, 345.f, 284.f, 236.f, 200.f};
+            static const float kSize[] = {1.f, 1.f, 0.82f, 0.68f, 0.57f, 0.5f};
+            const float d = std::clamp(rel + 1.f, 0.f, 4.999f);
+            const int at = static_cast<int>(d);
+            const float f = d - static_cast<float>(at);
+            const float size = (kSize[at] + (kSize[at + 1] - kSize[at]) * f) * 0.92f * (1.f + 0.03f * (grow - chosen));
+            cx = kX[at] + (kX[at + 1] - kX[at]) * f + slide;
+            midY = kY[at] + (kY[at + 1] - kY[at]) * f;
+            w = kCardW * size;
+            h = kCardH * size;
+        }
         // Opening: the cards rise in one after another.
         const float k = std::max(0.f, rel + 1.f);
         const float rise = 1.f - easeOut((m_intro - 0.1f - 0.07f * k) / 0.5f);
@@ -15205,7 +15271,7 @@ bool CardsActivity::cardRectAt(int index, nxui::Rect& card, float& chosen) {
             h *= 1.05f;
             lift += 22.f + 3.f * std::sin(m_decoTime * 6.f);
         }
-        card = {cx - w * 0.5f, kCardMidY - h * 0.5f - lift + 60.f * rise, w, h};
+        card = {cx - w * 0.5f, midY - h * 0.5f - lift + 60.f * rise, w, h};
     }
     if (m3() && !halo()) { // (Material 3: the row runs between the rail and the right edge)
         if (card.x < kM3Left) {
