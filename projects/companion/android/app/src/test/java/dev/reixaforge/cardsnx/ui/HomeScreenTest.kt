@@ -11,8 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextClearance
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasText
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.SwitchLink
@@ -154,8 +153,9 @@ class HomeScreenTest {
         compose.onNodeWithTag(HomeTags.LIST).performScrollToNode(hasText("Zelda"))
         compose.onNodeWithText("Zelda").performClick()
         compose.onNodeWithTag("gameRename").performClick()
-        compose.onNodeWithTag(ArrangeTags.NAME).performTextClearance()
-        compose.onNodeWithTag(ArrangeTags.NAME).performTextInput("Breath of the Wild")
+        // (Replaced, not typed: typing focuses the field, and its blinking cursor in the dialog's
+        // window never lets the test go idle.)
+        compose.onNodeWithTag(ArrangeTags.NAME).performTextReplacement("Breath of the Wild")
         compose.onNodeWithTag(ArrangeTags.RENAME).performClick()
         compose.waitForIdle()
         assertEquals(listOf("0100F2C0115B6000" to "Breath of the Wild"), renamed)
