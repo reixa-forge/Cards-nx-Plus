@@ -736,6 +736,21 @@ private:
     void updateMusic();
     bool musicTouch();
     void drawMusic(nxui::Renderer& r);
+    // The Now Playing card (Settings > Sound): one for HOME's songs, YouTube Music and Spotify,
+    // at the bottom left, in the style's own look.
+    struct NowPlaying {
+        bool playing = false;
+        std::string title, artist;
+        float at = 0.f, length = 0.f;
+        const nxui::Texture* cover = nullptr;
+    };
+    NowPlaying nowPlaying();
+    std::string m_npKey;
+    float m_npChangedAt = -100.f;
+    int m_npSecond = -1;
+    float nowPlayingAlpha() const; // 0 hidden
+    void updateNowPlaying();
+    void drawNowPlaying(nxui::Renderer& r);
     void musicControl(int col); // shuffle, previous, play / pause, next, repeat
     // The music player's sources (Settings > Sound > Music player), one at a time:
     // HOME's own songs, Spotify through Switify (homenx), or YouTube Music

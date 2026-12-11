@@ -1322,6 +1322,7 @@ bool CardsActivity::wantsFullRate() const {
     if (m_introOpen && m_introIn < 1.f) return true;
     if (m_time - m_pictureInAt < 0.4f) return true; // cards fade in 0.35 s, thumbnails 0.2 s
     if (!m_notice.title.empty()) return true;       // it slides in, counts down and fades
+    if (m_settings.nowPlaying == 1 && m_time - m_npChangedAt < 6.f) return true; // the Now Playing card comes and goes
     if (m_messageFor > 0.f) return true;
     if (m_musicOpen && (switubeOn() || spotifyOn() ? m_sp.playing : m_settings.music && !m_audio.paused()))
         return true; // the spectrum and the spinning record follow the music
@@ -9468,6 +9469,116 @@ void CardsActivity::showSwitubePage(const Switube::Page& page) {
 #endif
 }
 
+// ---------------------------------------------------------------- the Now Playing card
+
+CardsActivity::NowPlaying CardsActivity::nowPlaying() {
+    NowPlaying np;
+    const bool yt = switubeOn(), spot = spotifyOn();
+    if (yt || spot) {
+        np.playing = m_sp.playing && !m_sp.track.empty();
+        np.title = m_sp.track;
+        np.artist = m_sp.artist;
+        np.length = m_sp.durationMs / 1000.f;
+        np.at = yt ? switubePos() : spotifyPos();
+#ifdef SWITCHU_MENU
+        if (yt && m_sp.active)
+            if (const auto cover = m_switubeCovers.find(m_sp.cover); cover != m_switubeCovers.end()) np.cover = cover->second.get();
+#endif
+        if (spot && m_spCover.valid() && !m_sp.coverUrl.empty()) np.cover = &m_spCover;
+    } else if (m_settings.music) {
+        np.title = m_audio.trackName();
+        np.playing = !np.title.empty() && !m_audio.paused();
+        np.length = m_audio.duration();
+        np.at = m_audio.position();
+    }
+    return np;
+}
+
+void CardsActivity::updateNowPlaying() {
+    if (m_settings.nowPlaying == 0) return;
+    const NowPlaying np = nowPlaying();
+    const std::string key = np.playing ? np.title + '\n' + np.artist : std::string();
+    if (key != m_npKey) {
+        if (!key.empty() && m_time > 4.f) m_npChangedAt = m_time; // (not the song HOME starts with)
+        m_npKey = key;
+        app().requestRedraw();
+    }
+    if (m_settings.nowPlaying == 2 && np.playing) { // its bar: a frame a second is enough
+        const int second = static_cast<int>(np.at);
+        if (second != m_npSecond) {
+            m_npSecond = second;
+            app().requestRedraw();
+        }
+    }
+}
+
+float CardsActivity::nowPlayingAlpha() const {
+    if (m_settings.nowPlaying == 0 || m_npKey.empty() || m_leaving || m_locked || m_intro < 1.f) return 0.f;
+    // Not over a screen or a menu: only HOME itself.
+    if (!m_menu.empty() || m_sheetOpen || m_musicOpen || m_quickOpen || m_optOpen || m_pickOpen || m_powerOpen || m_dotsOpen
+        || m_layoutPickOpen || m_fitOpen || m_chanOpen || m_task != Task::None || m_moving || focusRoot() != nullptr)
+        return 0.f;
+    if (m_settings.nowPlaying == 2) return 1.f;
+    const float t = m_time - m_npChangedAt;
+    if (t < 0.f || t >= 6.f) return 0.f;
+    return std::min(1.f, t / 0.25f) * std::min(1.f, (6.f - t) / 0.4f);
+}
+
+void CardsActivity::drawNowPlaying(nxui::Renderer& r) {
+    const float a = nowPlayingAlpha();
+    if (a <= 0.f) return;
+    const NowPlaying np = nowPlaying();
+    if (!np.playing) return;
+    // The style's look: Signal square and graphite, Paper paper and ink, Material 3 its tonal
+    // surface, the rest glass.
+    const bool sig = themeLook() && m_settings.style == kStyleSignal, pap = themeLook() && m_settings.style == kStylePaper;
+    const bool md = m3Look();
+    const float slide = m_settings.motion && m_settings.nowPlaying == 1 ? (1.f - easeOut(a)) * -40.f : 0.f;
+    const nxui::Rect card{24.f + slide, 720.f - 24.f - 76.f, 380.f, 76.f};
+    const float radius = sig ? 2.f : pap ? 6.f : md ? 22.f : 20.f;
+    nxui::Color ink = kWhite, quiet = kMuted, bar = accent(1.f), track(1.f, 1.f, 1.f, 0.18f);
+    if (themeLook()) {
+        const ThemeInk& k = lookInk();
+        r.drawRoundedRect(card, k.surface.withAlpha(0.96f * a), radius);
+        r.drawRoundedRectOutline(card, k.line.withAlpha(a), radius, sig ? 1.f : 1.5f);
+        ink = k.ink;
+        quiet = k.muted;
+        bar = k.accent;
+        track = k.line;
+    } else if (md) {
+        r.drawRoundedRect(card, m_m3.surfaceHigh.withAlpha(0.97f * a), radius);
+        ink = m_m3.onSurface;
+        quiet = m_m3.onSurfaceVar;
+        bar = m_m3.primary;
+        track = m_m3.secondaryC;
+    } else {
+        frost(r, card, radius, glassTint(a));
+        r.drawRoundedRectOutline(card, kGlassEdge.withAlpha(kGlassEdge.a * a), radius, 1.5f);
+    }
+    // The cover (else a note on the highlight colour), then the song, the artist and the bar.
+    const nxui::Rect art{card.x + 10.f, card.y + 10.f, 56.f, 56.f};
+    const float artR = sig ? 1.f : pap ? 3.f : 12.f;
+    if (np.cover && np.cover->valid()) r.drawTextureRounded(np.cover, art, artR, kWhite.withAlpha(a));
+    else {
+        r.drawRoundedRect(art, bar.withAlpha(0.22f * a), artR);
+        icon(r, "music", art.x + art.width * 0.5f, art.y + art.height * 0.5f, 26.f, bar.withAlpha(a));
+    }
+    const float tx = art.x + art.width + 14.f, tw = card.x + card.width - 18.f - tx;
+    nxui::Font& head = sig ? m_fSigTab : pap ? m_fPapHead : m_fLabel;
+    nxui::Font& small = sig ? m_fSigMono : pap ? m_fPapItalic : m_fBody;
+    const bool themeFonts = sig || pap; // (loaded with the theme; else the usual)
+    nxui::Font& h = themeFonts && head.valid() ? head : m_fLabel;
+    nxui::Font& sm = themeFonts && small.valid() ? small : m_fBody;
+    textMid(r, h, fit(h, np.title, tw), tx, card.y + 24.f, ink.withAlpha(a));
+    if (!np.artist.empty()) textMid(r, sm, fit(sm, np.artist, tw), tx, card.y + 48.f, quiet.withAlpha(a), 0.9f);
+    if (np.length > 0.f) {
+        const float done = clamp01(np.at / np.length);
+        const nxui::Rect line{tx, card.y + card.height - 12.f, tw, 3.f};
+        r.drawRoundedRect(line, track.withAlpha(track.a * a), 1.5f);
+        r.drawRoundedRect({line.x, line.y, line.width * done, line.height}, bar.withAlpha(a), 1.5f);
+    }
+}
+
 void CardsActivity::drawMusic(nxui::Renderer& r) {
     if (!m_musicOpen) return;
     const float a = easeOut(m_musicIn);
@@ -10472,6 +10583,14 @@ void CardsActivity::buildSettings() {
     m_sheet.push_back(std::move(lockTab));
 
     Section sound{"Sound", "music", {}};
+    sound.rows.push_back(choice("Now Playing card", [this]() {
+            static const char* const kModes[] = {"Off", "When the song changes", "Always"};
+            return std::string(kModes[std::clamp(m_settings.nowPlaying, 0, 2)]);
+        }, [this, save](int d) {
+            m_settings.nowPlaying = (m_settings.nowPlaying + d + 3) % 3;
+            m_npChangedAt = m_time; // (shown now, to see it)
+            save();
+        }, "The song at the bottom left of HOME (HOME music, YouTube Music, Spotify), in your style's look"));
 #ifdef SWITCHU_MENU
     // The music player's source: HOME's songs, Spotify (Switify, homenx) or YouTube Music (Switube, CardsNX).
     sound.rows.push_back(choice("Music player", [this]() {
@@ -14110,6 +14229,7 @@ void CardsActivity::onUpdate(float dt) {
     }
     updateDiscordPlaying();
     perfMark("discord");
+    updateNowPlaying();
     // News is ready.
     if (m_newsJob.valid() && m_newsJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         m_newsJob.get();
@@ -14754,6 +14874,7 @@ void CardsActivity::draw(nxui::Renderer& r) {
     drawLock(r);
     m_keepGlass = false;
     paperInk(true);
+    drawNowPlaying(r);
     drawNotificationCard(r);
     drawTrophyToast(r);
     paperInk(false);

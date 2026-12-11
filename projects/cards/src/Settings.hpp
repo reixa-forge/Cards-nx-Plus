@@ -154,6 +154,7 @@ struct Settings {
     int nightFrom = 20, dayFrom = 7;
     int otherStyle = 0;
     std::string otherWallpaper;
+    int nowPlaying = 1; // Settings > Sound > Now Playing card: 0 off, 1 when the song changes, 2 always (while music plays)
     std::string themePack; // Settings > Customisation > Theme pack: its id ("" none)
     bool layoutPicker = true; // Y on HOME: the layouts side by side to pick from (off: Y goes to the next one)
     std::map<std::string, int> pageLayouts;
@@ -396,6 +397,7 @@ struct Settings {
             layoutPerPage = j.value("layoutPerPage", layoutPerPage);
             layoutPicker = j.value("layoutPicker", layoutPicker);
             themePack = j.value("themePack", themePack);
+            nowPlaying = std::clamp(j.value("nowPlaying", nowPlaying), 0, 2);
             dayNight = j.value("dayNight", dayNight);
             night = j.value("night", night);
             nightFrom = std::clamp(j.value("nightFrom", nightFrom), 0, 23);
@@ -495,6 +497,7 @@ struct Settings {
         j["layoutPerPage"] = layoutPerPage;
         j["layoutPicker"] = layoutPicker;
         j["themePack"] = themePack;
+        j["nowPlaying"] = nowPlaying;
         j["dayNight"] = dayNight;
         j["night"] = night;
         j["nightFrom"] = nightFrom;
