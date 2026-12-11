@@ -7,6 +7,8 @@
 
 #include "Settings.hpp"
 
+#include <utility>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -66,6 +68,23 @@ inline void apply(Settings& s, Layout l) {
         s.rowStyle = rowStyleOf(l);
         return;
     }
+}
+
+// Day and night (Settings.dayNight): night from nightFrom up to dayFrom, across midnight or not;
+// the same hour for both: never night.
+inline bool isNight(int hour, int nightFrom, int dayFrom) {
+    if (nightFrom == dayFrom) return false;
+    return nightFrom > dayFrom ? (hour >= nightFrom || hour < dayFrom) : (hour >= nightFrom && hour < dayFrom);
+}
+
+// The time of day changes: the shown style and background change places with the other time's.
+// True if anything changed.
+inline bool turnDayNight(Settings& s, bool night) {
+    if (!s.dayNight || s.night == night) return false;
+    std::swap(s.style, s.otherStyle);
+    std::swap(s.wallpaper, s.otherWallpaper);
+    s.night = night;
+    return true;
 }
 
 // Y: Cards, Wheel, Grid, Channels, Cross, Shelf, List, Spaces, and round again.

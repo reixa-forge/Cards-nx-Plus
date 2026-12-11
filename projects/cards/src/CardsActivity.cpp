@@ -1634,6 +1634,7 @@ void CardsActivity::worker(int index) {
                 const std::uint64_t toNextMinute = (60u - std::min<std::uint32_t>(t.second, 59u)) * 1000u + 50u;
                 statusAt = now + std::min<std::uint64_t>(5000, toNextMinute);
                 char buf[16];
+                s.hour = t.hour;
                 if (m_clock24) std::snprintf(buf, sizeof(buf), "%02d:%02d", t.hour, t.minute);
                 else std::snprintf(buf, sizeof(buf), "%d:%02d %s", (t.hour + 11) % 12 + 1, t.minute, t.hour < 12 ? "AM" : "PM");
                 s.clock = buf;
@@ -2348,6 +2349,7 @@ void CardsActivity::takeArt() {
     bool resortLater = false; // (new counts or genres for the sort chosen: after the lock)
     bool alertsLater = false;  // (live counts: any of his games just came online? notifyCard locks m_mu)
     bool genresLater = false;  // (new genres: the genre pages again)
+    int dayNightHour = -1;     // (the time: Day and night)
     bool wantCovers = false;   // (a spine GameTDB hasn't: its cover is wanted for the strip)
     {
         std::lock_guard<std::mutex> lk(m_mu);
@@ -2398,6 +2400,7 @@ void CardsActivity::takeArt() {
             if (!m_statusIn.free.empty()) m_free = m_statusIn.free;
             m_online = m_statusIn.online;
             if (m_statusIn.temperature >= 0) m_temp = m_statusIn.temperature;
+            if (m_statusIn.hour >= 0) dayNightHour = m_statusIn.hour;
         }
     }
     // Only a worker waiting for room in m_done needs waking here. Notifying on
@@ -2409,6 +2412,7 @@ void CardsActivity::takeArt() {
     if (resortLater && !m_moving && (m_settings.sort == 4 || m_settings.sort == 5)) sortGames(m_settings.sort);
     if (alertsLater) checkNextendoAlerts();
     if (genresLater && !m_moving) syncGenrePages();
+    if (dayNightHour >= 0) checkDayNight(dayNightHour);
     const Game* cur = current();
     const std::uint64_t selected = cur ? cur->id : 0;
     const std::uint64_t until = armGetSystemTick() + armNsToTicks(4'000'000ULL);
@@ -9924,13 +9928,64 @@ void CardsActivity::buildSettings() {
         }, "HOME dressed as a game you love (its pictures download the first time)"));
     // The style: its colours, surfaces, menus and Settings in every layout; its own home screen
     // (Material 3's rail, Signal's and Paper's bars) with the Cards layout.
-    look.rows.push_back(choice("Home style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
+    if (!m_settings.dayNight) look.rows.push_back(choice("Home style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
         [this, save](int d) {
             m_settings.style = (m_settings.style + d + kStyles) % kStyles;
             applyLayout(m3(), halo(), m_settings.gameStyle);
             applyTheme();
             save();
+            m_sheetDirty = true; // (Highlight colour and Glass show only with some styles)
         }, "Colours and menus in every layout; with Cards, the style's whole home screen"));
+    // Day and night: a style (and background) for each, changing at the hours chosen.
+    look.rows.push_back(toggle("Day and night", [this]() { return m_settings.dayNight; },
+        [this, save]() {
+            Settings& st = m_settings;
+            st.dayNight = !st.dayNight;
+            if (st.dayNight) { // both times as it is now, till one is changed
+                st.otherStyle = st.style;
+                st.otherWallpaper = st.wallpaper;
+                st.night = m_hour >= 0 && layout::isNight(m_hour, st.nightFrom, st.dayFrom);
+                say("Day and night is on: choose a Night style, and a background while it's night.");
+            }
+            save();
+            m_sheetDirty = true;
+        }, "Another style and background at night"));
+    if (m_settings.dayNight) {
+        // The style for the day or the night: the one showing, or the one waiting.
+        auto styleRow = [this, save](const char* label, bool forNight) {
+            return choice(label, [this, forNight]() {
+                    const int v = forNight == m_settings.night ? m_settings.style : m_settings.otherStyle;
+                    return std::string(kStyleNames[std::clamp(v, 0, kStyles - 1)]);
+                }, [this, save, forNight](int d) {
+                    const bool live = forNight == m_settings.night;
+                    int& v = live ? m_settings.style : m_settings.otherStyle;
+                    v = (v + d + kStyles) % kStyles;
+                    if (live) {
+                        applyLayout(m3(), halo(), m_settings.gameStyle);
+                        applyTheme();
+                        m_sheetDirty = true;
+                    }
+                    save();
+                }, forNight ? "The style at night (a background chosen at night is the night's)" : "The style in the day");
+        };
+        look.rows.push_back(styleRow("Day style", false));
+        look.rows.push_back(styleRow("Night style", true));
+        auto hourRow = [this, save](const char* label, int Settings::*field) {
+            return choice(label, [this, field]() {
+                    char buf[16];
+                    const int h = m_settings.*field;
+                    if (m_clock24) std::snprintf(buf, sizeof(buf), "%02d:00", h);
+                    else std::snprintf(buf, sizeof(buf), "%d %s", (h + 11) % 12 + 1, h < 12 ? "AM" : "PM");
+                    return std::string(buf);
+                }, [this, save, field](int d) {
+                    m_settings.*field = (m_settings.*field + d + 24) % 24;
+                    save();
+                    if (m_hour >= 0) checkDayNight(m_hour); // (now, if the time has come)
+                }, "");
+        };
+        look.rows.push_back(hourRow("Night from", &Settings::nightFrom));
+        look.rows.push_back(hourRow("Day from", &Settings::dayFrom));
+    }
     if (!m3Look() && !themeLook()) look.rows.push_back(choice("Highlight colour", // (Material 3 and Soft: the game's colour)
         [this]() { return std::string(kAccents[std::clamp(m_settings.accent, 0, kAccentCount - 1)].name); },
         [this, save](int d) {
@@ -12482,6 +12537,19 @@ bool CardsActivity::updateSheet(float dt) {
     auto& in = app().input();
     using B = nxui::Button;
     if (m_sheet.empty()) return false;
+    if (m_sheetDirty) { // the same row stays chosen, wherever it is now
+        m_sheetDirty = false;
+        const size_t sec = static_cast<size_t>(std::clamp(m_sheetSec, 0, static_cast<int>(m_sheet.size()) - 1));
+        const std::string label = m_sheetRow >= 0 && m_sheetRow < static_cast<int>(m_sheet[sec].rows.size())
+            ? m_sheet[sec].rows[(size_t)m_sheetRow].label : std::string();
+        buildSettings();
+        if (m_sheet.empty()) return false;
+        m_sheetSec = std::clamp(m_sheetSec, 0, static_cast<int>(m_sheet.size()) - 1);
+        const auto& now = m_sheet[(size_t)m_sheetSec].rows;
+        m_sheetRow = std::clamp(m_sheetRow, 0, std::max(0, static_cast<int>(now.size()) - 1));
+        for (size_t i = 0; i < now.size(); ++i)
+            if (!label.empty() && now[i].label == label) m_sheetRow = static_cast<int>(i);
+    }
     const int sections = static_cast<int>(m_sheet.size());
     auto rows = [this]() -> std::vector<MenuItem>& { return m_sheet[(size_t)m_sheetSec].rows; };
     while (m_sheetRow + 1 < static_cast<int>(rows().size()) && rows()[(size_t)m_sheetRow].kind == MenuItem::Header)
@@ -21036,6 +21104,20 @@ void CardsActivity::drawFit(nxui::Renderer& r) {
     const std::string how = tr("The stick or the D-pad moves it");
     textMid(r, m_fBody, how, 640.f - measured(m_fBody, how).x * 0.5f, at.y + at.height + 64.f, kMuted.withAlpha(0.8f * a));
     drawHints(r, 1216.f, 670.f, {{"L R", "Size"}, {"Y", "Reset"}, {"A", "Keep"}, {"B", "Cancel"}}, a);
+}
+
+// ---------------------------------------------------------------- Day and night
+
+// Each new time read (a minute or so): at night's hour the night's style and background,
+// at day's the day's.
+void CardsActivity::checkDayNight(int hour) {
+    m_hour = hour;
+    if (!layout::turnDayNight(m_settings, layout::isNight(hour, m_settings.nightFrom, m_settings.dayFrom))) return;
+    applyLayout(m3(), halo(), m_settings.gameStyle);
+    applyTheme();
+    loadWallpaper();
+    m_settings.save();
+    app().requestRedraw();
 }
 
 // ---------------------------------------------------------------- Y: the layout picker

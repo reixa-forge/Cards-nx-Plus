@@ -1339,7 +1339,10 @@ private:
         bool online = false, charging = false;
         std::string date; // "Friday 31 October" (the lock screen)
         int temperature = -1; // the chip's, C (every 5 s)
+        int hour = -1;        // the local hour (Day and night)
     };
+    int m_hour = -1;
+    void checkDayNight(int hour);
     Status m_statusIn;
     int m_temp = -1;
     bool m_hotSaid = false; // "the Switch is hot" was said (again once it cooled)
@@ -1518,6 +1521,7 @@ private:
     std::vector<Section> m_sheet;
     bool m_sheetOpen = false, m_sheetOnRows = false;
     int m_sheetSec = 0, m_sheetRow = 0;
+    bool m_sheetDirty = false; // a row shows or hides others: Settings built again next frame (not inside the row's own call)
     float m_sheetIn = 0.f, m_sheetRowsIn = 1.f, m_sheetScroll = 0.f;
     float m_secScroll = 0.f; // Settings' sections: scrolled when they don't all fit (the chosen one kept in view)
 

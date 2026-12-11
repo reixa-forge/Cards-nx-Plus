@@ -147,6 +147,13 @@ struct Settings {
     // (HomeLayout.hpp Layout as int). Keys: "0".."3" the built-in pages, "c:<name>" a custom
     // page, "*" the one for pages never given one.
     bool layoutPerPage = false;
+    // Settings > Customisation > Day and night: at nightFrom / dayFrom (hours) the style and the
+    // background change to the other time's. `style` / `wallpaper` are always what shows now;
+    // the other time's wait in otherStyle / otherWallpaper (night: which of the two is now).
+    bool dayNight = false, night = false;
+    int nightFrom = 20, dayFrom = 7;
+    int otherStyle = 0;
+    std::string otherWallpaper;
     bool layoutPicker = true; // Y on HOME: the layouts side by side to pick from (off: Y goes to the next one)
     std::map<std::string, int> pageLayouts;
     int accentR = 100, accentG = 45, accentB = 45; // Highlight colour > Custom (each 0-100%)
@@ -387,6 +394,12 @@ struct Settings {
             genrePages = j.value("genrePages", genrePages);
             layoutPerPage = j.value("layoutPerPage", layoutPerPage);
             layoutPicker = j.value("layoutPicker", layoutPicker);
+            dayNight = j.value("dayNight", dayNight);
+            night = j.value("night", night);
+            nightFrom = std::clamp(j.value("nightFrom", nightFrom), 0, 23);
+            dayFrom = std::clamp(j.value("dayFrom", dayFrom), 0, 23);
+            otherStyle = std::clamp(j.value("otherStyle", otherStyle), 0, 5);
+            otherWallpaper = j.value("otherWallpaper", otherWallpaper);
             pageLayouts.clear();
             if (j.contains("pageLayouts") && j["pageLayouts"].is_object())
                 for (const auto& [key, v] : j["pageLayouts"].items())
@@ -479,6 +492,12 @@ struct Settings {
         j["genrePages"] = genrePages;
         j["layoutPerPage"] = layoutPerPage;
         j["layoutPicker"] = layoutPicker;
+        j["dayNight"] = dayNight;
+        j["night"] = night;
+        j["nightFrom"] = nightFrom;
+        j["dayFrom"] = dayFrom;
+        j["otherStyle"] = otherStyle;
+        j["otherWallpaper"] = otherWallpaper;
         j["pageLayouts"] = pageLayouts;
         j["notes"] = notes;
         j["crossSize"] = crossSize;

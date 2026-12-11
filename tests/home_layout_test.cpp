@@ -231,5 +231,22 @@ int main()
         assert(near(spacesStripFirst(0.f, 20, fits), 0.f) && near(spacesStripFirst(19.f, 20, fits), 20.f - fits));
         assert(near(spacesStripFirst(2.f, 2, fits), 0.f));
     }
+    // Day and night: across midnight, within a day, and off when both hours are the same.
+    assert(isNight(20, 20, 7) && isNight(23, 20, 7) && isNight(0, 20, 7) && isNight(6, 20, 7));
+    assert(!isNight(7, 20, 7) && !isNight(12, 20, 7) && !isNight(19, 20, 7));
+    assert(isNight(2, 1, 9) && !isNight(0, 1, 9) && !isNight(9, 1, 9));
+    assert(!isNight(3, 5, 5));
+    {
+        Settings s;
+        s.style = 1;
+        s.otherStyle = 5;
+        s.wallpaper = "day.jpg";
+        s.otherWallpaper = "night.jpg";
+        assert(!turnDayNight(s, true)); // (off: nothing changes)
+        s.dayNight = true;
+        assert(turnDayNight(s, true) && s.style == 5 && s.wallpaper == "night.jpg" && s.otherStyle == 1 && s.night);
+        assert(!turnDayNight(s, true)); // (still night)
+        assert(turnDayNight(s, false) && s.style == 1 && s.wallpaper == "day.jpg" && !s.night);
+    }
     return 0;
 }
