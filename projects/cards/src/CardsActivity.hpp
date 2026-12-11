@@ -541,6 +541,12 @@ private:
     int firstShownPage() const;
     void sortGames(int sort, bool keepChoice = true, bool requeue = true);
     int onlineOf(const Game& game) const; // Nextendo's players in it now (0: none or not known)
+    // Discord friends whose "Playing" is a game here (by its name), counted every 2 s at most.
+    std::map<std::string, std::vector<std::string>> m_discordPlaying; // (playKey of the game -> friends)
+    std::uint64_t m_discordPlayingVersion = ~std::uint64_t{0};
+    float m_discordPlayingAt = -10.f;
+    void updateDiscordPlaying();
+    std::string discordPlaying(const Game& g) const; // "Alex is playing" / "" 
     bool isFavourite(std::uint64_t id);    // starred with + (first on the Games page)
     void toggleFavourite(const Game& game);
     void searchGames();                    // a name typed: the games with it, to jump to

@@ -159,6 +159,22 @@ void Store::RememberUser(const User& u) {
     slot = u;
 }
 
+namespace {
+// A presence's "Playing ..." (activity type 0), else "".
+std::string PlayingOf(yyjson_val* p) {
+    for (yyjson_val* a : J::Arr(p, "activities"))
+        if (J::I(a, "type", -1) == 0) return J::S(a, "name");
+    return {};
+}
+}  // namespace
+
+void Store::NotePlaying(Snowflake uid, yyjson_val* p) {
+    if (!uid) return;
+    std::string game = J::S(p, "status") == "offline" ? std::string() : PlayingOf(p);
+    if (game.empty()) playing.erase(uid);
+    else playing[uid] = std::move(game);
+}
+
 Store::Change Store::Apply(const std::string& t, yyjson_val* d) {
     version++;
     Change ch;
@@ -167,7 +183,10 @@ Store::Change Store::Apply(const std::string& t, yyjson_val* d) {
         ch.kind = Change::Ready;
     } else if (t == "READY_SUPPLEMENTAL") {
         yyjson_val* mp = J::Get(d, "merged_presences");
-        for (yyjson_val* p : J::Arr(mp, "friends")) presence[J::Id(p, "user_id")] = J::S(p, "status");
+        for (yyjson_val* p : J::Arr(mp, "friends")) {
+            presence[J::Id(p, "user_id")] = J::S(p, "status");
+            NotePlaying(J::Id(p, "user_id"), p);
+        }
     } else if (t == "MESSAGE_CREATE") {
         Message m = Parse::MessageObj(d);
         auto cit = channels.find(m.channelId);
@@ -433,6 +452,7 @@ Store::Change Store::Apply(const std::string& t, yyjson_val* d) {
     } else if (t == "PRESENCE_UPDATE") {
         Snowflake uid = J::Id(J::Get(d, "user"), "id");
         if (uid) presence[uid] = J::S(d, "status");
+        NotePlaying(uid, d);
     } else if (t == "USER_GUILD_SETTINGS_UPDATE") {
         ApplyGuildSettings(d);
     }

@@ -116,6 +116,8 @@ public:
     // For the Social screen's Discord tile.
     bool started() const { return m_started && !m_stopping; }
     int friendsOnline() const;
+    // Friends whose Discord says "Playing <game>": (their name, the game).
+    std::vector<std::pair<std::string, std::string>> friendsPlaying() const;
     int unreadDms() const;
 
     // Messages of one DM (loads the newest page the first time).

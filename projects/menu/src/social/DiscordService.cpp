@@ -652,6 +652,17 @@ int DiscordService::friendsOnline() const {
     return n;
 }
 
+std::vector<std::pair<std::string, std::string>> DiscordService::friendsPlaying() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!m_store) return out;
+    for (const auto& [id, game] : m_store->playing) {
+        if (id == m_store->me.id) continue;
+        const auto* u = m_store->FindUser(id);
+        out.emplace_back(u ? u->DisplayName() : std::string(), game);
+    }
+    return out;
+}
+
 int DiscordService::unreadDms() const {
     if (!m_store) return 0;
     int n = 0;

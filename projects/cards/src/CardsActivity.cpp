@@ -162,6 +162,7 @@ constexpr float kRowsX = 400.f, kRowsW = 736.f, kRowH = 72.f, kHeadH = 44.f, kRo
 constexpr float kNewsListW = 300.f, kNewsRowH = 72.f, kNewsTextX = 482.f, kNewsTextW = 640.f;
 
 const nxui::Color kWhite(1.f, 1.f, 1.f, 1.f);
+const nxui::Color kDiscordBlue(0.345f, 0.396f, 0.949f, 1.f); // Discord's blurple
 const nxui::Color kMuted(1.f, 1.f, 1.f, 0.82f);
 const nxui::Color kGlassEdge(1.f, 1.f, 1.f, 0.20f);
 const nxui::Color kGreen(0.204f, 0.78f, 0.349f, 1.f); // #34C759
@@ -2884,6 +2885,53 @@ void CardsActivity::sortGames(int sort, bool keepChoice, bool requeue) {
         if (page[i].id == keep) m_sels[kGames] = static_cast<int>(i);
     if (m_page == kGames) m_scroll = static_cast<float>(m_sels[kGames]);
     if (requeue) requeueArt();
+}
+
+namespace {
+// A game's name to match Discord's "Playing" by: letters and digits, lower case (™, ®, ':' and the
+// like don't count).
+std::string playKey(const std::string& name) {
+    std::string k;
+    for (unsigned char c : name)
+        if (std::isalnum(c)) k += static_cast<char>(std::tolower(c));
+        else if (c >= 0x80) k += static_cast<char>(c); // (other alphabets: as they are; ™ and ® are dropped below)
+    for (const char* mark : {"\xE2\x84\xA2", "\xC2\xAE", "\xC2\xA9"}) // ™ ® ©
+        for (size_t at; (at = k.find(mark)) != std::string::npos;) k.erase(at, std::strlen(mark));
+    return k;
+}
+} // namespace
+
+void CardsActivity::updateDiscordPlaying() {
+#ifdef SWITCHU_MENU
+    if (m_time - m_discordPlayingAt < 2.f || m_discord.version() == m_discordPlayingVersion) return;
+    m_discordPlayingAt = m_time;
+    m_discordPlayingVersion = m_discord.version();
+    m_discordPlaying.clear();
+    if (!m_discord.started()) return;
+    for (auto& [who, game] : m_discord.friendsPlaying()) {
+        const std::string k = playKey(game);
+        if (!k.empty()) m_discordPlaying[k].push_back(who);
+    }
+#endif
+}
+
+std::string CardsActivity::discordPlaying(const Game& g) const {
+    if (m_discordPlaying.empty() || g.homebrew) return {};
+    const std::string k = playKey(g.name);
+    if (k.size() < 3) return {};
+    auto it = m_discordPlaying.find(k);
+    if (it == m_discordPlaying.end()) // "Mario Kart 8 Deluxe" here, "Mario Kart 8" there: the longer starts with the shorter
+        for (auto i = m_discordPlaying.begin(); i != m_discordPlaying.end() && it == m_discordPlaying.end(); ++i) {
+            const std::string& a = k.size() <= i->first.size() ? k : i->first;
+            const std::string& b = k.size() <= i->first.size() ? i->first : k;
+            if (a.size() >= 8 && b.compare(0, a.size(), a) == 0) it = i;
+        }
+    if (it == m_discordPlaying.end()) return {};
+    const auto& who = it->second;
+    const std::string first = who.front().empty() ? tr("A Discord friend") : who.front();
+    if (who.size() == 1) return trf("{name} is playing", {first});
+    if (who.size() == 2 && !who[1].empty()) return trf("{a} and {b} are playing", {first, who[1]});
+    return trf("{name} and {n} others are playing", {first, std::to_string(who.size() - 1)});
 }
 
 int CardsActivity::onlineOf(const Game& game) const {
@@ -14060,6 +14108,7 @@ void CardsActivity::onUpdate(float dt) {
             }
         }
     }
+    updateDiscordPlaying();
     perfMark("discord");
     // News is ready.
     if (m_newsJob.valid() && m_newsJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -16068,6 +16117,7 @@ void CardsActivity::drawCrossInfo(nxui::Renderer& r) {
     if (info && !info->size.empty()) facts.push_back({tr("Size"), info->size});
     if (info && !info->rating.empty()) facts.push_back({tr("Rating"), info->rating});
     if (m_settings.players && !g.homebrew) facts.push_back({tr("Online now"), std::to_string(onlineOf(g))});
+    if (const std::string d = discordPlaying(g); !d.empty()) facts.push_back({tr("Discord"), d});
     if (m_crossFacts.id == g.id && m_crossFacts.achTotal > 0)
         facts.push_back({tr("Achievements"), std::to_string(m_crossFacts.achEarned) + " / " + std::to_string(m_crossFacts.achTotal)});
     if (facts.size() > 9) facts.resize(9);
@@ -16481,6 +16531,11 @@ void CardsActivity::drawCrossRow(nxui::Renderer& r) {
         const std::string on = trf("{n} online", {std::to_string(online)});
         textMid(r, m_fBody, on, ax + 20.f, y, kWhite.withAlpha(listA));
         ax += 20.f + measured(m_fBody, on).x + 22.f;
+    }
+    if (const std::string d = discordPlaying(g); !d.empty()) { // Discord friends in it now
+        r.drawCircle({ax + 7.f, y}, 6.f, kDiscordBlue.withAlpha(listA), 20);
+        textMid(r, m_fBody, d, ax + 20.f, y, kWhite.withAlpha(listA));
+        ax += 20.f + measured(m_fBody, d).x + 22.f;
     }
     if (!about.empty()) textMid(r, m_fBody, fit(m_fBody, about, 1200.f - ax), ax, y, kMuted.withAlpha(listA));
     y += 30.f;
@@ -17453,6 +17508,11 @@ void CardsActivity::drawCrossList(nxui::Renderer& r) {
             const std::string n = trf("{n} online", {std::to_string(online)});
             textMid(r, m_fBody, n, ax + 20.f, y + 20.f, kWhite.withAlpha(a));
             ax += 20.f + measured(m_fBody, n).x + 22.f;
+        }
+        if (const std::string d = discordPlaying(g); !d.empty()) { // Discord friends in it now
+            r.drawCircle({ax + 7.f, y + 20.f}, 6.f, kDiscordBlue.withAlpha(a), 20);
+            textMid(r, m_fBody, d, ax + 20.f, y + 20.f, kWhite.withAlpha(a));
+            ax += 20.f + measured(m_fBody, d).x + 22.f;
         }
         if (isRunning(g.id)) {
             icon(r, "play", ax + 7.f, y + 20.f, 14.f, kGreen.withAlpha(a));

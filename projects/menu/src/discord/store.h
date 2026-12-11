@@ -35,11 +35,13 @@ public:
     std::unordered_map<Snowflake, ReadState> readStates;
     std::unordered_map<Snowflake, GuildSettings> guildSettings;
     std::unordered_map<Snowflake, std::string> presence;
+    std::unordered_map<Snowflake, std::string> playing;  // friend -> the game their "Playing" says (none: not here)
     std::unordered_map<Snowflake, ChannelMessages> messages;
     std::unordered_map<Snowflake, std::map<Snowflake, int64_t>> typing;  // channel -> user -> expiry
     uint64_t version = 0;  // bumps on every change, so the UI knows to redraw
 
     void Clear();
+    void NotePlaying(Snowflake uid, yyjson_val* presence);
     Change Apply(const std::string& type, yyjson_val* d);
 
     // Queries.
