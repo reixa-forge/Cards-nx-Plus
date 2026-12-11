@@ -280,6 +280,8 @@ class Player : public tsl::Gui {
     Item *play{};
     Item *enableReboot{};
     Item *autoAdvanceItem{};
+    Item *shuffleItem{};
+    Item *repeatItem{};
     int pendingVolume = -1;
     int pendingSeek = -1;
     tsl::elm::TrackBar *seek{};
@@ -449,6 +451,27 @@ class Player : public tsl::Gui {
             if (R_FAILED(rc)) showError(connection, "Auto-play setting failed", rc);
         });
         autoAdvanceItem->setValue("Off");
+        shuffleItem = row("Shuffle", [this] {
+            if (!serviceIsActive(&service)) return;
+            u32 value = (status.flags & SwitubeStatusFlag_Shuffle) ? 0u : 1u;
+            Result rc = serviceDispatchIn(&service, SwitubeIpcCommand_SetShuffle, value);
+            if (R_FAILED(rc)) showError(connection, "Shuffle setting failed", rc);
+        });
+        shuffleItem->setValue("Off");
+        repeatItem = row("Repeat", [this] {
+            if (!serviceIsActive(&service)) return;
+            // Off -> All -> One -> Off, the order CardsNX uses; the module takes the wire enum.
+            const int nowRepeat = (status.flags & SwitubeStatusFlag_RepeatAll)    ? 1
+                                  : (status.flags & SwitubeStatusFlag_RepeatOne) ? 2
+                                                                                 : 0;
+            const int nextRepeat = (nowRepeat + 1) % 3;
+            const u32 value = nextRepeat == 1   ? SwitubeRepeatMode_All
+                              : nextRepeat == 2 ? SwitubeRepeatMode_One
+                                                : SwitubeRepeatMode_Off;
+            Result rc = serviceDispatchIn(&service, SwitubeIpcCommand_SetRepeatMode, value);
+            if (R_FAILED(rc)) showError(connection, "Repeat setting failed", rc);
+        });
+        repeatItem->setValue("Off");
         row("Queue", [] { tsl::changeTo<Results>(std::string{}, false, false, true); });
         row("Find a song", [] { tsl::changeTo<Search>(); });
         row("Playlists", [] { tsl::changeTo<Results>(std::string{}, false, true); });
@@ -534,6 +557,10 @@ class Player : public tsl::Gui {
             seek->setProgress(progress);
         }
         autoAdvanceItem->setValue((status.flags & SwitubeStatusFlag_AutoAdvance) ? "On" : "Off");
+        shuffleItem->setValue((status.flags & SwitubeStatusFlag_Shuffle) ? "On" : "Off");
+        repeatItem->setValue((status.flags & SwitubeStatusFlag_RepeatAll)    ? "All"
+                             : (status.flags & SwitubeStatusFlag_RepeatOne)  ? "One"
+                                                                            : "Off");
         if (enableReboot) enableReboot->setText("YouTube Music is ready");
         play->setText(status.playback_state == SwitubePlaybackState_Playing ? "Pause" : "Play");
         SwitubeIpcBrowseHeader page{};
