@@ -36,7 +36,7 @@ inline std::vector<Target> destinations(const Settings& s, int current, bool lib
         if (page == current || page == kNintendoPage) continue;
         bool ok = false;
         if (page >= 0 && page < Settings::kBuiltinPages) ok = libraryMovable;
-        else if (detail::isCustom(s, page)) ok = !s.customPages[page - Settings::kBuiltinPages].genre;
+        else if (detail::isCustom(s, page)) ok = !s.customPages[page - Settings::kBuiltinPages].automatic();
         if (!ok) continue;
         const bool hidden = std::find(s.hiddenPages.begin(), s.hiddenPages.end(), page) != s.hiddenPages.end();
         out.push_back({page, hidden});

@@ -529,6 +529,8 @@ private:
     void surpriseMe();                     // a game picked at random: chosen, to start with A
     void eraseCustomPage(int page);        // (its place in your order, hidden, the page shown: all kept right)
     void syncGenrePages();                 // Settings > Home > Genre pages: made, updated or taken away
+    void setRecentPage(bool on);           // Settings > Home > Continue playing: the page made (at the front) or taken away
+    static constexpr size_t kRecentCount = 12; // (its games: the last played)
     // Backups: sdmc:/config/CardsNX/backups/<date>/ (settings, genres, the game lists).
     bool backupNow(bool quiet);
     void autoBackup();                     // a week since the last: another

@@ -24,6 +24,10 @@ struct CustomPage {
     // Made from the games' genres (Settings > Home > Genre pages): kept up to
     // date on its own, and taken away when that's turned off.
     bool genre = false;
+    // Settings > Home > Continue playing: what was played last, newest first (kept up to date; a
+    // game can't be put on it or taken off by hand).
+    bool recent = false;
+    bool automatic() const { return genre || recent; }
 };
 
 // A folder in the grid view: some of a page's cards together (their ids, 16 hex digits).
@@ -295,6 +299,7 @@ struct Settings {
                                 && std::find(custom.moved.begin(), custom.moved.end(), id.get<std::string>()) == custom.moved.end())
                                 custom.moved.push_back(id.get<std::string>());
                     custom.genre = page.value("genre", false);
+                    custom.recent = page.value("recent", false) && !custom.genre;
                     customPages.push_back(std::move(custom));
                     if (customPages.size() == kMaxCustomPages) break;
                 }
@@ -443,6 +448,7 @@ struct Settings {
         for (const auto& page : customPages) {
             nlohmann::json p = {{"name", page.name}, {"titles", page.titles}, {"moved", page.moved}};
             if (page.genre) p["genre"] = true;
+            if (page.recent) p["recent"] = true;
             j["customPages"].push_back(std::move(p));
         }
         j["gridCard"] = gridCard;

@@ -5790,7 +5790,7 @@ std::vector<CardsActivity::MenuItem> CardsActivity::moveLevelItems(const Game& g
         if (t.hidden) items.back().value = []() { return std::string("Hidden page"); }; // (the sheet shows a value, not a detail)
     }
     bool anyCustom = false;
-    for (const CustomPage& page : m_settings.customPages) anyCustom = anyCustom || !page.genre;
+    for (const CustomPage& page : m_settings.customPages) anyCustom = anyCustom || !page.automatic();
     if (anyCustom) {
         items.push_back(action("Add a copy to a page…", [this, g]() { addToCustomPage(g); }));
         items.back().glyph = "copy";
@@ -9814,6 +9814,12 @@ void CardsActivity::buildSettings() {
             }
             syncGenrePages();
         }, "A page for each genre of your games (Action, RPG...), kept up to date, next to your own pages"));
+    home.rows.push_back(toggle("Continue playing", [this]() {
+            return std::any_of(m_settings.customPages.begin(), m_settings.customPages.end(), [](const CustomPage& p) { return p.recent; });
+        }, [this]() {
+            const bool on = std::any_of(m_settings.customPages.begin(), m_settings.customPages.end(), [](const CustomPage& p) { return p.recent; });
+            setRecentPage(!on);
+        }, "A page of what you played last, newest first, at the front of your pages (in every layout)"));
     home.rows.push_back(choice("Sort games", [this]() { return std::string(kSortNames[m_settings.sort]); },
         [this, save](int d) {
             int at = 0;
@@ -15327,6 +15333,34 @@ void CardsActivity::surpriseMe() {
 
 // A custom page taken away: the pages after it move down one, in your order,
 // the hidden ones and the one shown.
+void CardsActivity::setRecentPage(bool on) {
+    const auto it = std::find_if(m_settings.customPages.begin(), m_settings.customPages.end(), [](const CustomPage& p) { return p.recent; });
+    LibraryEdit edit(*this);
+    if (!on) {
+        if (it == m_settings.customPages.end()) return;
+        eraseCustomPage(kPageCount + static_cast<int>(it - m_settings.customPages.begin()));
+    } else {
+        if (it != m_settings.customPages.end()) return;
+        if (m_settings.customPages.size() >= Settings::kMaxCustomPages) {
+            say("There are 20 pages already: take one away first.");
+            return;
+        }
+        CustomPage page;
+        page.name = tr("Continue playing");
+        page.recent = true;
+        m_settings.customPages.push_back(std::move(page));
+        m_settings.normalizePages();
+        const int at = pageCount() - 1; // (first in your order: the page HOME opens on)
+        auto& order = m_settings.pageOrder;
+        order.erase(std::remove(order.begin(), order.end(), at), order.end());
+        order.insert(order.begin(), at);
+    }
+    m_settings.normalizePages();
+    m_settings.save();
+    rebuildCustomPages();
+    requeueArt();
+}
+
 void CardsActivity::eraseCustomPage(int page) {
     if (page < kPageCount || page >= pageCount()) return;
     m_settings.customPages.erase(m_settings.customPages.begin() + page - kPageCount);
@@ -21161,7 +21195,17 @@ void CardsActivity::rebuildCustomPages() {
             ? m_pages[page][static_cast<size_t>(m_sels[page])].id : 0;
         m_pages[page].clear();
         if (page < pageCount()) {
-            for (const auto& id : m_settings.customPages[page - kPageCount].titles)
+            CustomPage& custom = m_settings.customPages[page - kPageCount];
+            if (custom.recent) { // Continue playing: the last played, newest first (as they are now)
+                std::vector<const Game*> played;
+                for (const auto& [id, game] : library)
+                    if (game.lastPlayed > 0 && game.action.empty()) played.push_back(&game);
+                std::sort(played.begin(), played.end(), [](const Game* a, const Game* b) { return a->lastPlayed > b->lastPlayed; });
+                if (played.size() > kRecentCount) played.resize(kRecentCount);
+                custom.titles.clear();
+                for (const Game* game : played) custom.titles.push_back(idText(game->id));
+            }
+            for (const auto& id : custom.titles)
                 if (const auto it = library.find(id); it != library.end()) m_pages[page].push_back(it->second);
         }
         m_sels[page] = 0;
@@ -21191,7 +21235,7 @@ void CardsActivity::openCustomPages() {
             });
         }));
     for (int page = kPageCount; page < pageCount(); ++page) {
-        if (m_settings.customPages[page - kPageCount].genre) continue; // (Settings > Home > Genre pages has those)
+        if (m_settings.customPages[page - kPageCount].automatic()) continue; // (Settings > Home: Genre pages, Continue playing)
         items.push_back(action(pageName(page), [this, page]() { editCustomPage(page); }));
         items.back().detail = trf("{n} games and apps", {std::to_string(m_pages[page].size())});
     }
@@ -21239,7 +21283,7 @@ void CardsActivity::editCustomPage(int page) {
 void CardsActivity::addToCustomPage(const Game& game) {
     std::vector<MenuItem> items;
     for (int page = kPageCount; page < pageCount(); ++page)
-        if (!m_settings.customPages[page - kPageCount].genre) // (made from genres: they'd be undone)
+        if (!m_settings.customPages[page - kPageCount].automatic()) // (made from genres or play times: they'd be undone)
         items.push_back(action(pageName(page), [this, page, game]() {
             LibraryEdit edit(*this);
             const std::string id = idText(game.id);
