@@ -38,6 +38,7 @@ inline constexpr const char* kPhoneSettings = "sdmc:/config/CardsNX/companion_se
 inline constexpr const char* kCardsSettings = "sdmc:/config/CardsNX/settings.json";
 inline Thread g_thread;
 inline std::atomic<bool> g_run{false};
+inline std::atomic<bool> g_asleep{false}; // the console sleeps: no connection kept open
 inline bool g_started = false;
 inline std::atomic<u64> g_launch{0};           // a game the phone asked for (main.cpp takes it to the menu)
 inline std::atomic<bool> g_settingsNew{false}; // the phone changed settings (main.cpp tells the menu)
@@ -940,7 +941,7 @@ inline void threadFunc(void*) {
     scfg.log = [](const char* line) { clog("%s", line); };
     scfg.fsRoot = "sdmc:"; // the Files tab: the SD, read-only (/fs/list, /fs/file: lan_fs.hpp)
     Cfg cfg;
-    bool pmUp = false, albumKnown = false, hadPhones = false;
+    bool pmUp = false, albumKnown = false, hadPhones = false, slept = false;
     u64 cfgAt = 0, startAt = 0, stateAt = 0, sentAt = 0, lastTick = 0, playedMs = 0, albumAt = 0, albumCount = 0;
     u64 seenTid = 0, hbAt = 0;
     AccountUid loggedUser{}; // (the last account written to companion.log)
@@ -958,7 +959,26 @@ inline void threadFunc(void*) {
         // The USB cable link relays to this server: it runs only while the server listens.
         usblink::setServing(cfg.enabled && gw.listening());
         try {
+            if (g_asleep.load()) {
+                // The server closed for the sleep: the phones' connections and the state sent to
+                // them can wake the console from its sleep with Wi-Fi on (warm, the battery going
+                // down). The phone sees it offline until the wake; then it listens again at once.
+                if (gw.listening()) {
+                    clog("the console sleeps: server closed");
+                    gw.stop();
+                }
+                g_inbox.clear();
+                g_joined.clear();
+                g_phoneIds.clear();
+                slept = true;
+                svcSleepThread(1'000'000'000ULL);
+                continue;
+            }
             const u64 t = now();
+            if (slept) { // woken: the Wi-Fi needs a moment (start() retries every 5 s anyway)
+                slept = false;
+                startAt = t + 1000;
+            }
             if (t >= cfgAt) {
                 cfg = readCfg();
                 // Turned off (or not serving yet): look again each second, so turning it on in
@@ -1207,6 +1227,9 @@ inline void start() {
     detail::g_started = true;
     usblink::start([](const char* line) { detail::clog("%s", line); });
 }
+
+// The console goes to sleep (true) or has woken (false).
+inline void setAsleep(bool asleep) { detail::g_asleep.store(asleep); }
 
 inline void stop() {
     if (!detail::g_started) return;

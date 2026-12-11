@@ -1567,6 +1567,7 @@ void CardsActivity::worker(int index) {
     std::string lastFree;
     int lastTemp = -1;
     unsigned wakeGen = 0;
+    bool connectionsDropped = false; // (closed once a sleep starts)
     for (;;) {
         bool asleep = false;
         {
@@ -1663,6 +1664,16 @@ void CardsActivity::worker(int index) {
             m_statusFresh = true;
         }
 
+        // Going to sleep: this thread's kept-alive connections (Nextendo, the
+        // picture sites) are closed first. Left open, a server's keep-alive or
+        // closing packet can wake the console from its sleep with Wi-Fi on (it
+        // then stays half awake: warm, the battery going down).
+        if (asleep && !connectionsDropped) {
+            threadDone();
+            connectionsDropped = true;
+        } else if (!asleep) {
+            connectionsDropped = false;
+        }
         Job job;
         std::string key;
         const char* source = ""; // artSource() as the job was taken
@@ -1701,6 +1712,7 @@ void CardsActivity::worker(int index) {
                 job = std::move(from.front());
                 from.pop_front();
                 haveJob = true;
+                connectionsDropped = false; // (asleep, its connections are closed again after it)
                 key = m_key; // (Settings > Pictures can change it: copied under the lock)
                 source = artSource(job.game.id);
             }
@@ -1712,9 +1724,19 @@ void CardsActivity::worker(int index) {
         // as long as HOME stayed up. Fetched within 30 s of the next press once due.)
         if (index == 0 && m_netUp && !asleep && m_wantPlayers.load() && !m_deepIdleNow.load() && now >= countsAt) {
             countsAt = now + 180000; // (a connection each time: every 3 minutes is plenty)
+            // Not while the console has no internet (just woken, Wi-Fi still coming back, or
+            // no access point): every one of its requests failed then (net.log full of
+            // "couldn't resolve"). Again in 30 s. (ad3333m/CardsNX PR #103)
+            NifmInternetConnectionType type{};
+            u32 strength = 0;
+            NifmInternetConnectionStatus status{};
+            const bool online = R_SUCCEEDED(nifmGetInternetConnectionStatus(&type, &strength, &status))
+                             && status == NifmInternetConnectionStatus_Connected;
             std::map<std::uint64_t, int> counts;
             std::vector<NextendoGame> games;
-            if (nextendoOnline(counts, games)) {
+            if (!online) {
+                countsAt = now + 30000;
+            } else if (nextendoOnline(counts, games)) {
                 saveNextendoCache(counts, games);
                 std::lock_guard<std::mutex> lk(m_mu);
                 m_playersIn = std::move(counts);

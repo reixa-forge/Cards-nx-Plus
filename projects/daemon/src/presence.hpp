@@ -45,6 +45,7 @@ inline constexpr size_t kKeep = 16 * 1024; // messages bigger than this are skip
 
 inline Thread g_thread;
 inline std::atomic<bool> g_run{false};
+inline std::atomic<bool> g_asleep{false}; // the console sleeps: no connection kept open
 inline bool g_started = false;
 
 struct Config {
@@ -586,6 +587,21 @@ inline void threadFunc(void*) {
     std::vector<std::string> msgs;
     while (g_run.load()) {
         try { // (nothing in here may take HOME down: anything unexpected waits and tries again)
+        if (g_asleep.load()) {
+            // The gateway closed for the sleep: Discord's messages and our heartbeats on
+            // it can wake the console from its sleep with Wi-Fi on, again and again (warm,
+            // the battery going down). Signed in again at the wake, straight away.
+            if (gw.isOpen()) {
+                gw.close();
+                switchu::FileLog::log("[presence] the console sleeps: gateway closed");
+                plog("the console sleeps: gateway closed");
+            }
+            shownTid = 0;
+            retryAt = 0;
+            failures = 0;
+            svcSleepThread(1'000'000'000ULL);
+            continue;
+        }
         const u64 t = now();
         if (!pmUp) pmUp = R_SUCCEEDED(pmdmntInitialize()) && R_SUCCEEDED(pminfoInitialize());
         if (t >= cfgAt) {
@@ -748,6 +764,9 @@ inline void start() {
         detail::g_started = true;
     }
 }
+
+// The console goes to sleep (true) or has woken (false).
+inline void setAsleep(bool asleep) { detail::g_asleep.store(asleep); }
 
 inline void stop() {
     if (!detail::g_started) return;

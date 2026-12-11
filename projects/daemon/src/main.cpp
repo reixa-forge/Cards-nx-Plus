@@ -1138,6 +1138,14 @@ static void noteSleep(char what) {
     }
 }
 
+// The daemon's own connections (the Discord status, the companion app) are
+// closed while the console sleeps: a socket left open let the server's packets
+// wake it from its sleep with Wi-Fi on, again and again (CardsNX#51).
+static void setNetworkAsleep(bool asleep) {
+    switchu::daemon::presence::setAsleep(asleep);
+    switchu::daemon::companion::setAsleep(asleep);
+}
+
 static void startSleepSequence(const char* source) {
     if (g_sleepInProgress)
         return;
@@ -1148,6 +1156,7 @@ static void startSleepSequence(const char* source) {
     diag::stage.store(nullptr);
     g_sleepInProgress = true;
     g_sleepStartedAt = armGetSystemTick();
+    setNetworkAsleep(true);
     stopHomebrewPlayClock();
     switchu::FileLog::logCommit("[power] sleep requested source=%s menuActive=%d",
                                 source, daemon::menu_la::isActive() ? 1 : 0);
@@ -1168,6 +1177,7 @@ static void startSleepSequence(const char* source) {
     switchu::FileLog::log("[power] StartSleepSequence rc=0x%X", rc); // no SD commit while AM enters sleep
     if (R_FAILED(rc)) {
         g_sleepInProgress = false;
+        setNetworkAsleep(false);
         daemon::lifecycle::manager().record(daemon::lifecycle::Event::Wake,
             armGetSystemTick(), daemon::lifecycle::Component::Daemon,
             daemon::lifecycle::State::Active, rc);
@@ -1398,6 +1408,7 @@ static bool handleGeneralChannel() {
 }
 
 static void finishSleepSequence() {
+    setNetworkAsleep(false);
     if (g_sleepInProgress.exchange(false)) {
         noteSleep('W');
         diag::log(diag::Level::Info, "POWER", "Sleep ended");
