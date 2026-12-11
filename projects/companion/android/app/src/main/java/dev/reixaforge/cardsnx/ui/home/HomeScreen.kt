@@ -121,6 +121,7 @@ import kotlinx.coroutines.delay
 object HomeTags {
     const val LIST = "homeList"
     const val SEARCH = "homeSearch"
+    const val ARRANGE = "homeArrange"
 }
 
 /** How long, once online, an empty list is shown as "on its way" before it counts as empty. */
@@ -165,12 +166,16 @@ fun HomeRoute(
     // Home never asks nextendo.network itself (only the open Online tab does): it shows the counts Online last got.
     val names = remember(nextendo, games) { titleNames(nextendo, games) }
     val playing = remember(friends, names) { playingNow(friends, names) }
+    val order by repository.order.collectAsStateWithLifecycle()
     HomeScreen(
         linkState, state, games, homebrew, link::send, modifier, contentPadding, onToast, onSheet, onWatch,
         nextendo = nextendo,
         friendsPlaying = playing,
         avatars = avatars,
         onOpen = onOpen,
+        order = order,
+        onArrange = repository::arrange,
+        onRename = repository::rename,
     )
 }
 
@@ -198,8 +203,15 @@ fun HomeScreen(
     friendsPlaying: List<PlayingGroup> = emptyList(),
     avatars: Map<String, Face> = emptyMap(),
     onOpen: (Tab) -> Unit = {},
+    /** The Switch's My order (Arrange starts from it). */
+    order: List<String> = emptyList(),
+    /** Sends a new My order; false while offline. Null: no Arrange. */
+    onArrange: ((List<String>) -> Boolean)? = null,
+    /** Renames a game on the Switch ("" = its own name); false while offline. Null: no Rename. */
+    onRename: ((String, String) -> Boolean)? = null,
 ) {
     val haptics = rememberHaptics()
+    var arranging by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val online = linkState is LinkState.Online
     var query by rememberSaveable { mutableStateOf("") }
@@ -293,7 +305,27 @@ fun HomeScreen(
                     }
                 }
                 wide("gamesTitle") {
-                    SectionTitle("Your games", count = if (games.isEmpty()) "" else games.size.toString(), modifier = Modifier.padding(top = 8.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        SectionTitle(
+                            "Your games",
+                            count = if (games.isEmpty()) "" else games.size.toString(),
+                            modifier = Modifier.weight(1f).padding(top = 8.dp),
+                        )
+                        if (onArrange != null && games.size > 1) {
+                            TextButton(
+                                onClick = {
+                                    if (online) {
+                                        haptics.tick()
+                                        arranging = true
+                                    } else {
+                                        haptics.reject()
+                                        onToast("Your Switch is offline")
+                                    }
+                                },
+                                modifier = Modifier.padding(bottom = 2.dp).testTag(HomeTags.ARRANGE),
+                            ) { Text("Arrange", color = Cards.Teal, style = MaterialTheme.typography.labelLarge) }
+                        }
+                    }
                 }
                 wide("search") {
                     SearchField(query, { query = it }, onDone = { focus.clearFocus() })
@@ -361,8 +393,27 @@ fun HomeScreen(
                 },
                 onDismiss = { sheetTid = null },
                 scope = this,
+                onRename = if (onRename == null) null else { g, name ->
+                    if (onRename(g.tid, name)) {
+                        haptics.confirm()
+                        sheetTid = null
+                    } else {
+                        haptics.reject()
+                        onToast("Your Switch is offline")
+                    }
+                },
             )
         }
+    }
+
+    if (arranging && onArrange != null) {
+        ArrangeGames(games, order, onSave = { tids ->
+            arranging = false
+            if (onArrange(tids)) haptics.confirm() else {
+                haptics.reject()
+                onToast("Your Switch is offline")
+            }
+        }, onCancel = { arranging = false })
     }
 
     confirm?.let { app ->

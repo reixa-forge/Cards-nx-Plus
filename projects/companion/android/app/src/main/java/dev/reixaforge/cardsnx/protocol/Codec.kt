@@ -34,9 +34,13 @@ object Codec {
         when (o.str("type")) {
             "hello" -> o.bool("online")?.let { Hello(it, (o["state"] as? JsonObject)?.let(::state)) }
             "state" -> state(o)
-            "games" -> o.list("games")?.let { Games(it.mapNotNull(::game)) }
+            "games" -> o.list("games")?.let { list ->
+                Games(list.mapNotNull(::game), o.list("order").orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content })
+            }
             "homebrew" -> o.list("list")?.let { Homebrew(it.mapNotNull(::app)) }
             "pic" -> pic(o)
+            // The settings backup: base64 parts as a picture's, put together the same way.
+            "backup" -> backup(o)
             "profile" -> profile(o)
             "friends" -> o.list("friends")?.let { Friends(it.mapNotNull(::friend)) }
             "achievements" -> achievements(o)
@@ -52,6 +56,7 @@ object Codec {
             "sys" -> o.int("brightness")?.let(::Sys)
             "toast" -> o.str("text")?.let(::Toast)
             "alert" -> o.str("text")?.let(::Alert)
+            "notice" -> o.str("title")?.let { Notice(o.str("kind").orEmpty(), it, o.str("text").orEmpty()) }
             "pong" -> o.long("t")?.let(::Pong)
             else -> null
         }
@@ -71,12 +76,19 @@ object Codec {
 
     private fun game(e: JsonElement): Game? {
         val o = e as? JsonObject ?: return null
-        return Game(o.str("tid") ?: return null, o.str("name") ?: return null)
+        return Game(o.str("tid") ?: return null, o.str("name") ?: return null, o.str("own").orEmpty())
     }
 
     private fun app(e: JsonElement): HomebrewApp? {
         val o = e as? JsonObject ?: return null
         return HomebrewApp(o.str("name") ?: return null, o.str("path") ?: return null)
+    }
+
+    private fun backup(o: JsonObject): PicPart? {
+        val part = o.int("part") ?: return null
+        val parts = o.int("parts") ?: return null
+        if (parts < 1 || part !in 0 until parts) return null
+        return PicPart("backup", "settings", part, parts, o.str("data") ?: return null, null, false)
     }
 
     private fun pic(o: JsonObject): PicPart? {
@@ -156,6 +168,17 @@ object Codec {
             ScreenOff -> named("screen_off")
             Find -> named("find")
             HomebrewCmd -> named("homebrew")
+            BackupCmd -> named("backup")
+            is OrderCmd -> named("order") { put("tids", buildJsonArray { cmd.tids.forEach { add(JsonPrimitive(it)) } }) }
+            is RenameCmd -> named("rename") {
+                put("tid", cmd.tid)
+                put("name", cmd.name)
+            }
+            is RestorePart -> named("restore") {
+                put("part", cmd.part)
+                put("parts", cmd.parts)
+                put("data", cmd.data)
+            }
             is Launch -> named("launch") { put("tid", cmd.tid) }
             is AlbumAfter -> named("album") { put("after", cmd.key) }
             is AlbumBefore -> named("album") { put("before", cmd.key) }

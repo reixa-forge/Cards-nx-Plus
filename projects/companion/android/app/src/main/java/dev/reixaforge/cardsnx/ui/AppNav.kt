@@ -309,6 +309,7 @@ private fun AppShell(vm: AppViewModel) {
                             contentPadding = contentPadding,
                             updates = vm.updates,
                             onFiles = vm.files?.let { { browsing = true } },
+                            onToast = toast,
                         )
                     }
                 }

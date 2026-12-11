@@ -46,5 +46,17 @@ data class Power(val p: Int) : Command
 
 data class Nro(val path: String) : Command
 
+/** Arrange: the games' ids in the new My order (the Switch keeps the ones it has that aren't here after them). */
+data class OrderCmd(val tids: List<String>) : Command
+
+/** A game's new name on the Switch; an empty [name] gives it its own name again. */
+data class RenameCmd(val tid: String, val name: String) : Command
+
+/** Asks for CardsNX's settings file; it comes back as base64 parts ([PicPart] of kind "backup"). */
+object BackupCmd : Command
+
+/** A settings backup going back to the Switch, as base64 [data] in [parts] parts (each well under 64 KB). */
+data class RestorePart(val part: Int, val parts: Int, val data: String) : Command
+
 /** Asks the Switch to answer [Pong] with [t] at once: the link's round trip. */
 data class Ping(val t: Long) : Command

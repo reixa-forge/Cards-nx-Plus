@@ -74,6 +74,30 @@ class ConnectionKeeperTest {
     }
 
     @Test
+    fun held_link_stays_up_in_the_background() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val process = FakeProcess()
+        process.registry.currentState = Lifecycle.State.CREATED
+        val paired = MutableStateFlow<PairedSwitch?>(a)
+        val link = RecordingLink()
+        val keeper = ConnectionKeeper(paired, link, process.lifecycle, scope)
+
+        // "Stay connected" on with the app closed: the link starts at once.
+        keeper.hold(true)
+        assertEquals(listOf("start aaaa 192.168.1.37"), link.calls)
+
+        // In and out of the foreground: never paused while held.
+        process.registry.currentState = Lifecycle.State.STARTED
+        process.registry.currentState = Lifecycle.State.CREATED
+        assertEquals(listOf("start aaaa 192.168.1.37", "resume"), link.calls)
+
+        // Off again in the background: paused now.
+        keeper.hold(false)
+        assertEquals(listOf("start aaaa 192.168.1.37", "resume", "pause"), link.calls)
+        scope.cancel()
+    }
+
+    @Test
     fun paired_before_foreground_starts_only_when_started() {
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val process = FakeProcess()

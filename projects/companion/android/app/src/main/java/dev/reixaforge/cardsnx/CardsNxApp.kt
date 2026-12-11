@@ -6,7 +6,9 @@ import android.net.Network
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import coil3.ImageLoader
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import dev.reixaforge.cardsnx.alerts.PhoneNotifications
 import dev.reixaforge.cardsnx.connection.ConnectionKeeper
 import dev.reixaforge.cardsnx.connection.LanNetwork
 import dev.reixaforge.cardsnx.connection.LinkControl
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 
@@ -104,6 +107,22 @@ class AppGraph(context: Context) {
     )
 
     val icons: ImageLoader = IconLoader.create(app, switchClient, app.cacheDir)
+
+    /**
+     * The notification shade: the Switch's awards and Discord messages while the app isn't on screen
+     * (on screen they show as the usual snackbar). They only come in the background with "Stay
+     * connected" on, since the link pauses as the app goes otherwise.
+     */
+    val notifications = PhoneNotifications(app).also { n ->
+        scope.launch {
+            repository.alerts.collect { alert ->
+                val onScreen = withContext(Dispatchers.Main) {
+                    ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                }
+                if (!onScreen) n.post(alert)
+            }
+        }
+    }
 
     /** The Files screen: the Switch's SD card (read-only); downloads go on while the app lives. */
     val files = FilesModel(

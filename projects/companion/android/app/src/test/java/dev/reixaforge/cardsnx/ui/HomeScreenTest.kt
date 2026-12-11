@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasText
 import dev.reixaforge.cardsnx.connection.LinkState
 import dev.reixaforge.cardsnx.connection.SwitchLink
@@ -27,6 +28,7 @@ import dev.reixaforge.cardsnx.ui.components.StatusPill
 import dev.reixaforge.cardsnx.ui.components.pillText
 import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.home.HomeScreen
+import dev.reixaforge.cardsnx.ui.home.ArrangeTags
 import dev.reixaforge.cardsnx.ui.home.HomeTags
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import java.io.File
@@ -131,5 +133,55 @@ class HomeScreenTest {
         assertEquals(listOf<Command>(Launch("0100F2C0115B6000")), sent)
         // The sheet closed after starting the game.
         compose.onNodeWithText("Play on Switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun game_sheet_renames_on_the_switch() {
+        val renamed = mutableListOf<Pair<String, String>>()
+        compose.setContent {
+            CardsTheme {
+                HomeScreen(
+                    linkState = LinkState.Online("192.168.1.37"),
+                    switchState = SwitchState(null, 80, false, 30),
+                    games = listOf(Game("0100F2C0115B6000", "Breath", own = "Zelda"), Game("0100000000010000", "Super Mario Odyssey")),
+                    homebrew = emptyList(),
+                    send = { true },
+                    onRename = { tid, name -> renamed += tid to name; true },
+                )
+            }
+        }
+        compose.onNodeWithTag(HomeTags.LIST).performScrollToNode(hasText("Breath"))
+        compose.onNodeWithText("Breath").performClick()
+        compose.onNodeWithTag("gameRename").performClick()
+        compose.onNodeWithTag(ArrangeTags.NAME).performTextReplacement(" Zelda ")
+        compose.onNodeWithTag(ArrangeTags.RENAME).performClick()
+        compose.waitForIdle()
+        // Its own name again: sent as "", and the sheet closed.
+        assertEquals(listOf("0100F2C0115B6000" to ""), renamed)
+        compose.onNodeWithTag("gameRename").assertDoesNotExist()
+    }
+
+    @Test
+    fun arrange_sends_the_new_order() {
+        val arranged = mutableListOf<List<String>>()
+        compose.setContent {
+            CardsTheme {
+                HomeScreen(
+                    linkState = LinkState.Online("192.168.1.37"),
+                    switchState = SwitchState(null, 80, false, 30),
+                    games = listOf(Game("0100F2C0115B6000", "Zelda"), Game("0100000000010000", "Super Mario Odyssey")),
+                    homebrew = emptyList(),
+                    send = { true },
+                    onArrange = { arranged += it; true },
+                )
+            }
+        }
+        compose.onNodeWithTag(HomeTags.LIST).performScrollToNode(hasText("Your games"))
+        compose.onNodeWithTag(HomeTags.ARRANGE).performClick()
+        // By name first (no order saved yet): Mario, then Zelda. Mario goes down one.
+        compose.onNodeWithTag(ArrangeTags.down("0100000000010000")).performClick()
+        compose.onNodeWithTag(ArrangeTags.SAVE).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(listOf("0100F2C0115B6000", "0100000000010000")), arranged)
     }
 }

@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.reixaforge.cardsnx.alerts.StayConnectedPrefs
+import dev.reixaforge.cardsnx.alerts.StayConnectedService
 import dev.reixaforge.cardsnx.ui.AppViewModel
 import dev.reixaforge.cardsnx.ui.CardsApp
 import dev.reixaforge.cardsnx.ui.theme.AppTheme
@@ -25,6 +27,8 @@ class MainActivity : ComponentActivity() {
         applyBars(Cards.theme)
         super.onCreate(savedInstanceState)
         application.graph // built here, on the main thread, before anything is shown
+        // "Stay connected" (Settings): its service starts with the app (Android lets it from here).
+        if (StayConnectedPrefs.load(this)) StayConnectedService.apply(this, true)
         val factory = viewModelFactory {
             initializer {
                 val g = application.graph

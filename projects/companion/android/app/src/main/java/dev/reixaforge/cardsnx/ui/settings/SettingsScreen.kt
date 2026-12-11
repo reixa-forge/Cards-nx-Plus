@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -148,6 +150,7 @@ val KnobGroups = listOf(
 object SettingsTags {
     const val LIST = "settingsList"
     const val UPDATE = "update"
+    const val STAY = "stayConnected"
     fun knob(key: String) = "knob-$key"
     fun theme(theme: AppTheme) = "theme-${theme.name}"
 }
@@ -183,7 +186,9 @@ fun SettingsRoute(
     contentPadding: PaddingValues = PaddingValues(),
     updates: UpdateModel? = null,
     onFiles: (() -> Unit)? = null,
+    onToast: (String) -> Unit = {},
 ) {
+    val backup = rememberBackupActions(repository, onToast)
     val linkState by link.state.collectAsStateWithLifecycle()
     val values by repository.settings.collectAsStateWithLifecycle()
     val idle = remember { MutableStateFlow<UpdateUi>(UpdateUi.Idle) }
@@ -205,6 +210,7 @@ fun SettingsRoute(
         modifier = modifier,
         contentPadding = contentPadding,
         onFiles = onFiles,
+        backup = backup,
         update = update,
         onCheckUpdate = { updates?.check() },
         onUpdate = {
@@ -267,6 +273,8 @@ fun SettingsScreen(
     update: UpdateUi = UpdateUi.Idle,
     onCheckUpdate: () -> Unit = {},
     onUpdate: () -> Unit = {},
+    /** Back up / restore CardsNX's settings and "Stay connected"; null: no such rows. */
+    backup: BackupActions? = null,
 ) {
     val haptics = rememberHaptics()
     val arriving = rememberArriving(linkState)
@@ -323,12 +331,37 @@ fun SettingsScreen(
             }
         }
 
-        if (onFiles != null) {
+        if (onFiles != null || backup != null) {
             item(key = "title-sd", contentType = "title") { SectionTitle("Switch") }
-            item(key = "files") {
-                ActionRow(Icons.Rounded.Folder, "Files on the SD card", first = true, last = true) {
+            if (onFiles != null) {
+                item(key = "files") {
+                    ActionRow(Icons.Rounded.Folder, "Files on the SD card", first = true, last = backup == null) {
+                        haptics.tick()
+                        onFiles()
+                    }
+                }
+            }
+            if (backup != null) {
+                item(key = "backup") {
+                    ActionRow(Icons.Rounded.Backup, "Back up settings to this phone", first = onFiles == null, last = false) {
+                        haptics.tick()
+                        backup.save()
+                    }
+                }
+                item(key = "restore") {
+                    ActionRow(Icons.Rounded.Restore, "Restore settings from a backup", first = false, last = true) {
+                        haptics.tick()
+                        backup.restore()
+                    }
+                }
+            }
+        }
+        if (backup != null) {
+            item(key = "title-notify", contentType = "title") { SectionTitle("Notifications on this phone") }
+            item(key = "stay") {
+                StayRow(backup.stayConnected) {
                     haptics.tick()
-                    onFiles()
+                    backup.setStayConnected(it)
                 }
             }
         }
@@ -491,6 +524,32 @@ private fun ToggleRow(knob: ToggleKnob, on: Boolean, enabled: Boolean, first: Bo
     ) {
         Text(knob.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = null, enabled = enabled, colors = cardsSwitchColors())
+    }
+}
+
+/** "Stay connected": the Switch's awards and Discord messages as notifications while the app is closed. */
+@Composable
+private fun StayRow(on: Boolean, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    GroupRow(
+        true,
+        true,
+        Modifier
+            .testTag(SettingsTags.STAY)
+            .pressedOverlay(source, groupShape(true, true))
+            .toggleable(on, source, indication = null, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 56.dp),
+        dividerStart = 16.dp,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Stay connected", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Awards and Discord messages from your Switch, with the app closed. Uses more battery.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Cards.Muted,
+            )
+        }
+        Switch(checked = on, onCheckedChange = null, colors = cardsSwitchColors())
     }
 }
 

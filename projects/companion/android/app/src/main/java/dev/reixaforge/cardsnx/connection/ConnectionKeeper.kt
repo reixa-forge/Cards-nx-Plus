@@ -41,6 +41,8 @@ class ConnectionKeeper(
 ) : DefaultLifecycleObserver {
     private val lock = Any()
     private var foreground = false
+    /** Held connected while in the background too ([hold]: the "Stay connected" service runs). */
+    private var held = false
     private var current: PairedSwitch? = null
     /** The key the link was started with (null: not started, or stopped). */
     private var startedKey: String? = null
@@ -131,13 +133,38 @@ class ConnectionKeeper(
     }
 
     override fun onStart(owner: LifecycleOwner) = synchronized(lock) {
+        visible = true
         foreground = true
         apply()
     }
 
     override fun onStop(owner: LifecycleOwner) = synchronized(lock) {
-        foreground = false
+        visible = false
         startedByFlow = false
+        if (held) return@synchronized
+        foreground = false
         if (startedKey != null) link.pause()
     }
+
+    /**
+     * [on]: keep the link up in the background as in the foreground (the Switch's notifications
+     * reach the phone with the app closed); off: back to pausing it whenever the app goes.
+     */
+    fun hold(on: Boolean) {
+        synchronized(lock) {
+            if (held == on) return
+            held = on
+            if (on) {
+                foreground = true
+                apply()
+            } else if (!visible) {
+                foreground = false
+                startedByFlow = false
+                if (startedKey != null) link.pause()
+            }
+        }
+    }
+
+    /** The app is on screen (not only held connected). */
+    private var visible = false
 }

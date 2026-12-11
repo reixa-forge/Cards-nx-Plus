@@ -8,9 +8,12 @@
 // ({"cmd":...}): games, launch (main.cpp hands it to the menu), album, profile, friends,
 // achievements, settings and set (CardsNX takes config/CardsNX/companion_set.json). The Files tab
 // browses and downloads from the SD over plain HTTP (/fs/list, /fs/file, read-only). Pictures go as
-// base64 parts ({"type":"pic"}). It uses the Discord status's network pieces (presence.hpp): the
+// base64 parts ({"type":"pic"}). Arrange and rename (order, rename) and a restore go to the menu
+// through companion_set.json / companion_restore.json; a backup goes to the phone in base64 parts
+// ({"type":"backup"}); Discord messages HOME logs in notifications.txt go to it as notices. It uses the Discord status's network pieces (presence.hpp): the
 // newlib heap (the server's buffers too) and the shared network start.
 #include "achievements_watch.hpp"
+#include "lan_edits.hpp"
 #include "lan_presence.hpp"
 #include "lan_server.hpp"
 #include "presence.hpp"
@@ -36,6 +39,8 @@ inline constexpr size_t kMaxPhones = 2;
 inline constexpr int kIdleWaitMs = 500; // the loop's longest wait with nobody connected
 inline constexpr const char* kPhoneSettings = "sdmc:/config/CardsNX/companion_set.json";
 inline constexpr const char* kCardsSettings = "sdmc:/config/CardsNX/settings.json";
+inline constexpr const char* kRestore = "sdmc:/config/CardsNX/companion_restore.json"; // (the menu takes it)
+inline constexpr const char* kNotifications = "sdmc:/config/CardsNX/notifications.txt";
 inline Thread g_thread;
 inline std::atomic<bool> g_run{false};
 inline std::atomic<bool> g_asleep{false}; // the console sleeps: no connection kept open
@@ -158,11 +163,47 @@ inline std::vector<std::pair<u64, std::string>> knownGames() {
     return out;
 }
 
+inline nlohmann::json readJson(const char* path);
+
+// CardsNX's My order (Games page) and renames: the settings', with the phone's changes not yet
+// taken by the menu (companion_set.json) over them.
+struct Edits {
+    std::vector<std::string> order;
+    std::map<std::string, std::string> names;
+};
+
+inline Edits readEdits() {
+    Edits e;
+    const auto cards = readJson(kCardsSettings), pending = readJson(kPhoneSettings);
+    const auto& o = pending.contains("orderGames") ? pending : cards;
+    if (o.contains("orderGames") && o["orderGames"].is_array())
+        for (const auto& t : o["orderGames"])
+            if (t.is_string()) e.order.push_back(t.get<std::string>());
+    for (const auto* from : {&cards, &pending})
+        if (from->contains("names") && (*from)["names"].is_object())
+            for (const auto& [k, v] : (*from)["names"].items())
+                if (v.is_string()) e.names[k] = v.get<std::string>(); // ("" from the phone: its own name again)
+    return e;
+}
+
+// The games by name (as before) with their renames ("own": the real name), and "order": every
+// one's id in My order (the phone's Arrange).
 inline std::string gamesJson() {
+    std::vector<std::pair<std::string, std::string>> known;
+    for (const auto& [tid, name] : knownGames()) known.emplace_back(hex16(tid), name);
+    const Edits e = readEdits();
+    const auto shown = lan::arrange(known, e.order, e.names);
     std::string out = "{\"type\":\"games\",\"games\":[";
     bool first = true;
-    for (const auto& [tid, name] : knownGames()) {
-        out += std::string(first ? "" : ",") + "{\"tid\":\"" + hex16(tid) + "\",\"name\":" + jsonText(name) + "}";
+    for (const auto& g : shown) {
+        out += std::string(first ? "" : ",") + "{\"tid\":\"" + g.tid + "\",\"name\":" + jsonText(g.name)
+             + (g.own.empty() ? std::string() : ",\"own\":" + jsonText(g.own)) + "}";
+        first = false;
+    }
+    out += "],\"order\":[";
+    first = true;
+    for (const auto& g : shown) {
+        out += std::string(first ? "\"" : ",\"") + g.tid + "\"";
         first = false;
     }
     return out + "]}";
@@ -666,6 +707,141 @@ inline bool setSetting(const nlohmann::json& m) {
     return false;
 }
 
+// ---- Arrange and rename from the phone: into companion_set.json, which the menu takes
+// (takePhoneSettings: "orderGames" as My order with "sortOrder" 3, "names" merged, "" = own name).
+inline void writePending(const nlohmann::json& pending) {
+    std::ofstream(kPhoneSettings, std::ios::trunc) << pending.dump();
+    g_settingsNew.store(true);
+}
+
+inline bool setOrder(const nlohmann::json& m) {
+    if (!m.contains("tids") || !m["tids"].is_array() || m["tids"].size() > 4000) return false;
+    std::vector<std::string> phone;
+    for (const auto& t : m["tids"])
+        if (t.is_string()) phone.push_back(t.get<std::string>());
+    const auto order = lan::newOrder(phone, readEdits().order);
+    if (order.empty()) return false;
+    auto pending = readJson(kPhoneSettings);
+    pending["orderGames"] = order;
+    pending["sortOrder"] = 3;
+    writePending(pending);
+    return true;
+}
+
+inline bool setName(const nlohmann::json& m) {
+    if (!m.contains("tid") || !m["tid"].is_string() || !m.contains("name") || !m["name"].is_string()) return false;
+    const std::string tid = lan::tidText(m["tid"].get<std::string>());
+    if (tid.empty()) return false;
+    auto pending = readJson(kPhoneSettings);
+    if (!pending.contains("names") || !pending["names"].is_object()) pending["names"] = nlohmann::json::object();
+    pending["names"][tid] = lan::cleanName(m["name"].get<std::string>());
+    writePending(pending);
+    return true;
+}
+
+// newlib's heap for a backup's or restore's text (the shared 2 MB one is for little things).
+template <class T> struct NlAlloc {
+    using value_type = T;
+    NlAlloc() = default;
+    template <class U> NlAlloc(const NlAlloc<U>&) {}
+    T* allocate(size_t n) {
+        void* p = nlMalloc(n * sizeof(T));
+        if (!p) throw std::bad_alloc();
+        return static_cast<T*>(p);
+    }
+    void deallocate(T* p, size_t) { nlFree(p); }
+    template <class U> bool operator==(const NlAlloc<U>&) const { return true; }
+};
+using NlString = std::basic_string<char, std::char_traits<char>, NlAlloc<char>>;
+inline constexpr size_t kMaxSettingsFile = 384 * 1024;
+
+// The settings backup: CardsNX's settings.json as it is on the SD, to the phone in base64 parts
+// ({"type":"backup","part":i,"parts":n,"data":...}, each waiting for room like a picture's).
+inline void sendBackup(LanServer& gw) {
+    NlString text;
+    if (FILE* f = std::fopen(kCardsSettings, "rb")) {
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0 && text.size() <= kMaxSettingsFile;) text.append(buf, n);
+        std::fclose(f);
+    }
+    if (text.empty() || text.size() > kMaxSettingsFile) {
+        gw.sendText(std::string("{\"type\":\"toast\",\"text\":\"") + (text.empty() ? "No settings on your Switch yet" : "The settings are too big to send") + "\"}");
+        return;
+    }
+    const auto b64 = lan::base64Encode<NlString>(reinterpret_cast<const unsigned char*>(text.data()), text.size());
+    NlString().swap(text);
+    constexpr size_t kPart = 96 * 1024;
+    const size_t parts = (b64.size() + kPart - 1) / kPart;
+    for (size_t i = 0; i < parts; ++i) {
+        if (!roomToSend(gw)) return;
+        NlString msg("{\"type\":\"backup\",\"part\":");
+        msg += std::to_string(i).c_str();
+        msg += ",\"parts\":";
+        msg += std::to_string(parts).c_str();
+        msg += ",\"data\":\"";
+        msg.append(b64, i * kPart, kPart);
+        msg += "\"}";
+        gw.sendText(msg.data(), msg.size());
+    }
+}
+
+// A restore from the phone, in base64 parts ({"cmd":"restore","part":i,"parts":n,"data":...}).
+// Checked whole (JSON, CardsNX's), then left in companion_restore.json for the menu to take in
+// place of its settings (it keeps the ones it replaces).
+inline lan::PartsIn<NlString> g_restore;
+
+inline void takeRestore(LanServer& gw, const nlohmann::json& m) {
+    auto num = [&](const char* k) { return m.contains(k) && m[k].is_number_integer() ? m[k].get<int>() : -1; };
+    const std::string data = m.contains("data") && m["data"].is_string() ? m["data"].get<std::string>() : std::string();
+    g_restore.most = kMaxSettingsFile / 3 * 4 + 4;
+    const auto got = g_restore.add(num("part"), num("parts"), data);
+    if (got == lan::PartsIn<NlString>::Got::More) return;
+    auto fail = [&](const char* why) { gw.sendText(std::string("{\"type\":\"toast\",\"text\":\"") + why + "\"}"); };
+    if (got == lan::PartsIn<NlString>::Got::Bad) return fail("The restore didn't arrive whole: try again");
+    NlString text;
+    const bool decoded = lan::base64Decode(g_restore.text, text);
+    g_restore.clear();
+    if (!decoded || !lan::looksLikeSettings(text) || !nlohmann::json::accept(text.begin(), text.end()))
+        return fail("That file isn't a CardsNX settings backup");
+    FILE* f = std::fopen(kRestore, "wb");
+    const bool ok = f && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (f) std::fclose(f);
+    if (!ok) {
+        std::remove(kRestore);
+        return fail("Couldn't save it on the SD card");
+    }
+    clog("restore: %zu bytes from the phone", text.size());
+    g_settingsNew.store(true);
+    gw.sendText("{\"type\":\"toast\",\"text\":\"Restored: CardsNX uses these settings now\"}");
+}
+
+// ---- Discord messages for the phone's notifications: the lines HOME (and the overlay in a game)
+// add to notifications.txt while a phone is connected. Read from where the last look ended; a file
+// that got shorter (HOME keeps its last 100 lines) is only measured again.
+struct NoticeTail {
+    long at = -1; // -1: not measured since the first phone came
+    std::string carry;
+};
+
+inline void sendNotices(LanServer& gw, NoticeTail& tail) {
+    FILE* f = std::fopen(kNotifications, "rb");
+    long size = 0;
+    if (f && std::fseek(f, 0, SEEK_END) == 0) size = std::max(0L, std::ftell(f));
+    if (tail.at < 0 || size < tail.at) {
+        tail.at = size;
+        tail.carry.clear();
+    } else if (size > tail.at && f) {
+        const long n = std::min(size - tail.at, 16L * 1024);
+        std::string chunk(static_cast<size_t>(n), '\0');
+        std::fseek(f, tail.at, SEEK_SET);
+        chunk.resize(std::fread(chunk.data(), 1, chunk.size(), f));
+        tail.at += static_cast<long>(chunk.size());
+        for (const auto& n2 : lan::discordNotices(tail.carry, chunk))
+            gw.sendText("{\"type\":\"notice\",\"kind\":\"discord\",\"title\":" + jsonText(n2.title) + ",\"text\":" + jsonText(n2.text) + "}");
+    }
+    if (f) std::fclose(f);
+}
+
 inline std::atomic<bool> g_musicWanted{false};
 
 // YouTube Music (the music module's service, when it's running): do `act` (toggle, next, prev,
@@ -886,6 +1062,20 @@ inline void answer(LanServer& gw, const std::string& text) {
         gw.sendText(settingsJson());
     } else if (cmd == "set") {
         if (setSetting(m)) gw.sendText(settingsJson());
+    } else if (cmd == "order") { // Arrange: the games' ids in the new order
+        if (setOrder(m)) {
+            gw.sendText(gamesJson());
+            gw.sendText("{\"type\":\"toast\",\"text\":\"Your order is on your Switch now\"}");
+        }
+    } else if (cmd == "rename") { // a game's new name ("" = its own again)
+        if (setName(m)) {
+            gw.sendText(gamesJson());
+            gw.sendText("{\"type\":\"toast\",\"text\":\"Renamed on your Switch\"}");
+        }
+    } else if (cmd == "backup") {
+        sendBackup(gw);
+    } else if (cmd == "restore") {
+        takeRestore(gw, m);
     } else if (cmd == "pad") { // the remote: the buttons held, the left stick
         auto num = [&](const char* k) { return m.contains(k) && m[k].is_number() ? m[k].get<double>() : 0.0; };
         remote::pad(static_cast<u64>(std::max(0.0, num("b"))), static_cast<float>(num("x")), static_cast<float>(num("y")),
@@ -949,6 +1139,8 @@ inline void threadFunc(void*) {
     int day = 0;
     std::string name, hbPath, albumNewest, serverKey;
     std::vector<std::string> msgs;
+    NoticeTail notices;
+    u64 noticesAt = 0;
     auto now = msNow;
     g_inbox.clear();
     g_joined.clear();
@@ -1132,6 +1324,13 @@ inline void threadFunc(void*) {
                     alerts.swap(achievements_watch::g_alerts);
                 }
                 for (const std::string& a : alerts) gw.sendText("{\"type\":\"alert\",\"text\":" + jsonText(a) + "}");
+            }
+            if (!phones) { // (measured again when one comes: what was logged before isn't news)
+                notices.at = -1;
+                g_restore.clear();
+            } else if (t >= noticesAt) {
+                noticesAt = t + 3000;
+                sendNotices(gw, notices);
             }
             if (g_screenWanted.load() && now() > g_screenUntil) g_screenWanted.store(false); // (the phone stopped asking)
             if (const u32 rc = g_screenError.exchange(0)) {
