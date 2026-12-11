@@ -52,6 +52,11 @@ static bool g_avmReady = false;
 static bool g_psmReady = false;
 static std::atomic<bool> g_sleepInProgress{false};
 static uint64_t g_sleepStartedAt = 0; // (tick of the last sleep request, for checkMissedWake)
+// After a wake straight back into the game, HOME getting the foreground before
+// this tick gives it back to the game (lock_screen::returnFocusToApp).
+static uint64_t g_wakeRefocusUntil = 0;
+static constexpr u64 kWakeRefocusNs = 3'000'000'000ULL;
+
 
 static bool g_hidReady = false;
 
@@ -1240,6 +1245,7 @@ static void openMenuFromHome(const char* source) {
     cancelViewPolling("home");
 
     if (g_sleepInProgress) return;
+    g_wakeRefocusUntil = 0; // HOME wanted: the game doesn't take the foreground back
     if (g_pendingHomeMenuLaunch) {
         switchu::FileLog::log("[%s] HOME ignored: foreground handoff already pending", source);
         return;
@@ -1433,8 +1439,11 @@ static void finishSleepSequence() {
         return;
     }
     if (target == lock_screen::WakeTarget::Application) {
-        if (daemon::app::hasForeground() || R_SUCCEEDED(daemon::app::resume())) {
+        // Asked for even when the session says the game has it: after the sleep the
+        // system may have left it with HOME, the game then frozen on screen (#101).
+        if (R_SUCCEEDED(daemon::app::refocus())) {
             g_systemHasForeground = false;
+            g_wakeRefocusUntil = armGetSystemTick() + armNsToTicks(kWakeRefocusNs);
             startHomebrewPlayClock();
             return;
         }
@@ -1478,6 +1487,17 @@ static bool handleAppletMessages() {
         if (!g_systemHasForeground)
             g_pendingHomeMenuRetryAt = 0;
         g_systemHasForeground = true;
+        if (g_wakeRefocusUntil) {
+            const bool inWindow = armGetSystemTick() < g_wakeRefocusUntil;
+            if (!inWindow || g_pendingHomeMenuLaunch) g_wakeRefocusUntil = 0;
+            if (lock_screen::returnFocusToApp(inWindow, g_pendingHomeMenuLaunch,
+                    daemon::menu_la::isActive(), daemon::app::isRunning())) {
+                g_wakeRefocusUntil = 0;
+                const Result focusRc = daemon::app::refocus();
+                switchu::FileLog::log("[power] wake: foreground back to the game rc=0x%X", focusRc);
+                if (R_SUCCEEDED(focusRc)) g_systemHasForeground = false;
+            }
+        }
         daemon::lifecycle::manager().record(daemon::lifecycle::Event::HomeForeground,
             armGetSystemTick(), daemon::lifecycle::Component::HomeMenu,
             daemon::lifecycle::State::Active);

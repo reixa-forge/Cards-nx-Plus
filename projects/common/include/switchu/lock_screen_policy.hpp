@@ -14,6 +14,14 @@ constexpr WakeTarget wakeTarget(bool lockEnabled, bool menuActive, bool applicat
     return applicationRunning ? WakeTarget::Application : WakeTarget::Menu;
 }
 
+// Woken straight back into the game: HOME getting the foreground in the next
+// seconds (the system hands it over after the sleep) gives it back to the game,
+// unless HOME is wanted (a menu on its way or open). Left with HOME, the game
+// stayed on screen out of focus, paused: "frozen" (CardsNX#101).
+constexpr bool returnFocusToApp(bool inWakeWindow, bool menuPending, bool menuActive, bool applicationRunning) {
+    return inWakeWindow && !menuPending && !menuActive && applicationRunning;
+}
+
 class ControllerNoticeGate {
 public:
     // Always adopt the latest baseline, including rail/wake reconnections

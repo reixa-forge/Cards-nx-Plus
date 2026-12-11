@@ -24,6 +24,15 @@ int main() {
     static_assert(static_cast<unsigned>(switchu::smi::MenuStartMode::WakeUp) == 3);
     static_assert(sizeof(switchu::smi::SystemStatus) == 80);
 
+    // Woken straight into the game: HOME taking the foreground gives it back (#101)...
+    assert(returnFocusToApp(true, false, false, true));
+    // ...not after the window, nor when HOME is wanted, nor with no game.
+    assert(!returnFocusToApp(false, false, false, true));
+    assert(!returnFocusToApp(true, true, false, true));  // a menu on its way (HOME pressed, lock)
+    assert(!returnFocusToApp(true, false, true, true));  // the menu is open
+    assert(!returnFocusToApp(true, false, false, false)); // the game closed meanwhile
+    static_assert(returnFocusToApp(true, false, false, true));
+
     ControllerNoticeGate gate;
     assert(gate.observe(0, false, false) == 0); // initial state is silent
     assert(gate.observe(1, true, false) == 0);  // reconnect while locked

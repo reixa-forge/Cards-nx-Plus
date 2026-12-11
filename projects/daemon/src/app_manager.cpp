@@ -363,6 +363,24 @@ Result ApplicationSession::resume() {
     return 0;
 }
 
+// After a sleep the system can leave the foreground with HOME while this session
+// still says the game has it: the game stays on screen but out of focus, paused
+// ("frozen", CardsNX#101). Asked for again here, whatever the session believes;
+// asking while it already has it does nothing.
+Result ApplicationSession::refocus() {
+    if (m_state == SessionState::Foreground && appletApplicationActive(&m_application)) {
+        appletUnlockForeground();
+        const Result rc = appletApplicationRequestForApplicationToGetForeground(&m_application);
+        if (R_FAILED(rc)) {
+            m_lastResult = rc;
+            switchu::FileLog::log("[app] session=%lu refocus FAIL rc=0x%X",
+                                  static_cast<unsigned long>(m_sessionId), rc);
+        }
+        return rc;
+    }
+    return resume();
+}
+
 Result ApplicationSession::terminate() {
     if (!isRunning() && !appletApplicationActive(&m_application)) {
         resetToIdle();
@@ -449,6 +467,7 @@ Result launch(std::uint64_t titleId, AccountUid uid) {
     return session().launch(titleId, uid);
 }
 Result resume() { return session().resume(); }
+Result refocus() { return session().refocus(); }
 Result terminate() { return session().terminate(); }
 Result kill() { return session().kill(); }
 Result areLibraryAppletsLeft(bool* out) { return session().areLibraryAppletsLeft(out); }

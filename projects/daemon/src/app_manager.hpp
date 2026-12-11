@@ -37,6 +37,7 @@ public:
 
     Result launch(std::uint64_t titleId, AccountUid uid);
     Result resume();
+    Result refocus(); // after a sleep: the game (even "in front" already) asked for the foreground again
     Result terminate();
     Result kill(); // HomeNX: terminate now, no graceful-exit wait
     Result requestExitLibraryAppletOrTerminate(std::uint64_t timeoutNs);
@@ -77,6 +78,7 @@ SessionSnapshot snapshot();
 Event* stateChangedEvent();
 Result launch(std::uint64_t titleId, AccountUid uid);
 Result resume();
+Result refocus();
 Result terminate();
 Result kill();
 Result areLibraryAppletsLeft(bool* out);
