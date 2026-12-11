@@ -15859,6 +15859,7 @@ void CardsActivity::crossInfoFacts() {
     m_crossFacts = {};
     m_crossFacts.id = g->id;
     if (g->homebrew || !g->action.empty()) return;
+    askCrossUpdate(g->id);
     const ach::Earned earned = ach::load();
     const switchu::packs::Pack pack = switchu::packs::load(g->id);
     for (const switchu::packs::Achievement& p : pack.list) {
@@ -15872,6 +15873,55 @@ void CardsActivity::crossInfoFacts() {
             ++m_crossFacts.achTotal;
             m_crossFacts.achEarned += earned.when.count(ach::key(g->id, m.id)) || ach::progress(m, play) >= 1.f ? 1 : 0;
         }
+}
+
+// Where it's installed, and whether Nintendo has a newer version than the one here (the
+// version list the console keeps, from when it was last online). One at a time; a game
+// chosen meanwhile is asked for when this one is in.
+void CardsActivity::askCrossUpdate(std::uint64_t id) {
+    if (m_crossUpd.id == id || m_crossUpdJob.valid()) return;
+    m_crossUpdJob = std::async(std::launch::async, [id]() {
+        offScreenCore();
+        CrossUpdate u;
+        u.id = id;
+        if (R_SUCCEEDED(nsInitialize())) {
+            bool console = false, sd = false, card = false, any = false;
+            u32 installed = 0;
+            s32 count = 0, offset = 0;
+            do {
+                NsApplicationContentMetaStatus st[64]{};
+                if (R_FAILED(nsListApplicationContentMetaStatus(id, offset, st, 64, &count)) || count <= 0 || count > 64) break;
+                for (s32 i = 0; i < count; ++i) {
+                    console |= st[i].storageID == NcmStorageId_BuiltInUser;
+                    sd |= st[i].storageID == NcmStorageId_SdCard;
+                    card |= st[i].storageID == NcmStorageId_GameCard;
+                    if (st[i].meta_type == NcmContentMetaType_Application || st[i].meta_type == NcmContentMetaType_Patch) {
+                        installed = std::max(installed, st[i].version);
+                        any = true;
+                    }
+                }
+                offset += count;
+            } while (count == 64);
+            nsExit();
+            u.where = console && sd ? "Console + microSD" : console ? "Console memory" : sd ? "microSD card" : card ? "Game card" : "";
+            if (any && R_SUCCEEDED(avmInitialize())) {
+                AvmVersionListEntry e{};
+                if (R_SUCCEEDED(avmGetVersionListEntry(id, &e)) && e.application_id == id && e.version > 0)
+                    u.update = e.version > installed ? "Update available" : "Up to date";
+                avmExit();
+            }
+        }
+        threadDone();
+        return u;
+    });
+}
+
+void CardsActivity::takeCrossUpdate() {
+    if (!m_crossUpdJob.valid() || m_crossUpdJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    m_crossUpd = m_crossUpdJob.get();
+    app().requestRedraw();
+    if (m_crossInfo)
+        if (const Game* g = current(); g && g->id != m_crossUpd.id && !g->homebrew && g->action.empty()) askCrossUpdate(g->id);
 }
 
 std::vector<CardsActivity::CrossItem> CardsActivity::crossInfoActions() {
@@ -15898,6 +15948,7 @@ std::vector<CardsActivity::CrossItem> CardsActivity::crossInfoActions() {
 // one; up / down scroll the description; L / R (ZL / ZR) the game before or
 // after (the panel stays); B or + closes it.
 void CardsActivity::updateCrossInfo() {
+    takeCrossUpdate();
     auto& in = app().input();
     using B = nxui::Button;
     if (in.isDown(B::B) || in.isDown(B::Plus) || games().empty()) {
@@ -16239,9 +16290,11 @@ void CardsActivity::drawCrossInfo(nxui::Renderer& r) {
     if (info && !info->rating.empty()) facts.push_back({tr("Rating"), info->rating});
     if (m_settings.players && !g.homebrew) facts.push_back({tr("Online now"), std::to_string(onlineOf(g))});
     if (const std::string d = discordPlaying(g); !d.empty()) facts.push_back({tr("Discord"), d});
+    if (m_crossUpd.id == g.id && !m_crossUpd.update.empty()) facts.push_back({tr("Update"), tr(m_crossUpd.update)});
+    if (m_crossUpd.id == g.id && !m_crossUpd.where.empty()) facts.push_back({tr("Stored on"), tr(m_crossUpd.where)});
     if (m_crossFacts.id == g.id && m_crossFacts.achTotal > 0)
         facts.push_back({tr("Achievements"), std::to_string(m_crossFacts.achEarned) + " / " + std::to_string(m_crossFacts.achTotal)});
-    if (facts.size() > 9) facts.resize(9);
+    if (facts.size() > 12) facts.resize(12); // (four rows at most: the description scrolls under them)
     const float colW = cw / 3.f;
     for (size_t i = 0; i < facts.size(); ++i) {
         const float fx = x + static_cast<float>(i % 3) * colW;

@@ -399,6 +399,12 @@ private:
     int m_crossInfoSel = 0;
     struct CrossFacts { std::uint64_t id = 0; int achEarned = 0, achTotal = 0; };
     CrossFacts m_crossFacts;      // (achievements read from the SD card once per game, not each frame)
+    // The details' storage and update (ns, and the console's version list from Nintendo, on a thread).
+    struct CrossUpdate { std::uint64_t id = 0; std::string where, update; };
+    CrossUpdate m_crossUpd;
+    std::future<CrossUpdate> m_crossUpdJob;
+    void askCrossUpdate(std::uint64_t id);
+    void takeCrossUpdate();
     void openCrossInfo();
     void crossInfoFacts();
     std::vector<CrossItem> crossInfoActions();
