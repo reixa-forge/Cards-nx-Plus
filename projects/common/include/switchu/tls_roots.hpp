@@ -102,7 +102,13 @@ inline CURLcode perform(CURL* c, const std::string& url, const std::string& cert
                 hosts()[host].file = file;
                 return rc;
             }
-            if (!certRefused(rc)) break; // not the certificate (the network): no use trying more
+            if (!certRefused(rc)) { // not the certificate (the network): no use trying more now,
+                // but they're tried again next time. Left "tried", a host the console's store
+                // refuses stayed refused for the whole session after one network blip.
+                std::lock_guard<std::mutex> lk(hostsMutex());
+                hosts()[host].tried = false;
+                break;
+            }
         }
     }
     use({});
@@ -130,4 +136,16 @@ inline void noteFailure(const std::string& url, CURLcode rc, const char* logPath
     }
 }
 
+// The first HTTP refusal per host and status (an API's 403, 429, 5xx), for the next bug report.
+inline void noteStatus(const std::string& url, long status, const char* logPath) {
+    static std::mutex mu;
+    static std::set<std::string> noted;
+    const std::string key = hostOf(url) + "#" + std::to_string(status);
+    std::lock_guard<std::mutex> lk(mu);
+    if (!noted.insert(key).second) return;
+    if (std::FILE* f = std::fopen(logPath, "a")) {
+        std::fprintf(f, "%s: HTTP %ld\n", hostOf(url).c_str(), status);
+        std::fclose(f);
+    }
+}
 } // namespace switchu::tls

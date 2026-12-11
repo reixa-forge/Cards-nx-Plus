@@ -1,4 +1,5 @@
 #include "Library.hpp"
+#include <switchu/steamgriddb_status.hpp>
 #include "Settings.hpp"
 
 #include <switch.h>
@@ -75,6 +76,7 @@ size_t toString(char* p, size_t size, size_t n, void* user) {
 }
 
 thread_local CURL* t_curl = nullptr; // each worker's: its connections stay open
+thread_local int t_lastCurlError = 0; // get()'s curl error, when no answer came (0: none)
 
 // GET, the body in `out`; the HTTP status (0: no answer).
 // quiet: a URL with a login in it is never written to net.log.
@@ -102,8 +104,12 @@ long get(const std::string& url, std::string& out, const std::vector<std::string
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
     long status = 0;
     CURLcode rc = switchu::tls::perform(c, url, std::string(kAssets) + "certs/", [&out]() { out.clear(); });
+    t_lastCurlError = static_cast<int>(rc);
     if (rc == CURLE_OK) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
     else switchu::tls::noteFailure(quiet ? url.substr(0, url.find('?')) : url, rc, "sdmc:/config/CardsNX/net.log"); // (for the next bug report)
+    // An API's refusals too (SteamGridDB's 403 from its firewall, 429, 5xx): "didn't answer" told nothing.
+    if (status >= 400 && url.find("/api/") != std::string::npos)
+        switchu::tls::noteStatus(url, status, "sdmc:/config/CardsNX/net.log");
     curl_slist_free_all(list);
     return status;
 }
@@ -1244,8 +1250,9 @@ unsigned char* decodePicture(const unsigned char* data, int size, int& w, int& h
 
 long steamGridDbCheck(const std::string& key) {
     std::string body;
-    return get(std::string(kSteamGridDb) + "/search/autocomplete/mario", body,
-               {"Authorization: Bearer " + key, "Accept: application/json"});
+    const long status = get(std::string(kSteamGridDb) + "/search/autocomplete/mario", body,
+                            {"Authorization: Bearer " + key, "Accept: application/json"});
+    return switchu::steamgriddb::encode(status, t_lastCurlError); // (no answer: minus curl's error)
 }
 
 namespace {

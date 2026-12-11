@@ -16,6 +16,7 @@
 #include <nxui/core/ThreadPool.hpp>
 #include <nxui/third_party/stb/stb_image.h>
 #include <switchu/find_controllers.hpp>
+#include <switchu/steamgriddb_status.hpp>
 #include <nxui/widgets/Widget.hpp>
 #include <switch.h>
 #include "../../updater/src/Catalog.hpp"
@@ -13034,14 +13035,36 @@ void CardsActivity::onUpdate(float dt) {
                             : "It couldn't be sent. It's on the SD card: HomeNX-bug-report.zip");
     }
     if (m_keyCheckJob.valid() && m_keyCheckJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        const long status = m_keyCheckJob.get();
-        if (status == 200) {
-            say("The key works: pictures from SteamGridDB load now.");
-            forgetAllArt(false); // (the cards shown now came without it)
-        } else if (status == 401 || status == 403) {
-            say("SteamGridDB refused this key. Copy it again from steamgriddb.com > Preferences > API.");
-        } else {
-            say("SteamGridDB didn't answer. Check the internet connection and try again.");
+        const long code = m_keyCheckJob.get();
+        using switchu::steamgriddb::KeyCheck;
+        // Each failure says why: "check the internet" was shown even when it worked (#96, #97).
+        switch (switchu::steamgriddb::classifyEncoded(code)) {
+            case KeyCheck::Works:
+                say("The key works: pictures from SteamGridDB load now.");
+                forgetAllArt(false); // (the cards shown now came without it)
+                break;
+            case KeyCheck::Refused:
+                say("SteamGridDB refused this key. Copy it again from steamgriddb.com > Preferences > API.");
+                break;
+            case KeyCheck::RateLimited:
+                say("SteamGridDB is getting too many requests. Try again in a minute.");
+                break;
+            case KeyCheck::ServerError:
+                say(trf("SteamGridDB is having trouble (error {code}). Try again later.", {std::to_string(code)}));
+                break;
+            case KeyCheck::NoDns:
+                say("steamgriddb.com wasn't found. Check the internet connection, or a DNS or hosts file that blocks it.");
+                break;
+            case KeyCheck::NoConnection:
+                say("SteamGridDB couldn't be reached. Check the internet connection and try again.");
+                break;
+            case KeyCheck::Certificate:
+                say("The secure connection to SteamGridDB was refused. Check the console's date and time.");
+                break;
+            case KeyCheck::Other:
+                say(trf("SteamGridDB didn't answer (error {code}). It's noted in config/CardsNX/net.log.",
+                        {std::to_string(code)}));
+                break;
         }
     }
     // The game you came back from in its place before anything shows where it is: at once
