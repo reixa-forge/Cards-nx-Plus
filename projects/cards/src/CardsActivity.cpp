@@ -10467,30 +10467,8 @@ void CardsActivity::buildSettings() {
         [this, save]() { m_settings.listPlayed = !m_settings.listPlayed; save(); }, "When each game was last played, under its name"));
     m_sheet.push_back(std::move(listTab));
 
-    // Signal and Paper (where Timeline was): themes for the whole screen. They're Cards > Style's
-    // last two, so on here also puts the Cards layout on; off goes back to the Default style.
-    auto themeToggle = [this, save, refade](int style) {
-        return [this, save, refade, style]() {
-            const bool on = m_settings.style == style && layout::current(m_settings) == layout::Layout::Cards;
-            if (!on && layout::current(m_settings) != layout::Layout::Cards) setLayout(layout::Layout::Cards);
-            m_settings.style = on ? 0 : style;
-            applyLayout(m3(), halo(), m_settings.gameStyle);
-            if (!on) m_zone = Zone::Cards;
-            refade();
-            save();
-        };
-    };
-    auto isTheme = [this](int style) {
-        return [this, style]() { return m_settings.style == style && layout::current(m_settings) == layout::Layout::Cards; };
-    };
-    Section signalTab{"Signal", "trend", {}};
-    signalTab.rows.push_back(toggle("Signal", isTheme(kStyleSignal), themeToggle(kStyleSignal),
-        "A whole new look: graphite and orange, a status rail on the right, your games in a strip, pages as tabs"));
-    m_sheet.push_back(std::move(signalTab));
-    Section paperTab{"Paper", "photo", {}};
-    paperTab.rows.push_back(toggle("Paper", isTheme(kStylePaper), themeToggle(kStylePaper),
-        "A whole new look: paper and ink, a masthead, your games as prints, buttons along the foot"));
-    m_sheet.push_back(std::move(paperTab));
+    // (Signal and Paper had tabs of their own here: they're Home styles now, Settings > Customisation >
+    // Home style, in every layout.)
 
     Section spacesTab{"Spaces", "cube", {}};
     spacesTab.rows.push_back(toggle("Spaces", isLayout(layout::Layout::Spaces), layoutToggle(layout::Layout::Spaces),
