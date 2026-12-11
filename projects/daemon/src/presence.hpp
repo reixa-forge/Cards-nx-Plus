@@ -16,6 +16,8 @@
 #include <switchu/file_log.hpp>
 #include <switchu/tls_roots.hpp>
 
+#include "discord_overlay.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdarg>
@@ -24,6 +26,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <new>
@@ -573,6 +576,72 @@ inline bool ensureNet() {
     return up;
 }
 
+// The in-game Discord overlay's requests (discord_overlay.hpp): looked for once a second, four times
+// a second for a minute after one (the overlay is open then). One at a time, on this thread (its
+// network and curl; the daemon has a socket session for it).
+inline u64 g_overlayFastUntil = 0;
+
+inline void writeAnswer(const std::string& text) {
+    namespace ov = discordoverlay;
+    const std::string part = std::string(ov::kAnswer) + ".part";
+    if (FILE* f = std::fopen(part.c_str(), "wb")) {
+        std::fwrite(text.data(), 1, text.size(), f);
+        std::fclose(f);
+        std::remove(ov::kAnswer); // (FAT: no rename over a file)
+        std::rename(part.c_str(), ov::kAnswer);
+    }
+}
+
+inline void serveOverlay(const Config& cfg, bool& netUp, u64 t) {
+    namespace ov = discordoverlay;
+    static u64 checkAt = 0;
+    if (t < checkAt) return;
+    checkAt = t + (t < g_overlayFastUntil ? 250 : 1000);
+    struct stat st{};
+    if (::stat(ov::kRequest, &st) != 0) return;
+    std::string file;
+    if (st.st_size > 0 && st.st_size <= 8192)
+        if (FILE* f = std::fopen(ov::kRequest, "rb")) {
+            file.resize(static_cast<size_t>(st.st_size));
+            file.resize(std::fread(file.data(), 1, file.size(), f));
+            std::fclose(f);
+        }
+    std::remove(ov::kRequest);
+    g_overlayFastUntil = t + 60000;
+    ov::Request r;
+    if (!ov::parseRequest(file, r)) {
+        writeAnswer(ov::answer(r.id, "error That request wasn't understood."));
+        return;
+    }
+    std::string lists;
+    if (std::ifstream f{ov::kLists, std::ios::binary}) lists.assign(std::istreambuf_iterator<char>(f), {});
+    if (r.op == "list") {
+        const std::string lines = ov::listLines(lists);
+        writeAnswer(lines.empty() ? ov::answer(r.id, "error No chats yet: open Discord on HOME once.") : ov::answer(r.id, "ok", lines));
+        return;
+    }
+    if (cfg.token.empty()) {
+        writeAnswer(ov::answer(r.id, "error Sign in to Discord on HOME first."));
+        return;
+    }
+    if (!netUp) netUp = ensureNet();
+    if (!netUp) {
+        writeAnswer(ov::answer(r.id, "error No internet connection."));
+        return;
+    }
+    plog("overlay: %s", r.op.c_str());
+    const std::string path = "/channels/" + r.channel + "/messages";
+    if (r.op == "send") {
+        const bool sent = !api(cfg.token, path, ov::sendBody(r.text)).empty();
+        writeAnswer(ov::answer(r.id, sent ? "ok" : "error Discord didn't take the message."));
+        return;
+    }
+    std::string lines;
+    bool ok = ov::messageLines(api(cfg.token, path + "?limit=" + std::to_string(ov::kMessages)), ov::myId(lists), lines);
+    if (!ok) ok = ov::messageLines(api(cfg.token, path + "?limit=8"), ov::myId(lists), lines); // (big ones: fewer)
+    writeAnswer(ok ? ov::answer(r.id, "ok", lines) : ov::answer(r.id, "error Discord didn't answer."));
+}
+
 inline void threadFunc(void*) {
     bool netUp = false, pmUp = false;
     Gateway gw;
@@ -608,6 +677,7 @@ inline void threadFunc(void*) {
             cfg = readConfig();
             cfgAt = t + 15000;
         }
+        serveOverlay(cfg, netUp, t); // (the in-game Discord overlay)
         const u64 tid = pmUp ? runningGame() : 0;
         if (!cfg.enabled || cfg.token.empty() || tid == 0) { // nothing to show: signed out (the status goes)
             if (gw.isOpen()) {
@@ -616,7 +686,7 @@ inline void threadFunc(void*) {
                 plog("game closed: signed out");
             }
             shownTid = 0;
-            svcSleepThread(1'000'000'000ULL);
+            svcSleepThread(t < g_overlayFastUntil ? 250'000'000ULL : 1'000'000'000ULL);
             continue;
         }
         if (tid != startedTid) { // a game started: its name, when, and the account's own status

@@ -33,6 +33,12 @@ echo 'Home layout tests passed.'
 c++ -std=gnu++20 -Iprojects/cards/src -I"$json_include" "${sanitizer_flags[@]}" tests/theme_packs_test.cpp -o "$test_dir/theme-packs-test"
 ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/theme-packs-test"
 echo 'Theme pack tests passed.'
+c++ -std=gnu++20 -Iprojects/daemon/src -I"$json_include" "${sanitizer_flags[@]}" tests/discord_overlay_test.cpp -o "$test_dir/discord-overlay-test"
+ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/discord-overlay-test"
+echo 'Discord overlay bridge tests passed.'
+c++ -std=gnu++20 -Iprojects/discord/overlay/source "${sanitizer_flags[@]}" tests/discord_chat_model_test.cpp -o "$test_dir/discord-chat-test"
+ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/discord-chat-test"
+echo 'Discord overlay chat tests passed.'
 c++ -std=gnu++20 -Iprojects/cards/src \
     "${sanitizer_flags[@]}" tests/menu_motion_test.cpp -o "$test_dir/menu-motion-test"
 ASAN_OPTIONS=detect_leaks=0 timeout --kill-after=5s 20s "$test_dir/menu-motion-test"
