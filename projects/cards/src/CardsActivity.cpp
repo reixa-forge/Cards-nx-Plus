@@ -438,7 +438,26 @@ std::string setCompanion(bool on) { // (a new key the first time) the key
 
 // The companion app's changes to the settings: HOME's daemon leaves them in
 // config/CardsNX/companion_set.json. Taken into `s` (and saved), then the file goes; true if there were some.
-bool takePhoneSettings(Settings& s) {
+// *games: the games' order or names changed too (or everything did: a restore), for the lists.
+bool takePhoneSettings(Settings& s, bool* games = nullptr) {
+    // The companion's Back up / Restore: a whole settings.json the daemon checked, in place of ours
+    // (ours kept as settings.before-restore.json).
+    constexpr const char* kRestore = "sdmc:/config/CardsNX/companion_restore.json";
+    struct stat st{};
+    if (::stat(kRestore, &st) == 0) {
+        std::error_code ec;
+        std::filesystem::copy_file(Settings::kPath, "sdmc:/config/CardsNX/settings.before-restore.json",
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+        std::remove(Settings::kPath);
+        if (std::rename(kRestore, Settings::kPath) == 0) {
+            s.load();
+            if (games) *games = true;
+            std::remove("sdmc:/config/CardsNX/companion_set.json"); // (older than the restore)
+            return true;
+        }
+        std::filesystem::copy_file("sdmc:/config/CardsNX/settings.before-restore.json", Settings::kPath, ec); // (ours back)
+        std::remove(kRestore);
+    }
     constexpr const char* kPhone = "sdmc:/config/CardsNX/companion_set.json";
     const std::string taking = std::string(kPhone) + ".taking"; // (moved first: a change made meanwhile stays for next time)
     if (std::rename(kPhone, taking.c_str()) != 0) return false;
@@ -472,6 +491,26 @@ bool takePhoneSettings(Settings& s) {
     flag("shuffle", s.shuffle);
     flag("sounds", s.sounds);
     flag("notificationCards", s.notificationCards);
+    // The companion's Arrange and Rename (ids: 16 hex digits).
+    auto isId = [](const std::string& k) {
+        return k.size() == 16 && std::all_of(k.begin(), k.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
+    };
+    if (j.contains("orderGames") && j["orderGames"].is_array()) {
+        std::vector<std::string> order;
+        for (const auto& v : j["orderGames"])
+            if (v.is_string() && isId(v.get<std::string>())) order.push_back(v.get<std::string>());
+        s.order[0] = std::move(order);
+        s.sort = 3; // (My order)
+        if (games) *games = true;
+    }
+    if (j.contains("names") && j["names"].is_object())
+        for (const auto& [k, v] : j["names"].items()) {
+            if (!isId(k) || !v.is_string()) continue;
+            const std::string name = v.get<std::string>().substr(0, 128);
+            if (name.empty()) s.names.erase(k);
+            else s.names[k] = name;
+            if (games) *games = true;
+        }
     s.save();
     return true;
 }
@@ -4369,8 +4408,14 @@ void CardsActivity::pumpDaemon() {
                             }
                 break;
             }
-            case M::CompanionSettings: // the companion app changed some settings: in use now
-                if (takePhoneSettings(m_settings)) {
+            case M::CompanionSettings: { // the companion app changed some settings: in use now
+                bool games = false;
+                if (takePhoneSettings(m_settings, &games)) {
+                    if (games) { // its names and its order on the Games page (or a whole restore)
+                        applyNames();
+                        sortGames(m_settings.sort, true);
+                        saveLists(m_pages[kGames], homebrewToSave());
+                    }
                     applyLayout(m3(), halo(), m_settings.gameStyle);
                     applyTheme();
                     m_clock24 = m_settings.clock24;
@@ -4379,6 +4424,7 @@ void CardsActivity::pumpDaemon() {
                     m_audio.setSounds(m_settings.sounds, m_settings.soundVolume);
                 }
                 break;
+            }
             case M::BatteryStatusChanged: {
                 m_battery = std::to_string(switchu::smi::batteryPayloadPercentage(n.payload)) + "%";
                 const bool charging = switchu::smi::batteryPayloadCharging(n.payload);
