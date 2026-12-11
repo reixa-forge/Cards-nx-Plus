@@ -1049,6 +1049,10 @@ private:
     // (Soft is Material 3's layout in its own look.) Only with the Cards home layout:
     // the Wheel, Grid, Channels and the cross view (homenx) draw their own way.
     bool m3() const { return m_settings.style >= 1 && m_settings.style <= 3 && !m_settings.gameStyle && layout::current(m_settings) == layout::Layout::Cards; }
+    // The style's look in every layout (colours, surfaces, menus, Settings, popups); m3() and themed()
+    // are its whole home screen (rail, bar, panel, places), which only the Cards layout has.
+    bool m3Look() const { return m_settings.style >= 1 && m_settings.style <= 3 && !m_settings.gameStyle; }
+    bool themeLook() const { return m_settings.style >= 4 && !m_settings.gameStyle; } // (kStyleSignal: below)
     bool soft() const { return m_settings.style == 2; }
     bool snow() const { return m_settings.style == 3; } // (Snow: Material 3's layout, black and white only)
     // Settings > Cards > Style > Signal / Paper (styles 4, 5): themes that change the whole home
@@ -1062,6 +1066,9 @@ private:
         nxui::Color ground, surface, raised, ink, muted, accent, onAccent, line, live;
     };
     const ThemeInk& themeInk() const;
+    // themeInk(), but Paper away from the Cards layout is dark (the other layouts draw white text):
+    // ink for the ground and surfaces, its paper for the text, vermilion as ever.
+    const ThemeInk& lookInk() const;
     void loadThemeFonts();
     nxui::Font m_fSigBig, m_fSigHead, m_fSigTab, m_fSigMono, m_fPapBig, m_fPapHead, m_fPapItalic, m_fPapSmall;
     bool m_sigFonts = false, m_papFonts = false;

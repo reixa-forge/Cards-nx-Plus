@@ -1357,7 +1357,7 @@ const Game* CardsActivity::current() {
 
 void CardsActivity::applyTheme() {
     m_theme = nxui::Theme::dark();
-    if (m3()) { // Material 3 / Soft / Snow: solid surfaces, no glass edge, its colours
+    if (m3Look()) { // Material 3 / Soft / Snow: solid surfaces, no glass edge, its colours
         m_theme.panelBase = m_m3.surfaceC.withAlpha(1.f);
         m_theme.panelBorder = nxui::Color(0.f, 0.f, 0.f, 0.f);
         m_theme.panelHighlight = nxui::Color(0.f, 0.f, 0.f, 0.f);
@@ -1441,8 +1441,8 @@ nxui::Color CardsActivity::accent(float a) const {
                                             nxui::Color(0.84f, 0.f, 0.11f, 1.f), nxui::Color(0.96f, 0.92f, 0.8f, 1.f)};
         return kRing[std::clamp(gs, 0, 4)].withAlpha(a);
     }
-    if (themed()) return themeInk().accent.withAlpha(a); // Signal's orange, Paper's vermilion
-    if (m3() && m_m3Seed.a > 0.f) return m_m3.primary.withAlpha(a); // Material 3: from the chosen cover
+    if (themeLook()) return lookInk().accent.withAlpha(a); // Signal's orange, Paper's vermilion
+    if (m3Look() && m_m3Seed.a > 0.f) return m_m3.primary.withAlpha(a); // Material 3: from the chosen cover
     const int i = std::clamp(m_settings.accent, 0, kAccentCount - 1);
     if (i == kAccentCount - 1) // Custom
         return nxui::Color(static_cast<float>(m_settings.accentR) / 100.f, static_cast<float>(m_settings.accentG) / 100.f,
@@ -1459,7 +1459,7 @@ nxui::Color CardsActivity::onAccent(float a) const {
 }
 
 nxui::Color CardsActivity::glassTint(float a) const {
-    if (themed()) return themeInk().raised.withAlpha(std::min(1.f, 0.9f * a));
+    if (themeLook()) return lookInk().raised.withAlpha(std::min(1.f, 0.9f * a));
     switch (m_settings.glass) {
         case 0: return nxui::Color(0.20f, 0.23f, 0.30f, 0.16f * a);
         case 2: return nxui::Color(0.05f, 0.06f, 0.09f, 0.55f * a);
@@ -5425,7 +5425,7 @@ void CardsActivity::drawIntro(nxui::Renderer& r) {
     const int at = std::clamp(m_introPage, 0, static_cast<int>(steps.size()) - 1);
     const IntroStep step = steps[(size_t)at];
     const float a = easeOut(m_introIn), e = easeOut(m_introStepIn);
-    const bool md = m3();
+    const bool md = m3Look();
     const nxui::Color ink = md ? m_m3.onSurface : kWhite, quiet = md ? m_m3.onSurfaceVar : kMuted;
     const nxui::Color hue = md ? m_m3.primary : accent();
     const float spin = m_settings.motion ? m_decoTime * 0.3f : 0.f, rise = 34.f * (1.f - e), ea = e * a;
@@ -5517,7 +5517,7 @@ void CardsActivity::drawIntro(nxui::Renderer& r) {
         }
         case kIntroStyle: { // the three styles side by side, the chosen one lifted; it's applied as you choose
             centred(m_fHead, "Pick a style", 110.f + rise, ink.withAlpha(ea));
-            centred(m_fBody, "It changes as you choose. Settings > Cards > Style changes it later.", 156.f + rise, quiet.withAlpha(ea));
+            centred(m_fBody, "It changes as you choose. Settings > Customisation > Home style changes it later.", 156.f + rise, quiet.withAlpha(ea));
             constexpr float kTileW = kStyles <= 4 ? 260.f : 182.f, kTileGap = kStyles <= 4 ? 20.f : 22.f;
             const float x0 = 640.f - (kTileW * kStyles + kTileGap * (kStyles - 1)) * 0.5f;
             for (int i = 0; i < kStyles; ++i) {
@@ -6427,7 +6427,7 @@ void CardsActivity::drawProfile(nxui::Renderer& r) {
     }
 #endif
     const float a = easeOut(m_profileIn);
-    const bool md = m3();
+    const bool md = m3Look();
     const nxui::Color ink = md ? m_m3.onSurface : kWhite, quiet = md ? m_m3.onSurfaceVar : kMuted;
     const nxui::Color hue = md ? m_m3.primary : accent();
     const nxui::Color tile = md ? m_m3.surfaceHigh : nxui::Color(1.f, 1.f, 1.f, 0.07f);
@@ -6749,7 +6749,7 @@ void CardsActivity::updateTrophies() {
 void CardsActivity::drawTrophies(nxui::Renderer& r) {
     if (!m_trophyOpen) return;
     const float a = easeOut(m_trophyIn);
-    const bool md = m3();
+    const bool md = m3Look();
     const nxui::Color ink = md ? m_m3.onSurface : kWhite, quiet = md ? m_m3.onSurfaceVar : kMuted;
     const nxui::Color hue = md ? m_m3.primary : accent();
     const nxui::Color tile = md ? m_m3.surfaceHigh : nxui::Color(1.f, 1.f, 1.f, 0.07f);
@@ -6892,7 +6892,7 @@ void CardsActivity::drawTrophyToast(nxui::Renderer& r) {
         return;
     }
     const TrophyToast& t = m_trophyToasts.front();
-    const bool md = m3();
+    const bool md = m3Look();
     const float in = m_settings.motion ? easeOutBack(age / 0.5f) : 1.f, out = m_settings.motion ? easeIn((age - 3.9f) / 0.5f) : 0.f;
     const nxui::Rect card{640.f - 270.f, -100.f + 124.f * in - 130.f * out, 540.f, 92.f};
     const nxui::Color gold = tierColour(t.tier);
@@ -8218,7 +8218,7 @@ bool CardsActivity::powerTouch() {
 
 void CardsActivity::drawPower(nxui::Renderer& r) {
     if (!m_powerOpen) return;
-    if (m3()) return drawPowerM3(r);
+    if (m3Look()) return drawPowerM3(r);
     const float a = easeOut(m_powerIn);
     const float ring = 0.8f + 0.2f * std::sin(m_decoTime * 5.f);
     r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.5f * a));
@@ -9433,7 +9433,7 @@ void CardsActivity::drawMusic(nxui::Renderer& r) {
     for (int i = 0; i < 8; ++i) bass += m_viz[(size_t)i] / 8.f;
     m_musicBass += (bass - m_musicBass) * 0.25f;
     // The look: Material 3, Soft and Snow take their colours here too (as the other screens do).
-    const bool md = m3();
+    const bool md = m3Look();
     const nxui::Color ink = md ? m_m3.onSurface : kWhite, quiet = md ? m_m3.onSurfaceVar : kMuted;
     const nxui::Color tile = md ? m_m3.surfaceHigh : nxui::Color(1.f, 1.f, 1.f, 0.08f);
     const nxui::Color track = md ? m_m3.secondaryC : nxui::Color(1.f, 1.f, 1.f, 0.16f);
@@ -9894,7 +9894,16 @@ void CardsActivity::buildSettings() {
             loadGameStyle();
             save();
         }, "HOME dressed as a game you love (its pictures download the first time)"));
-    if (!m3()) look.rows.push_back(choice("Highlight colour", // (Material 3 and Soft: the game's colour)
+    // The style: its colours, surfaces, menus and Settings in every layout; its own home screen
+    // (Material 3's rail, Signal's and Paper's bars) with the Cards layout.
+    look.rows.push_back(choice("Home style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
+        [this, save](int d) {
+            m_settings.style = (m_settings.style + d + kStyles) % kStyles;
+            applyLayout(m3(), halo(), m_settings.gameStyle);
+            applyTheme();
+            save();
+        }, "Colours and menus in every layout; with Cards, the style's whole home screen"));
+    if (!m3Look() && !themeLook()) look.rows.push_back(choice("Highlight colour", // (Material 3 and Soft: the game's colour)
         [this]() { return std::string(kAccents[std::clamp(m_settings.accent, 0, kAccentCount - 1)].name); },
         [this, save](int d) {
             m_settings.accent = (m_settings.accent + d + kAccentCount) % kAccentCount;
@@ -9920,7 +9929,7 @@ void CardsActivity::buildSettings() {
             m_settings.launchStyle = (m_settings.launchStyle + d + kLaunchStyles) % kLaunchStyles;
             save();
         }, "When a game starts"));
-    if (!m3()) look.rows.push_back(choice("Glass", [this]() { return std::string(kGlassNames[std::clamp(m_settings.glass, 0, 2)]); },
+    if (!m3Look() && !themeLook()) look.rows.push_back(choice("Glass", [this]() { return std::string(kGlassNames[std::clamp(m_settings.glass, 0, 2)]); },
         [this, save](int d) { m_settings.glass = (m_settings.glass + d + 3) % 3; save(); }, "Buttons, the bar and the panel"));
     look.rows.push_back(toggle("Animations", [this]() { return m_settings.motion; },
         [this, save]() { m_settings.motion = !m_settings.motion; save(); }));
@@ -10014,18 +10023,12 @@ void CardsActivity::buildSettings() {
         [this]() {
             if (layout::current(m_settings) != layout::Layout::Cards) setLayout(layout::Layout::Cards);
         }, "Your games as a row of big cards (the first layout). The settings below are for it"));
-    cardsTab.rows.push_back(choice("Style", [this]() { return std::string(kStyleNames[std::clamp(m_settings.style, 0, kStyles - 1)]); },
-        [this, save](int d) {
-            m_settings.style = (m_settings.style + d + kStyles) % kStyles;
-            applyLayout(m3(), halo(), m_settings.gameStyle);
-            save();
-        }, "Material 3: a rail, big round shapes and the colours of the chosen game"));
-    cardsTab.rows.push_back(choice("Layout", [this]() { return std::string(halo() ? "Halo" : "Default"); },
+    cardsTab.rows.push_back(choice("Layout", [this]() { return std::string(m_settings.layout == 1 ? "Halo" : "Default"); },
         [this, save](int) {
-            m_settings.layout = halo() ? 0 : 1;
+            m_settings.layout = m_settings.layout == 1 ? 0 : 1;
             applyLayout(m3(), halo(), m_settings.gameStyle);
             save();
-        }, "Halo: the chosen game in the middle, the others either side"));
+        }, "Halo: the chosen game in the middle, the others either side (the Cards layout)"));
     m_sheet.push_back(std::move(cardsTab));
 
     // The cross view: its own tab (as the Wii U look has), how it looks and works.
@@ -10900,7 +10903,7 @@ void CardsActivity::buildSettings() {
     // (two for a group whose first row only HOME or only the homebrew version has).
     static const std::pair<const char*, const char*> kGroups[] = {
         {"Page order", "Pages"}, {"Ask who's playing", "Software"}, {"Look for new software", "Software"},
-        {"Highlight colour", "Style"}, {"Game card inserted", "Game cards"}, {"Background", "Wallpaper"}, {"Clock", "Top bar"}, {"TV resolution", "TV"},
+        {"Home style", "Style"}, {"Highlight colour", "Style"}, {"Game card inserted", "Game cards"}, {"Background", "Wallpaper"}, {"Clock", "Top bar"}, {"TV resolution", "TV"},
         {"Password", "Security"}, {"Picture", "Wallpaper"}, {"Show the playing game", "Playing game"},
         {"Music", "Background music"}, {"Sounds", "Menu sounds"},
         {"Wi-Fi", "Connection"}, {"Friend code", "Friends"},
@@ -11539,13 +11542,13 @@ void CardsActivity::drawMessage(nxui::Renderer& r) {
         const float w = std::max(measured(m_fBody, first).x, measured(m_fBody, second).x) + 44.f;
         const float h = second.empty() ? 42.f : 68.f;
         const nxui::Rect pill{640.f - w * 0.5f, 450.f + 10.f * (1.f - a) - (h - 42.f) * 0.5f - (m_moving ? 52.f : 0.f), w, h};
-        if (m3()) { // Material 3: a snackbar, the surface's colours the other way round
+        if (m3Look()) { // Material 3: a snackbar, the surface's colours the other way round
             r.drawRoundedRect(pill, m_m3.onSurface.withAlpha(a), 10.f);
         } else {
             frost(r, pill, 21.f, nxui::Color(0.06f, 0.07f, 0.10f, 0.75f * a));
             r.drawRoundedRectOutline(pill, nxui::Color(1.f, 1.f, 1.f, 0.15f * a), 21.f, 1.5f);
         }
-        const nxui::Color ink = (m3() ? m_m3.surface : kWhite).withAlpha(a);
+        const nxui::Color ink = (m3Look() ? m_m3.surface : kWhite).withAlpha(a);
         textMid(r, m_fBody, first, pill.x + 22.f, pill.y + (second.empty() ? 21.f : 22.f), ink);
         if (!second.empty()) textMid(r, m_fBody, second, pill.x + 22.f, pill.y + 46.f, ink);
     }
@@ -11739,7 +11742,7 @@ void CardsActivity::drawTask(nxui::Renderer& r) {
     if (m_task == Task::None) return;
     const TaskView v = taskView();
     const float a = easeOut(m_taskIn);
-    const bool md = m3();
+    const bool md = m3Look();
     const nxui::Color ink = md ? m_m3.onSurface : kWhite, quiet = md ? m_m3.onSurfaceVar : kMuted;
     const nxui::Color hue = md ? m_m3.primary : accent();
     const float motion = m_settings.motion ? 1.f : 0.f;
@@ -14447,9 +14450,9 @@ void CardsActivity::draw(nxui::Renderer& r) {
     gpuFrameBegin();
     nxui::setPhase("draw: start");
     applyLayout(m3(), halo(), m_settings.gameStyle);
-    if (m3() || m_introOpen) updateM3(); // (the intro shows the styles in the game's colours)
+    if (m3Look() || m_introOpen) updateM3(); // (the intro shows the styles in the game's colours)
     m_themeHit.clear(); // (Signal / Paper: drawn again below)
-    if (themed()) loadThemeFonts();
+    if (themeLook()) loadThemeFonts();
     drawStep("draw: the background");
     drawBackground(r);
     drawStep("draw: the cards");
@@ -14661,14 +14664,14 @@ void CardsActivity::frost(nxui::Renderer& r, const nxui::Rect& rect, float radiu
         r.drawRoundedRect(rect, c.withAlpha(c.a * std::min(1.f, tint.a * 3.3f)), radius);
         return;
     }
-    if (themed() && !m_keepGlass) { // Signal / Paper: flat cards (Paper's menus in ink, so their white text reads)
-        const ThemeInk& k = themeInk();
+    if (themeLook() && !m_keepGlass) { // Signal / Paper: flat cards (Paper's menus in ink, so their white text reads)
+        const ThemeInk& k = lookInk();
         const float alpha = std::min(1.f, 0.25f + tint.a / 0.86f);
         r.drawRoundedRect(rect, (paperOn() ? k.surface : k.surface).withAlpha(alpha), radius);
         if (paperOn() && alpha > 0.6f) r.drawRoundedRectOutline(rect, k.ink.withAlpha(0.35f * alpha), radius, 1.f);
         return;
     }
-    if (m3() && !m_keepGlass) { // Material 3 / Soft: their own surface instead of glass (as see-through as the glass was)
+    if (m3Look() && !m_keepGlass) { // Material 3 / Soft: their own surface instead of glass (as see-through as the glass was)
         const float k = std::min(1.f, tint.a / 0.86f);
         if (soft() && k > 0.9f) softSurface(r, rect, radius, m_m3.surfaceC, k);
         else r.drawRoundedRect(rect, m_m3.surfaceC.withAlpha(k), radius);
@@ -14908,7 +14911,7 @@ void CardsActivity::drawBackground(nxui::Renderer& r) {
         drawThemeBackground(r);
         return;
     }
-    if (m3()) { // the art far back, under the scheme's dark surface (Background softness: how far)
+    if (m3Look()) { // the art far back, under the scheme's dark surface (Background softness: how far)
         const float fade = 1.f - (m_leaving && (style == kZoom || style == kFlip) ? easeOut(m_leaveT * 2.f) : 0.f);
         r.drawRect(screen, m_m3.surface.withAlpha((soft() || snow() ? 0.94f : 0.55f + 0.3f * static_cast<float>(m_settings.haze) / 80.f) * fade));
         r.drawGradientRect({0.f, 260.f, 1280.f, 460.f}, m_m3.surface.withAlpha(0.f), m_m3.surface.withAlpha(0.55f * fade));
@@ -20082,7 +20085,7 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
     const float ring = 0.8f + 0.2f * std::sin(m_decoTime * 5.f);
     // Paper's Settings: ink on paper (hi / lo for the text, wash for the see-through fills);
     // Signal's: square corners.
-    const bool inked = m_rowPaper, square = signalOn();
+    const bool inked = m_rowPaper, square = themeLook() && m_settings.style == kStyleSignal;
     const nxui::Color hi = inked ? themeInk().ink : kWhite, lo = inked ? themeInk().muted : kMuted, wash = inked ? themeInk().ink : kWhite;
     const float corner = square ? 3.f : 16.f;
     if (chosen) {
@@ -20113,7 +20116,7 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
     } else if (item.glyph) { // its icon on a little glass tile
         const float s = std::min(34.f, row.height - 12.f);
         const nxui::Rect tile{x, cy - s * 0.5f, s, s};
-        if (m3()) {
+        if (m3Look()) {
             r.drawRoundedRect(tile, (item.danger ? kM3Error : m_m3.secondaryC).withAlpha(a), s * 0.5f);
             icon(r, item.glyph, tile.x + s * 0.5f, cy, s * 0.58f, (item.danger ? kM3OnError : m_m3.onSecondaryC).withAlpha(a));
         } else {
@@ -20126,14 +20129,14 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
     // The control on the right, and the room it leaves for the label.
     const float right = row.x + row.width - 18.f;
     float control = 0.f;
-    const nxui::Color blue = m3() ? m_m3.primary.withAlpha(a) : themed() ? themeInk().accent.withAlpha(a) : nxui::Color(0.55f, 0.75f, 1.f, a);
+    const nxui::Color blue = m3Look() ? m_m3.primary.withAlpha(a) : themeLook() ? lookInk().accent.withAlpha(a) : nxui::Color(0.55f, 0.75f, 1.f, a);
     switch (item.kind) {
         case MenuItem::Toggle: {
             const float on = item.level ? item.level() : 0.f;
             if (item.anim < 0.f) item.anim = on;
             item.anim += (on - item.anim) * (m_settings.motion ? 0.3f : 1.f);
             const nxui::Rect track{right - 56.f, cy - 16.f, 56.f, 32.f};
-            if (m3()) { // Material 3's switch: off, an outlined track and a small handle; on, filled and a bigger one
+            if (m3Look()) { // Material 3's switch: off, an outlined track and a small handle; on, filled and a bigger one
                 const float t = item.anim;
                 r.drawRoundedRect(track, mixed(m_m3.surfaceHigh, m_m3.primary, t).withAlpha(a), 16.f);
                 if (t < 0.99f) r.drawRoundedRectOutline(track, m_m3.outline.withAlpha((1.f - t) * a), 16.f, 2.f);
@@ -20141,8 +20144,8 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
                 control = 70.f;
                 break;
             }
-            if (themed()) { // Signal: a square switch; Paper: an ink one, vermilion when on
-                const ThemeInk& k = themeInk();
+            if (themeLook()) { // Signal: a square switch; Paper: an ink one, vermilion when on
+                const ThemeInk& k = lookInk();
                 const float t = item.anim, rr = square ? 3.f : 16.f;
                 r.drawRoundedRect(track, mixed(k.raised, k.accent, t).withAlpha(a), rr);
                 r.drawRoundedRectOutline(track, (inked ? k.ink : k.line).withAlpha((1.f - t) * a), rr, 1.5f);
@@ -20163,7 +20166,7 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
             const float v = item.level ? clamp01(item.level()) : 0.f;
             const float bw = wide ? 220.f : 150.f;
             const nxui::Rect bar{right - bw, cy - 4.f, bw, 8.f};
-            if (m3()) { // Material 3's slider: a thick track, filled in the game's colour, a bar for a handle
+            if (m3Look()) { // Material 3's slider: a thick track, filled in the game's colour, a bar for a handle
                 const float hx = bar.x + bar.width * v;
                 const nxui::Rect filled{bar.x, cy - 8.f, hx - 6.f - bar.x, 16.f};
                 const nxui::Rect rest{hx + 6.f, cy - 8.f, bar.x + bar.width - hx - 6.f, 16.f};
@@ -20189,7 +20192,7 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
             const std::string v = item.value ? item.value() : std::string();
             const float vw = measured(m_fPill, v).x;
             const nxui::Rect pill{right - vw - 60.f, cy - 18.f, vw + 60.f, 36.f};
-            r.drawRoundedRect(pill, m3() ? m_m3.secondaryC.withAlpha(a) : wash.withAlpha((chosen ? 0.14f : 0.08f) * a), square ? 3.f : 18.f);
+            r.drawRoundedRect(pill, m3Look() ? m_m3.secondaryC.withAlpha(a) : wash.withAlpha((chosen ? 0.14f : 0.08f) * a), square ? 3.f : 18.f);
             chevron(r, pill.x + 16.f, cy, 13.f, lo.withAlpha(0.75f * a), -1.f);
             textMid(r, m_fPill, v, pill.x + 30.f, cy, blue);
             chevron(r, pill.x + pill.width - 16.f, cy, 13.f, lo.withAlpha(0.75f * a));
@@ -20214,10 +20217,10 @@ void CardsActivity::drawRow(nxui::Renderer& r, MenuItem& item, const nxui::Rect&
         }
     }
     const float room = right - control - x;
-    const nxui::Color soft = m3() ? m_m3.onSurfaceVar : lo;
-    const nxui::Color labelColour = item.danger ? (m3() ? kM3Error.withAlpha(a) : nxui::Color(1.f, 0.45f, 0.42f, a))
+    const nxui::Color soft = m3Look() ? m_m3.onSurfaceVar : lo;
+    const nxui::Color labelColour = item.danger ? (m3Look() ? kM3Error.withAlpha(a) : nxui::Color(1.f, 0.45f, 0.42f, a))
                                   : item.kind == MenuItem::Info && !item.value ? soft.withAlpha(a)
-                                                                               : (m3() ? m_m3.onSurface : hi).withAlpha(a);
+                                                                               : (m3Look() ? m_m3.onSurface : hi).withAlpha(a);
     if (!item.detail.empty() && (wide || item.mediaTrack || item.kind == MenuItem::Info)) {
         textMid(r, m_fPill, fit(m_fPill, item.label, room), x, cy - 11.f, labelColour);
         textMid(r, m_fBody, fit(m_fBody, item.detail, room, 0.88f), x, cy + 13.f, soft.withAlpha(0.8f * a), 0.88f);
@@ -20234,7 +20237,7 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
         nxui::Rect box{kGearX + 38.f - 460.f, 84.f - 12.f * (1.f - a), 460.f, 60.f + rows * 74.f + 40.f};
         r.drawRoundedRect({box.x - 4.f, box.y + 10.f, box.width + 8.f, box.height + 4.f}, nxui::Color(0.f, 0.f, 0.f, 0.28f * a),
                           28.f); // its shadow
-        if (m3()) {
+        if (m3Look()) {
             softSurface(r, box, 32.f, m_m3.surfaceC, 0.98f * a);
         } else {
             frost(r, box, 24.f, nxui::Color(0.10f, 0.11f, 0.15f, 0.82f * a));
@@ -20276,7 +20279,7 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
     const nxui::Rect box = scaled(base, 0.94f + 0.06f * a);
     r.drawRoundedRect({box.x - 4.f, box.y + 12.f, box.width + 8.f, box.height + 4.f}, nxui::Color(0.f, 0.f, 0.f, 0.3f * a),
                       32.f); // its shadow
-    if (m3()) {
+    if (m3Look()) {
         softSurface(r, box, 36.f, m_m3.surfaceC, 0.98f * a);
     } else {
         frost(r, box, 28.f, nxui::Color(0.10f, 0.11f, 0.15f, 0.85f * a));
@@ -20285,12 +20288,12 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
                            nxui::Color(1.f, 1.f, 1.f, 0.f)); // a sheen
     }
     textAt(r, fit(m_fLabel, title, box.width - 48.f), {box.x + 26.f, box.y + 22.f}, &m_fLabel,
-               (m3() ? m_m3.onSurface : kWhite).withAlpha(a));
+               (m3Look() ? m_m3.onSurface : kWhite).withAlpha(a));
     // The rows as one grouped list: a glass block, hairlines between them.
     const auto visibleRows = m_switubeBrowseOpen ? kMusicPopupRows : kPopupRows;
     const size_t n = menu.size(), shown = std::min(n, visibleRows), top = popupTop(n, m_menuSel, visibleRows);
     r.drawRoundedRect({box.x + 14.f, box.y + 62.f, box.width - 28.f, rowH * static_cast<float>(shown) + 2.f},
-                      m3() ? m_m3.surfaceHigh.withAlpha(a) : nxui::Color(1.f, 1.f, 1.f, 0.05f * a), m3() ? 24.f : 18.f);
+                      m3Look() ? m_m3.surfaceHigh.withAlpha(a) : nxui::Color(1.f, 1.f, 1.f, 0.05f * a), m3Look() ? 24.f : 18.f);
     for (size_t i = top; i < top + shown; ++i) {
         const nxui::Rect row{box.x + 14.f, box.y + 66.f + rowH * static_cast<float>(i - top), box.width - 28.f, rowH - 6.f};
         const int at = static_cast<int>(i);
@@ -20496,12 +20499,12 @@ void CardsActivity::drawQuick(nxui::Renderer& r) {
 // Settings: a glass sheet, its sections on the left and their rows on the right.
 void CardsActivity::drawSheet(nxui::Renderer& r) {
     if (!m_sheetOpen || m_sheet.empty()) return;
-    if (themed()) return drawSheetTheme(r);
+    if (themed() || (themeLook() && m_settings.style == kStyleSignal)) return drawSheetTheme(r); // (Signal's Settings in every layout)
     const float a = easeOut(m_sheetIn);
     r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
     const nxui::Rect sheet = scaled(kSheet, 0.95f + 0.05f * a);
     // Material 3: solid round surfaces; what's chosen in the game's colour, a ring along its shape.
-    const bool md = m3();
+    const bool md = m3Look();
     const float spin = md && m_settings.motion ? m_decoTime * 0.25f : 0.f;
     const nxui::Color ink = md ? m_m3.onSurface : kWhite;
     if (md) {
@@ -20774,7 +20777,7 @@ void CardsActivity::updatePageGrid() {
 void CardsActivity::drawPageGrid(nxui::Renderer& r) {
     if (!m_pageGridOpen) return;
     const float a = easeOut(m_pageGridIn);
-    const bool md = m3();
+    const bool md = m3Look();
     const nxui::Color ink = md ? m_m3.onSurface : kWhite, quiet = md ? m_m3.onSurfaceVar : kMuted;
     frost(r, {0.f, 0.f, 1280.f, 720.f}, 0.f, md ? m_m3.surface.withAlpha(0.9f * a) : nxui::Color(0.05f, 0.07f, 0.13f, 0.82f * a));
     const float dy = 16.f * (1.f - a);
@@ -21515,6 +21518,24 @@ const CardsActivity::ThemeInk& CardsActivity::themeInk() const {
         nxui::Color(0.137f, 0.275f, 0.710f, 1.f), // #2346B5
     };
     return m_settings.style == kStylePaper ? kPaper : kSignal;
+}
+
+// Paper away from the Cards layout: the other layouts draw white words, so its night side (ink
+// for the ground, paper for the words), vermilion as ever. Signal is dark already.
+const CardsActivity::ThemeInk& CardsActivity::lookInk() const {
+    static const ThemeInk kPaperNight{
+        nxui::Color(0.106f, 0.102f, 0.090f, 1.f), // #1B1A17 (Paper's ink)
+        nxui::Color(0.141f, 0.133f, 0.118f, 1.f), // #24221E
+        nxui::Color(0.196f, 0.184f, 0.161f, 1.f), // #322F29
+        nxui::Color(0.957f, 0.937f, 0.902f, 1.f), // #F4EFE6 (Paper's paper)
+        nxui::Color(0.690f, 0.663f, 0.608f, 1.f), // #B0A99B
+        nxui::Color(0.851f, 0.282f, 0.165f, 1.f), // #D9482A (vermilion, lighter on dark)
+        nxui::Color(0.984f, 0.973f, 0.949f, 1.f),
+        nxui::Color(0.282f, 0.267f, 0.235f, 1.f), // #48443C
+        nxui::Color(0.373f, 0.522f, 0.957f, 1.f), // #5F85F4
+    };
+    if (m_settings.style == kStylePaper && !paperOn()) return kPaperNight;
+    return themeInk();
 }
 
 void CardsActivity::loadThemeFonts() {
