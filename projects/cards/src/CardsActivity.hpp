@@ -327,6 +327,10 @@ private:
         return {b.x + slide, b.y, b.w, b.h};
     }
     void setLayout(layout::Layout to);
+    // Settings > Home > Layout per page (Settings.pageLayouts).
+    std::string pageKey(int page) const;
+    void rememberLayout(layout::Layout l);
+    void applyPageLayout();
     bool noPanel() const { return wheelOn() || shelfOn() || listOn() || spacesOn() || themed(); } // (its name and details are drawn its own way)
     void drawWheel(nxui::Renderer& r, bool rows); // false: the cover (under the glass); true: the rows (glass, over it)
     // Shelf, List, Spaces (Settings.rowStyle 3, 4, 6): the row's selection and

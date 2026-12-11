@@ -975,6 +975,12 @@ bool CardsActivity::onCreate() {
                 : "Your settings file was damaged, so CardsNX started fresh. Put a backup back in Settings > About > Backups.");
     else
         autoBackup();
+    if (m_settings.layoutPerPage && !m_settings.xmbView) { // the first page's own layout, as it starts
+        const int first = firstShownPage();
+        auto it = m_settings.pageLayouts.find(first < kPageCount ? std::to_string(first) : "c:" + pageName(first));
+        if (it == m_settings.pageLayouts.end()) it = m_settings.pageLayouts.find("*");
+        if (it != m_settings.pageLayouts.end()) layout::apply(m_settings, static_cast<layout::Layout>(it->second));
+    }
     applyGridLayout();
     askGenres(); // the eShop's facts for every game, once each (kept): genres, the details panel
 
@@ -2812,6 +2818,7 @@ void CardsActivity::goToPage(int page, int dir) {
     m_curInit = false;
     m_pillShown.clear();
     m_dotsPage = -1;
+    applyPageLayout(); // (Layout per page)
     requeueArt(); // what's near has changed
 }
 
@@ -9820,6 +9827,16 @@ void CardsActivity::buildSettings() {
             const bool on = std::any_of(m_settings.customPages.begin(), m_settings.customPages.end(), [](const CustomPage& p) { return p.recent; });
             setRecentPage(!on);
         }, "A page of what you played last, newest first, at the front of your pages (in every layout)"));
+    home.rows.push_back(toggle("Layout per page", [this]() { return m_settings.layoutPerPage; },
+        [this, save]() {
+            m_settings.layoutPerPage = !m_settings.layoutPerPage;
+            if (m_settings.layoutPerPage) { // what it is now: this page's, and every other page's until Y gives it its own
+                m_settings.pageLayouts.clear();
+                m_settings.pageLayouts["*"] = static_cast<int>(layout::current(m_settings));
+                say("Layout per page is on: Y on a page changes that page's layout.");
+            }
+            save();
+        }, "Each page keeps its own layout (Y on it): Shelf for games, Grid for homebrew..."));
     home.rows.push_back(choice("Sort games", [this]() { return std::string(kSortNames[m_settings.sort]); },
         [this, save](int d) {
             int at = 0;
@@ -16876,6 +16893,7 @@ void CardsActivity::setLayout(layout::Layout to) {
     using layout::Layout;
     const Layout from = layout::current(m_settings);
     if (to == from) return;
+    rememberLayout(to); // (saved below, with the layout)
     Settings want = m_settings;
     layout::apply(want, to);
     const bool styleChanged = want.rowStyle != m_settings.rowStyle || want.gridStyle != m_settings.gridStyle;
@@ -16904,6 +16922,28 @@ void CardsActivity::setLayout(layout::Layout to) {
         wantArt();
     }
     m_settings.save();
+}
+
+// Layout per page: built-in pages by number, custom ones by name (their numbers move when
+// one is taken away).
+std::string CardsActivity::pageKey(int page) const {
+    return page < kPageCount ? std::to_string(page) : "c:" + pageName(page);
+}
+
+void CardsActivity::rememberLayout(layout::Layout l) {
+    if (!m_settings.layoutPerPage || l == layout::Layout::Cross) return; // (the cross view is every page's)
+    m_settings.pageLayouts[pageKey(m_page)] = static_cast<int>(l);
+}
+
+// On another page: its own layout (else the one for the rest). Not in the cross view, which
+// shows every page: that stays until it's left.
+void CardsActivity::applyPageLayout() {
+    if (!m_settings.layoutPerPage || m_settings.xmbView) return;
+    auto it = m_settings.pageLayouts.find(pageKey(m_page));
+    if (it == m_settings.pageLayouts.end()) it = m_settings.pageLayouts.find("*");
+    if (it == m_settings.pageLayouts.end()) return;
+    const layout::Layout to = static_cast<layout::Layout>(it->second);
+    if (to != layout::current(m_settings)) setLayout(to);
 }
 
 void CardsActivity::setCrossView(bool on) {

@@ -143,6 +143,11 @@ struct Settings {
     bool nextendoAlerts = true;  // a notice when people come online in a game he has (Nextendo)
     bool playersMine = false;    // the players list: only games on the console
     bool genrePages = false;     // a page for each genre with 2+ of his games (as custom pages, made and kept up to date)
+    // Settings > Home > Layout per page: each page keeps the layout last chosen on it
+    // (HomeLayout.hpp Layout as int). Keys: "0".."3" the built-in pages, "c:<name>" a custom
+    // page, "*" the one for pages never given one.
+    bool layoutPerPage = false;
+    std::map<std::string, int> pageLayouts;
     int accentR = 100, accentG = 45, accentB = 45; // Highlight colour > Custom (each 0-100%)
     std::map<std::string, std::string> notes; // + > Note: a line of his own per game (id hex -> text)
     // Settings > Cross view.
@@ -379,6 +384,11 @@ struct Settings {
             nextendoAlerts = j.value("nextendoAlerts", nextendoAlerts);
             playersMine = j.value("playersMine", playersMine);
             genrePages = j.value("genrePages", genrePages);
+            layoutPerPage = j.value("layoutPerPage", layoutPerPage);
+            pageLayouts.clear();
+            if (j.contains("pageLayouts") && j["pageLayouts"].is_object())
+                for (const auto& [key, v] : j["pageLayouts"].items())
+                    if (v.is_number_integer()) pageLayouts[key] = std::clamp(v.get<int>(), 0, 7); // (HomeLayout.hpp: Layout::Count - 1)
             if (j.contains("notes") && j["notes"].is_object()) notes.clear();
             if (j.contains("notes") && j["notes"].is_object())
                 for (auto it = j["notes"].begin(); it != j["notes"].end(); ++it)
@@ -465,6 +475,8 @@ struct Settings {
         j["nextendoAlerts"] = nextendoAlerts;
         j["playersMine"] = playersMine;
         j["genrePages"] = genrePages;
+        j["layoutPerPage"] = layoutPerPage;
+        j["pageLayouts"] = pageLayouts;
         j["notes"] = notes;
         j["crossSize"] = crossSize;
         j["crossInfo"] = crossInfo;

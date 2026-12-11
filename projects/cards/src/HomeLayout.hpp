@@ -21,6 +21,7 @@ constexpr int kRowShelf = 3, kRowList = 4, kRowSpaces = 6; // (5 was Timeline, g
 constexpr int kRowStyles = 7; // (Settings reads rowStyle as 0 .. kRowStyles - 1)
 static_assert(kRowStyles - 1 == 6, "Settings::load clamps rowStyle to 0 .. 6: keep the two the same");
 constexpr int kGridIcons = 0, kGridChannels = 1;
+static_assert(static_cast<int>(Layout::Count) - 1 == 7, "Settings::load clamps pageLayouts to 0 .. 7: keep the two the same");
 
 inline Layout current(const Settings& s) {
     if (s.xmbView) return Layout::Cross;
