@@ -232,7 +232,9 @@ bool NativeYoutube::download(unsigned index) {
 
     const std::string directory = switube::kNativeDownloadsDirectory;
     const auto parent = directory.substr(0, directory.size() - 1);
-    if (mkdir(parent.c_str(), 0755) != 0 && errno != EEXIST) {
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    if (ec || !std::filesystem::is_directory(parent)) {
         m_error = "Could not create the music downloads folder.";
         return false;
     }
