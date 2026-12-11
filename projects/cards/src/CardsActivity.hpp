@@ -467,6 +467,13 @@ private:
     void copyGameMusic(const Game& game);
     void gameMusicJob(int job, std::function<void()> work);
     void checkGameMusicJob();
+    // Settings > Customisation > Theme pack (ThemePacks.hpp): its background and colour.
+    std::future<bool> m_packJob;
+    std::string m_packJobId;
+    void openThemePacks();
+    void useThemePack(const std::string& id);
+    bool applyThemePack(const std::string& id);
+    void checkPackJob();
     void openSongPicker(int chosen = 0);
     void openSongOptions(int song);
     void listenToSong(int song);

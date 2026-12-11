@@ -154,6 +154,7 @@ struct Settings {
     int nightFrom = 20, dayFrom = 7;
     int otherStyle = 0;
     std::string otherWallpaper;
+    std::string themePack; // Settings > Customisation > Theme pack: its id ("" none)
     bool layoutPicker = true; // Y on HOME: the layouts side by side to pick from (off: Y goes to the next one)
     std::map<std::string, int> pageLayouts;
     int accentR = 100, accentG = 45, accentB = 45; // Highlight colour > Custom (each 0-100%)
@@ -394,6 +395,7 @@ struct Settings {
             genrePages = j.value("genrePages", genrePages);
             layoutPerPage = j.value("layoutPerPage", layoutPerPage);
             layoutPicker = j.value("layoutPicker", layoutPicker);
+            themePack = j.value("themePack", themePack);
             dayNight = j.value("dayNight", dayNight);
             night = j.value("night", night);
             nightFrom = std::clamp(j.value("nightFrom", nightFrom), 0, 23);
@@ -492,6 +494,7 @@ struct Settings {
         j["genrePages"] = genrePages;
         j["layoutPerPage"] = layoutPerPage;
         j["layoutPicker"] = layoutPicker;
+        j["themePack"] = themePack;
         j["dayNight"] = dayNight;
         j["night"] = night;
         j["nightFrom"] = nightFrom;

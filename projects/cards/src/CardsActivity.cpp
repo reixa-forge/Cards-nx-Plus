@@ -37,6 +37,7 @@
 #include "news/NewsStore.hpp"
 #include "smi_commands.hpp"
 #include "themeshop/ThemeHttp.hpp"
+#include "ThemePacks.hpp"
 #include "third_party/qrcodegen.hpp"
 #include <switchu/smi_protocol.hpp>
 #include <switchu/time_budget.hpp>
@@ -53,6 +54,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <sys/stat.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -9986,6 +9988,15 @@ void CardsActivity::buildSettings() {
         look.rows.push_back(hourRow("Night from", &Settings::nightFrom));
         look.rows.push_back(hourRow("Day from", &Settings::dayFrom));
     }
+    MenuItem pack = action("Theme pack", [this]() { openThemePacks(); });
+    pack.value = [this]() {
+        if (m_settings.themePack.empty()) return std::string("None");
+        for (const auto& b : packs::builtins())
+            if (m_settings.themePack == b.id) return std::string(b.name);
+        return m_settings.themePack;
+    };
+    pack.detail = "A background and a highlight colour that go together (HomeNX's, or Theme Shop ones)";
+    look.rows.push_back(std::move(pack));
     if (!m3Look() && !themeLook()) look.rows.push_back(choice("Highlight colour", // (Material 3 and Soft: the game's colour)
         [this]() { return std::string(kAccents[std::clamp(m_settings.accent, 0, kAccentCount - 1)].name); },
         [this, save](int d) {
@@ -13160,6 +13171,7 @@ void CardsActivity::perfMark(const char* step) {
 
 void CardsActivity::onUpdate(float dt) {
     checkGameMusicJob();
+    checkPackJob();
     // Either stick moves through the games and every CardsNX menu (HomeNX's screens
     // in CardsNX already read their buttons before this).
     // (Not on the Shelf with 3D cases: the right stick turns the case there. Merged, its pushes were
@@ -21104,6 +21116,109 @@ void CardsActivity::drawFit(nxui::Renderer& r) {
     const std::string how = tr("The stick or the D-pad moves it");
     textMid(r, m_fBody, how, 640.f - measured(m_fBody, how).x * 0.5f, at.y + at.height + 64.f, kMuted.withAlpha(0.8f * a));
     drawHints(r, 1216.f, 670.f, {{"L R", "Size"}, {"Y", "Reset"}, {"A", "Keep"}, {"B", "Cancel"}}, a);
+}
+
+// ---------------------------------------------------------------- Theme packs
+
+void CardsActivity::openThemePacks() {
+    std::vector<MenuItem> items;
+    items.push_back(action("None", [this]() {
+        if (m_settings.themePack.empty()) return;
+        // Its background goes too (a picture you chose yourself stays).
+        if (m_settings.wallpaper.rfind(packs::kDir, 0) == 0) chooseWallpaper("", false);
+        m_settings.themePack.clear();
+        m_settings.save();
+    }));
+    std::vector<std::string> seen;
+    for (const auto& b : packs::builtins()) {
+        seen.push_back(b.id);
+        const bool here = std::filesystem::exists(std::string(packs::kDir) + b.id + "/theme.json");
+        MenuItem row = action(b.name, [this, id = std::string(b.id)]() { useThemePack(id); });
+        if (!here) row.value = []() { return std::string("Downloads"); };
+        items.push_back(std::move(row));
+    }
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(packs::kDir, ec)) { // the Theme Shop's own
+        const std::string id = e.path().filename().string();
+        if (!e.is_directory(ec) || std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
+        if (!std::filesystem::exists(e.path() / "theme.json", ec)) continue;
+        std::ifstream in(e.path() / "theme.json");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        packs::Pack p;
+        if (!packs::parse(ss.str(), id, p)) continue;
+        items.push_back(action(p.name, [this, id]() { useThemePack(id); }));
+    }
+    openMenu("Theme pack", std::move(items));
+}
+
+void CardsActivity::useThemePack(const std::string& id) {
+    if (applyThemePack(id)) return;
+    if (m_packJob.valid()) {
+        say("A theme pack is still downloading.");
+        return;
+    }
+    const bool builtin = std::any_of(packs::builtins().begin(), packs::builtins().end(), [&](const auto& b) { return id == b.id; });
+    if (!builtin) {
+        say("That theme pack couldn't be read.");
+        return;
+    }
+    // HomeNX's: its theme.json, then its background, from the repo (as the Theme Shop gets them).
+    m_packJobId = id;
+    say("Downloading the theme pack...");
+    m_packJob = std::async(std::launch::async, [id]() {
+        offScreenCore();
+        bool ok = false;
+        try {
+            const std::string base = std::string(packs::kBase) + id + "/";
+            const std::string dir = std::string(packs::kDir) + id + "/";
+            const std::string text = themeshop::http::getText(base + "theme.json");
+            packs::Pack p;
+            if (packs::parse(text, id, p) && !p.wallpaper.empty() && download(base + p.wallpaper, dir + p.wallpaper)) {
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                { std::ofstream(dir + "theme.json.part", std::ios::binary) << text; }
+                std::filesystem::rename(dir + "theme.json.part", dir + "theme.json", ec); // (last: there only once the picture is)
+                ok = !ec;
+            }
+        } catch (...) {
+        }
+        threadDone();
+        return ok;
+    });
+}
+
+void CardsActivity::checkPackJob() {
+    if (!m_packJob.valid() || m_packJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const bool ok = m_packJob.get();
+    if (!ok || !applyThemePack(m_packJobId)) say("The theme pack didn't download. Check the internet connection.");
+}
+
+// The pack's background and colour, if it's on the SD card. (A pack read here was written by the
+// Theme Shop or by useThemePack.)
+bool CardsActivity::applyThemePack(const std::string& id) {
+    const std::string dir = std::string(packs::kDir) + id + "/";
+    std::ifstream in(dir + "theme.json");
+    if (!in) return false;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    packs::Pack p;
+    if (!packs::parse(ss.str(), id, p)) return false;
+    if (!p.wallpaper.empty()) {
+        if (!std::filesystem::exists(dir + p.wallpaper)) return false;
+        chooseWallpaper(dir + p.wallpaper, false); // (saves)
+    }
+    if (p.hasAccent) {
+        m_settings.accent = kAccentCount - 1; // Custom
+        m_settings.accentR = static_cast<int>(std::lround(p.r * 100.f));
+        m_settings.accentG = static_cast<int>(std::lround(p.g * 100.f));
+        m_settings.accentB = static_cast<int>(std::lround(p.b * 100.f));
+        applyTheme();
+    }
+    m_settings.themePack = id;
+    m_settings.save();
+    say(trf("{name} is on.", {p.name}));
+    return true;
 }
 
 // ---------------------------------------------------------------- Day and night
