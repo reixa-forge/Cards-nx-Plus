@@ -655,6 +655,8 @@ private:
 #ifdef SWITCHU_MENU
     bool m_bootMemoryWarning = false;
 #endif
+    bool m_chargerWhileAsleep = false;      // the cable went in or out during a sleep (the console wakes for it)
+    bool m_musicOnInput = false;            // woken by the cable: the music waits for a button or a touch
     nxui::Font m_fLock, m_fLockDate;
     std::string m_date;
     void lock(bool shuffle = true); // (shuffle: a new wallpaper, if they rotate; not for a preview)
