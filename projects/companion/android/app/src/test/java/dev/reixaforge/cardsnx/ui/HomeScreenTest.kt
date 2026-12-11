@@ -30,6 +30,7 @@ import dev.reixaforge.cardsnx.ui.home.HomeRoute
 import dev.reixaforge.cardsnx.ui.home.HomeScreen
 import dev.reixaforge.cardsnx.ui.home.ArrangeTags
 import dev.reixaforge.cardsnx.ui.home.HomeTags
+import dev.reixaforge.cardsnx.ui.home.RenameGame
 import dev.reixaforge.cardsnx.ui.theme.CardsTheme
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -136,29 +137,23 @@ class HomeScreenTest {
     }
 
     @Test
-    fun game_sheet_renames_on_the_switch() {
-        val renamed = mutableListOf<Pair<String, String>>()
+    fun rename_dialog_gives_the_new_name_or_its_own_back() {
+        // The dialog alone: opened from the game sheet, the sheet's shared-element exit keeps
+        // Robolectric from ever going idle (checked on a phone instead).
+        val done = mutableListOf<String>()
+        var game by mutableStateOf<Game?>(Game("0100F2C0115B6000", "Breath", own = "Zelda"))
         compose.setContent {
-            CardsTheme {
-                HomeScreen(
-                    linkState = LinkState.Online("192.168.1.37"),
-                    switchState = SwitchState(null, 80, false, 30),
-                    games = listOf(Game("0100F2C0115B6000", "Zelda"), Game("0100000000010000", "Super Mario Odyssey")),
-                    homebrew = emptyList(),
-                    send = { true },
-                    onRename = { tid, name -> renamed += tid to name; true },
-                )
-            }
+            CardsTheme { game?.let { g -> RenameGame(g, onDone = { done += it; game = null }, onCancel = { game = null }) } }
         }
-        compose.onNodeWithTag(HomeTags.LIST).performScrollToNode(hasText("Zelda"))
-        compose.onNodeWithText("Zelda").performClick()
-        compose.onNodeWithTag("gameRename").performClick()
-        // (Replaced, not typed: typing focuses the field, and its blinking cursor in the dialog's
-        // window never lets the test go idle.)
         compose.onNodeWithTag(ArrangeTags.NAME).performTextReplacement("Breath of the Wild")
         compose.onNodeWithTag(ArrangeTags.RENAME).performClick()
         compose.waitForIdle()
-        assertEquals(listOf("0100F2C0115B6000" to "Breath of the Wild"), renamed)
+        game = Game("0100F2C0115B6000", "Breath", own = "Zelda")
+        compose.waitForIdle()
+        compose.onNodeWithTag(ArrangeTags.NAME).performTextReplacement(" Zelda ")
+        compose.onNodeWithTag(ArrangeTags.RENAME).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Breath of the Wild", ""), done)
     }
 
     @Test
