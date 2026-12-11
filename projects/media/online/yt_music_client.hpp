@@ -67,6 +67,10 @@ class YtMusicClient {
     return searchTracks(query, YtSearchFilter::All, outTracks, dummyToken, "", limit);
   }
 
+  // Search the ordinary YouTube catalog for playable video IDs (audio only).
+  bool searchYoutubeVideos(const std::string& query, std::vector<YtTrack>& outTracks,
+                           size_t limit = 25);
+
   // 3. Home Feed (Recomendaciones, temas populares) con paginación
   bool getHomeFeed(std::vector<YtShelf>& outShelves,
                    std::string& outContinuationToken,

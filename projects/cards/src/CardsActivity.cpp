@@ -9017,7 +9017,7 @@ void CardsActivity::switubeDo(Switube::Cmd c, int value) {
 
 float CardsActivity::switubePos() const {
     float s = static_cast<float>(m_yt.progressMs) / 1000.f;
-    if (!m_yt.online && m_yt.playing && m_yt.at) s += static_cast<float>(armTicksToNs(armGetSystemTick() - m_yt.at)) / 1e9f;
+    if (!m_yt.online && m_yt.playing && !m_yt.buffering && m_yt.at) s += static_cast<float>(armTicksToNs(armGetSystemTick() - m_yt.at)) / 1e9f;
     return m_yt.durationMs > 0 ? std::min(s, static_cast<float>(m_yt.durationMs) / 1000.f) : s;
 }
 
@@ -9461,7 +9461,8 @@ void CardsActivity::drawMusic(nxui::Renderer& r) {
     if (now >= 0 && !titles.empty())
         sub += "    " + trf("Song {n} of {total}", {std::to_string(now + 1), std::to_string(titles.size())});
     if (!m_settings.music) sub = "Music is off: play to start it";
-    if (yt) sub = m_sp.active ? m_sp.artist : std::string("Browse music (X)");
+    if (yt) sub = m_yt.buffering ? std::string("Loading audio...")
+                : m_sp.active ? (m_yt.canSeek ? m_sp.artist : m_sp.artist + "  |  Streaming") : std::string("Browse music (X)");
     if (spot) sub = m_sp.active ? m_sp.artist : spotifySignedIn() ? std::string("Pick a playlist on the right") : std::string("Spotify, played by Switify");
     textAt(r, fit(m_fBody, sub, kMusicInfoW), {kMusicInfoX, 194.f + dy}, &m_fBody, quiet.withAlpha(a));
     const float length = remote ? m_sp.durationMs / 1000.f : m_audio.duration();
@@ -19941,6 +19942,7 @@ void CardsActivity::drawQuick(nxui::Renderer& r) {
     textMid(r, m_fPill, fit(m_fPill, song, w - 36.f, ss), player.x + 18.f, player.y + 26.f, kWhite.withAlpha(a), ss);
     const std::string from = !spot ? tr("HOME music")
                            : sp ? (m_sp.artist.empty() ? std::string("Spotify") : "Spotify    " + m_sp.artist)
+                           : m_yt.buffering ? std::string("Loading audio...")
                            : m_sp.artist.empty() ? std::string(m_sp.online ? "YouTube Music" : "Downloads") : m_sp.artist;
     textMid(r, m_fBody, fit(m_fBody, from, w - 36.f, 0.9f), player.x + 18.f, player.y + 50.f, kMuted.withAlpha(0.8f * a), 0.9f);
     const bool playing = spot ? m_sp.playing : m_settings.music && !m_audio.paused();

@@ -27,6 +27,7 @@ class YtAudioPlayer {
 
   bool isPlaying() const { return isPlaying_.load(); }
   bool isPaused() const { return isPaused_.load(); }
+  bool canSeek() const { return seekable_.load(); }
   uint32_t getPositionMs() const;
   uint32_t getDurationMs() const { return durationMs_.load(); }
 
@@ -45,6 +46,7 @@ class YtAudioPlayer {
   Thread decoder_{};
   std::atomic<bool> isPlaying_{false};
   std::atomic<bool> isPaused_{false};
+  std::atomic<bool> seekable_{false};
   std::atomic<uint32_t> durationMs_{0};
   std::atomic<int64_t> seekTargetMs_{-1};
   std::atomic<uint32_t> seekBaseMs_{0};

@@ -32,7 +32,8 @@ Switube::Now Switube::decode(const SwitubeIpcStatus& s, std::uint64_t tick) {
     Now n;
     n.connected = true;
     n.active = (s.flags & SwitubeStatusFlag_HasTrack) != 0;
-    n.playing = s.playback_state == SwitubePlaybackState_Playing;
+    n.buffering = s.playback_state == SwitubePlaybackState_Buffering;
+    n.playing = s.playback_state == SwitubePlaybackState_Playing || n.buffering;
     n.shuffle = (s.flags & SwitubeStatusFlag_Shuffle) != 0;
     n.autoAdvance = (s.flags & SwitubeStatusFlag_AutoAdvance) != 0;
     n.canSeek = (s.flags & SwitubeStatusFlag_CanSeek) != 0;

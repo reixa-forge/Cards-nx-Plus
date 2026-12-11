@@ -1,4 +1,5 @@
 #include "NativeYoutube.hpp"
+#include "YoutubeSearch.hpp"
 #include "NXConsoleLog.h"
 #include "download_path.hpp"
 #include "media_transfer.hpp"
@@ -179,24 +180,22 @@ Switube::Page NativeYoutube::browse(Switube::Browse cmd, std::uint64_t generatio
     m_title = cmd == Browse::OnlineSearch ? "Results for " + query : "YouTube Music";
     if (!ready()) return page("Could not connect to YouTube Music.");
     auto addTrack = [&](const switube::YtTrack& track) {
-        if (m_tracks.size() == 32 || !switube::validTrackId(track.id) || track.title.empty()) return;
+        if (m_tracks.size() >= 32 || track.isArtist || track.isPlaylist ||
+            !switube::validTrackId(track.id) || track.title.empty()) return;
         if (std::none_of(m_tracks.begin(), m_tracks.end(), [&](const auto& item) { return item.id == track.id; }))
             m_tracks.push_back(track);
     };
     bool ok = false;
     if (cmd == Browse::OnlineSearch) {
-        std::vector<switube::YtTrack> results;
-        std::string continuation;
-        ok = m_client.searchTracks(query, switube::YtSearchFilter::Songs, results, continuation);
-        for (const auto& result : results) addTrack(result);
+        ok = youtube_extended::search(m_client, query, m_tracks, &m_cancel);
     } else {
         std::vector<switube::YtShelf> shelves;
         ok = m_client.getHomeFeed(shelves);
         for (const auto& shelf : shelves)
             for (const auto& result : shelf.tracks) addTrack(result);
     }
-    return page(!ok ? "YouTube Music could not load. Try again." :
-        m_tracks.empty() ? "No songs found." : "");
+    return page(!ok || m_tracks.empty() ?
+        "No playable results. Try youtube: or paste a video link." : "");
 }
 
 bool NativeYoutube::play(unsigned index) {

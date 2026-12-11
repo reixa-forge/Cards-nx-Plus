@@ -7,6 +7,9 @@
 #include <memory>
 #include <strings.h>
 #include <vector>
+#include <chrono>
+#include <thread>
+#include "AudioRetryPolicy.hpp"
 
 namespace switube::native {
 namespace {
@@ -100,10 +103,19 @@ std::string transferAudio(const std::string& url, std::uint64_t expectedBytes,
         const auto request = std::to_string(offset) + "-" + std::to_string(end);
         curl_easy_setopt(handle, CURLOPT_RANGE, request.c_str());
         const auto reset = [&] { response.bytes.clear(); response.hasRange = false; };
-        reset();
-        const auto rc = switchu::tls::perform(handle, url, switchu::tls::kHomeCerts, reset);
+        CURLcode rc = CURLE_OK;
         long status = 0;
-        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+        for (unsigned attempt = 0; ; ++attempt) {
+            reset();
+            rc = switchu::tls::perform(handle, url, switchu::tls::kHomeCerts, reset);
+            curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+            if (cancelled || rc == CURLE_OK || attempt >= 1 ||
+                !retryableAudioRequest(rc, status)) break;
+            // Reissue exactly the same range. Never pass partial data to the decoder.
+            for (unsigned i = 0; i < 5 && !cancelled; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (cancelled) break;
+        }
         if (cancelled) return "Audio request cancelled.";
         if (rc != CURLE_OK) {
             if (status >= 400) return "Audio server returned HTTP " + std::to_string(status) + ".";

@@ -20,7 +20,7 @@ class Switube {
 public:
     struct Now {
         bool connected = false, active = false, playing = false, shuffle = false, autoAdvance = false, canSeek = false;
-        bool online = false;
+        bool online = false, buffering = false;
         int repeat = 0; // UI order: off, all, one (Switube's wire order differs)
         int progressMs = 0, durationMs = 0, volume = -1;
         std::string track, artist, cover;

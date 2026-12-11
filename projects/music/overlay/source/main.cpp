@@ -107,7 +107,7 @@ class Results : public tsl::Gui {
                 waiting = browse(playlists ? SwitubeIpcCommand_ListPlaylists : downloads ? SwitubeIpcCommand_BrowseLibrary : query.empty() ? SwitubeIpcCommand_BrowseHome : SwitubeIpcCommand_BrowseSearch, query);
             }
         }
-        message = waiting ? "Finding songs…" : "Music service unavailable. Go back to reconnect.";
+        if (!queue) message = waiting ? "Finding audio…" : "Music service unavailable. Go back to reconnect.";
         return frame;
     }
     bool handleInput(u64 keys, u64, const HidTouchState &, HidAnalogStickState,
@@ -198,6 +198,7 @@ const char *const keyLabels[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0
 class Keyboard : public tsl::elm::Element {
     std::string query;
     int selected = 0;
+    unsigned mode = 0;
     void selectKey() {
         const std::string key = keyLabels[selected];
         if (key == "Find")
@@ -215,11 +216,15 @@ class Keyboard : public tsl::elm::Element {
     }
     void submit() {
         if (!query.empty())
-            tsl::changeTo<Results>(query);
+            tsl::changeTo<Results>(std::string(mode == 1 ? "songs:" : mode == 2 ? "videos:" : mode == 3 ? "youtube:" : "") + query);
     }
     bool input(u64 keys) {
         if (keys & HidNpadButton_Plus)
             submit();
+        else if (keys & HidNpadButton_L)
+            mode = (mode + 3) % 4;
+        else if (keys & HidNpadButton_R)
+            mode = (mode + 1) % 4;
         else if (keys & HidNpadButton_X)
             erase();
         else if (keys & HidNpadButton_A)
@@ -246,7 +251,8 @@ class Keyboard : public tsl::elm::Element {
             r->drawRect(left, top, cell - 3, 51, i == selected ? 0xF875 : 0xF333);
             r->drawString(keyLabels[i], false, left + 4, top + 31, i >= 37 ? 11 : 21, 0xFFFF, cell - 6);
         }
-        r->drawString("X  Delete       +  Find songs", false, x, y + 350, 17, 0xFFCA, width);
+        const char* modes[] = {"All", "Songs", "Music videos", "YouTube"};
+        r->drawString((std::string("L/R  ") + modes[mode] + "   X Delete   + Find").c_str(), false, x, y + 350, 17, 0xFFCA, width);
     }
     bool onTouch(tsl::elm::TouchEvent event, s32 x, s32 y, s32, s32, s32, s32) override {
         if (event != tsl::elm::TouchEvent::Release)
@@ -369,7 +375,9 @@ class Player : public tsl::Gui {
 
         // Where it's from, and whether it plays.
         r->drawString("YouTube Music", false, x + 24, y + 36, 16, soft);
-        const char *state = !serviceIsActive(&service) ? "OFFLINE" : playing ? "PLAYING" : status.title[0] ? "PAUSED" : "READY";
+        const char *state = !serviceIsActive(&service) ? "OFFLINE" :
+            status.playback_state == SwitubePlaybackState_Buffering ? "LOADING" :
+            playing ? "PLAYING" : status.playback_state == SwitubePlaybackState_Paused ? "PAUSED" : "READY";
         const int cw = static_cast<int>(r->drawString(state, false, 0, 0, 13, none).first) + 26;
         pill(r, x + w - 24 - cw, y + 17, cw, 26, playing ? pink : track);
         r->drawString(state, false, x + w - 24 - cw + 13, y + 35, 13, white);
@@ -441,8 +449,8 @@ class Player : public tsl::Gui {
         volume = new tsl::elm::TrackBar("♪");
         volume->setValueChangedListener([this](u8 value) { pendingVolume = value; });
         list->addItem(volume);
-        seek = new tsl::elm::TrackBar("Seek");
-        seek->setValueChangedListener([this](u8 value) { pendingSeek = value; });
+        seek = new tsl::elm::TrackBar("Seek (downloads)");
+        seek->setValueChangedListener([this](u8 value) { if (status.flags & SwitubeStatusFlag_CanSeek) pendingSeek = value; });
         list->addItem(seek);
         autoAdvanceItem = row("Auto-play next song", [this] {
             if (!serviceIsActive(&service)) return;
@@ -473,7 +481,7 @@ class Player : public tsl::Gui {
         });
         repeatItem->setValue("Off");
         row("Queue", [] { tsl::changeTo<Results>(std::string{}, false, false, true); });
-        row("Find a song", [] { tsl::changeTo<Search>(); });
+        row("Find music or video", [] { tsl::changeTo<Search>(); });
         row("Playlists", [] { tsl::changeTo<Results>(std::string{}, false, true); });
         row("Downloads", [] { tsl::changeTo<Results>(std::string{}, true); });
         row("Discover songs", [] { tsl::changeTo<Results>(std::string{}); });
@@ -538,8 +546,11 @@ class Player : public tsl::Gui {
                 pendingVolume = -1;
         }
         if (pendingSeek >= 0) {
-            u32 value = status.duration_ms * static_cast<u32>(pendingSeek) / 100;
-            if (R_SUCCEEDED(serviceDispatchIn(&service, SwitubeIpcCommand_Seek, value))) pendingSeek = -1;
+            if (!(status.flags & SwitubeStatusFlag_CanSeek)) pendingSeek = -1;
+            else {
+                u32 value = static_cast<u32>(static_cast<u64>(status.duration_ms) * pendingSeek / 100);
+                if (R_SUCCEEDED(serviceDispatchIn(&service, SwitubeIpcCommand_Seek, value))) pendingSeek = -1;
+            }
         }
         Result rc = serviceDispatchOut(&service, SwitubeIpcCommand_GetStatus, status);
         if (R_FAILED(rc)) {
@@ -553,7 +564,7 @@ class Player : public tsl::Gui {
         if (pendingVolume < 0)
             volume->setProgress(std::min(status.volume_permille / 10, 100u));
         if (pendingSeek < 0) {
-            const u32 progress = status.duration_ms ? std::min(100u, status.position_ms * 100u / status.duration_ms) : 0;
+            const u32 progress = status.duration_ms ? static_cast<u32>(std::min<u64>(100, static_cast<u64>(status.position_ms) * 100 / status.duration_ms)) : 0;
             seek->setProgress(progress);
         }
         autoAdvanceItem->setValue((status.flags & SwitubeStatusFlag_AutoAdvance) ? "On" : "Off");
@@ -562,7 +573,8 @@ class Player : public tsl::Gui {
                              : (status.flags & SwitubeStatusFlag_RepeatOne)  ? "One"
                                                                             : "Off");
         if (enableReboot) enableReboot->setText("YouTube Music is ready");
-        play->setText(status.playback_state == SwitubePlaybackState_Playing ? "Pause" : "Play");
+        play->setText(status.playback_state == SwitubePlaybackState_Buffering ? "Loading… (A pause)" :
+                      status.playback_state == SwitubePlaybackState_Playing ? "Pause" : "Play");
         SwitubeIpcBrowseHeader page{};
         if (R_SUCCEEDED(serviceDispatchOut(&service, SwitubeIpcCommand_GetBrowseHeader, page)) &&
             page.state == SwitubeBrowseState_Error)
